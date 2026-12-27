@@ -72,7 +72,7 @@ Use an arm64 shell, the Xcode Command Line Tools and stable Rust with rustfmt an
 open dist/MacRes.app
 ```
 
-Add `--dmg` to the build command to make the disk image with [uv](https://docs.astral.sh/uv/). [macOS CI](https://github.com/kireal/macres/actions/workflows/macos.yml) tests the code and uploads a disk image for pushes to main and pull requests.
+Add `--dmg` to the build command to make the disk image with [uv](https://docs.astral.sh/uv/). [macOS CI](https://github.com/kireal/macres/actions/workflows/macos.yml) uploads a disk image for pushes to `main`. Pull requests include the [test packages and checksums](CONTRIBUTING.md#releases) in **release-files**.
 
 [Contributing](CONTRIBUTING.md) · [Implementation and benchmarks](docs/Sources.md) · [Report an issue](https://github.com/kireal/macres/issues)
 

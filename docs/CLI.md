@@ -4,7 +4,7 @@ MacRes lets people, scripts and [local agents](../.agents/skills/macres/SKILL.md
 
 ## Get started
 
-Homebrew links `macres` with the app. For a manual install, use the executable inside the app or link it to a directory already on your `PATH`. Adjust `/Applications` to `"$HOME/Applications"` if you installed there. Skip this step for Homebrew.
+The CLI requires MacRes 0.4.0 or later. The [Homebrew cask](Guide.md#homebrew) for 0.4 links `macres` with the app. For a manual install, use the executable inside the app or link it to a directory already on your `PATH`. Adjust `/Applications` to `"$HOME/Applications"` if you installed there. Skip this step for Homebrew.
 
 ```sh
 mkdir -p "$HOME/.local/bin"

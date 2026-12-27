@@ -44,7 +44,7 @@ test "$(xcrun vtool -show-build "$bin" | awk '$1 == "minos" {print $2}')" = "$mi
 otool -L "$bin" | awk 'NR > 1 && $1 !~ /^\/(usr\/lib|System\/Library)\// {print; bad=1} END {exit bad}'
 # Optional hardware interfaces must not become launch-time dependencies.
 nm -u "$bin" | awk '/_IOReport|_IOHIDEvent|_IOHIDService/ {print; bad=1} END {exit bad}'
-# Exercise the same symlink layout as the cask or a manual CLI install.
+# Exercise a symlinked CLI on PATH, including a directory with a space.
 # The CLI must work without Metal, a recorded database or an SSH login.
 mkdir home "CLI bin"
 ln -s "$PWD/$bin" "CLI bin/macres"
