@@ -1,6 +1,7 @@
 //! Time-based history. Sampling speed can change while a graph is open.
 //! Missing counters remain gaps and different power scopes never mix.
 mod spike;
+mod viewer;
 use crate::telemetry::{Rail, Sample};
 pub(crate) use spike::Spike;
 use std::{
@@ -9,6 +10,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+pub(crate) use viewer::Plot;
 
 pub type AdapterId = (u64, u32);
 const MAX_GAP: Duration = Duration::from_millis(7500);
@@ -66,6 +68,14 @@ pub fn percent(used: u64, total: u64) -> Option<f32> {
 }
 
 impl Record {
+    fn source(&self, metric: Metric) -> Option<&'static str> {
+        match metric {
+            Metric::CpuTemp => self.temp_source,
+            Metric::Power(Rail::System) => self.system_source,
+            _ => None,
+        }
+    }
+
     fn from_sample(at: Instant, data: &Sample) -> Self {
         let h = &data.host;
         let m = &h.memory;
@@ -177,6 +187,20 @@ pub struct Series {
 }
 
 impl History {
+    // Native charts and the web projection must not combine SMC and HID
+    // temperatures or distinct system-power keys, even through missing polls.
+    fn selected_source(&self, metric: Metric, start: usize) -> Option<&'static str> {
+        match metric {
+            Metric::CpuTemp | Metric::Power(Rail::System) => self
+                .records
+                .range(start..)
+                .rev()
+                .find(|r| r.value(metric).is_some())
+                .and_then(|r| r.source(metric)),
+            _ => None,
+        }
+    }
+
     /// Keep the CPU detail layout through one missed poll, without carrying
     /// forward an old temperature or crossing a pause in sampling.
     pub(crate) fn recent_temperature_source(&self) -> Option<&'static str> {
@@ -313,24 +337,8 @@ impl History {
         let window = Duration::from_secs(window);
         let start = self.records.partition_point(|r| age(r) > window);
         let draw_start = self.draw_start(end, window);
-        // SMC and HID temperature readings can differ at the same instant.
-        // Likewise, system keys can measure different points. Keep the
-        // most recent source in view through brief gaps without blending them.
-        let source = |r: &Record| match metric {
-            Metric::CpuTemp => r.temp_source,
-            Metric::Power(Rail::System) => r.system_source,
-            _ => None,
-        };
-        let selected = match metric {
-            Metric::CpuTemp | Metric::Power(Rail::System) => self
-                .records
-                .range(start..)
-                .rev()
-                .find(|r| r.value(metric).is_some())
-                .and_then(source),
-            _ => None,
-        };
-        let reading = |r: &Record| r.value(metric).filter(|_| source(r) == selected);
+        let selected = self.selected_source(metric, start);
+        let reading = |r: &Record| r.value(metric).filter(|_| r.source(metric) == selected);
         let leading_step = draw_start
             .checked_sub(1)
             .map(|i| self.records[i].at)

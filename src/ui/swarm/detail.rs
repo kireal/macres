@@ -80,11 +80,14 @@ fn processes(ui: &Ui, area: Rect, peer: &Peer, now: Instant, paused: bool) {
     let y = r.top() + 12.;
     let l = r.left();
     let pid = l + r.width() * 0.47;
-    let cpu = r.right() - 151.;
+    let compact = r.width() < 500.;
+    let cpu = r.right() - if compact { 83. } else { 151. };
     let mem = r.right();
     Glyph::Task.paint(p, pos2(l + 9., y), 18., VIOLET);
     let title = left(p, l + 27., y, "TOP PROCESSES", pixel(21.), BRIGHT);
-    right(p, pid, y, "PID", sans(12.), MUTED);
+    if !compact {
+        right(p, pid, y, "PID", sans(12.), MUTED);
+    }
     let grouped = peer
         .data(now, paused)
         .is_some_and(|r| r.platform == Platform::LinuxGroup);
@@ -92,7 +95,9 @@ fn processes(ui: &Ui, area: Rect, peer: &Peer, now: Instant, paused: bool) {
         p,
         cpu,
         y,
-        if grouped {
+        if compact {
+            "CPU"
+        } else if grouped {
             "CPU · quota"
         } else {
             "CPU · host"
@@ -100,7 +105,14 @@ fn processes(ui: &Ui, area: Rect, peer: &Peer, now: Instant, paused: bool) {
         sans(12.),
         MUTED,
     );
-    right(p, mem, y, "Resident RAM", sans(12.), MUTED);
+    right(
+        p,
+        mem,
+        y,
+        if compact { "RAM" } else { "Resident RAM" },
+        sans(12.),
+        MUTED,
+    );
     hline(p, l, y + 16., r.width(), LINE);
     let list = peer.watch.processes();
     let tasks = list.as_deref().unwrap_or_default();
@@ -123,6 +135,10 @@ fn processes(ui: &Ui, area: Rect, peer: &Peer, now: Instant, paused: bool) {
         None
     };
     if let Some(message) = message {
+        if compact {
+            fit(p, r.with_min_y(y + 20.), message, sans(12.5), MUTED, false);
+            return;
+        }
         center(
             p,
             r.center().x,
@@ -147,6 +163,19 @@ fn processes(ui: &Ui, area: Rect, peer: &Peer, now: Instant, paused: bool) {
                 rect(l - 6., y - dy * 0.5, r.width() + 12., dy),
                 blend(INSET, RAISED, 0.50),
             );
+        }
+        if compact {
+            fit(
+                p,
+                rect(l, y - dy / 2., cpu - l - 62., dy),
+                &task.name,
+                sans(13.),
+                INK,
+                false,
+            );
+            right(p, cpu, y, fmt::percent(Some(task.cpu)), mono(12.), MINT);
+            right(p, mem, y, fmt::sized(task.rss), mono(12.), BLUE);
+            continue;
         }
         right(p, l + 12., y, i + 1, mono(12.), MUTED);
         fit(
@@ -175,20 +204,32 @@ fn processes(ui: &Ui, area: Rect, peer: &Peer, now: Instant, paused: bool) {
 impl View {
     pub(in crate::ui) fn details(
         &mut self,
-        ui: &Ui,
+        ui: &mut Ui,
         r: Rect,
         idx: usize,
         history: &History,
         window: u64,
         local: (Color32, &str),
     ) -> Action {
-        let p = ui.painter();
+        let p = &ui.painter().clone();
         let x = r.left();
         let y = r.top() + 20.;
+        let remote = idx != 0;
+        let containers = if remote {
+            self.peers
+                .get(idx - 1)
+                .is_some_and(|p| p.watch.host.containers)
+        } else {
+            self.local_containers
+        };
+        let switch_right = r.right() - if remote { 235. } else { 0. };
+        let switch = rect(switch_right - 132., y - 15., 132., 30.);
+        self.container_switch(ui, idx, switch, containers);
+        let error = self.container_error(idx);
         let peer = idx.checked_sub(1).and_then(|i| self.peers.get(i));
         let name = peer.map_or("This Mac", |p| p.watch.host.name());
         let hint = peer.map_or(
-            "The dashboard and Byte use this Mac’s local readings.".into(),
+            "This Mac contributes local readings to Swarm.".into(),
             |p| p.hint(self.paused),
         );
         let now = Instant::now();
@@ -203,7 +244,7 @@ impl View {
         fill(p, rect(x, y - 4., 8., 8.), color);
         fit(
             p,
-            rect(x + 17., y - 12., r.width() - 318., 24.),
+            rect(x + 17., y - 12., switch.left() - x - 30., 24.),
             name,
             sans(17.),
             BRIGHT,
@@ -212,9 +253,9 @@ impl View {
         fit(
             p,
             rect(x, y + 11., r.width(), 23.),
-            &hint,
+            error.unwrap_or(&hint),
             sans(13.),
-            MUTED,
+            if error.is_some() { CORAL } else { MUTED },
             false,
         );
         if let Some(peer) = peer {
@@ -260,9 +301,27 @@ impl View {
         }
         let h = peer.map_or(history, |p| &p.history);
         let mut area = r.with_min_y(y + 45.);
-        if let Some(peer) = peer {
+        if peer.is_some() || containers {
             let table = area.with_min_y(area.bottom() - (area.height() * 0.31).clamp(146., 182.));
-            processes(ui, table, peer, now, self.paused);
+            let middle = table.center().x;
+            if let Some(peer) = peer {
+                let left = if containers {
+                    table.with_max_x(middle - 6.)
+                } else {
+                    table
+                };
+                processes(ui, left, peer, now, self.paused);
+            }
+            if containers {
+                let right = if peer.is_some() {
+                    table.with_min_x(middle + 6.)
+                } else {
+                    table
+                };
+                let wsl = peer.is_some_and(|p| p.watch.host.source == config::Source::WindowsWsl);
+                self.container_detail
+                    .show(ui, right, idx, self.paused, current.is_some(), wsl);
+            }
             area = area.with_max_y(table.top() - 12.);
         }
         let width = (area.width() - 12.) / 2.;

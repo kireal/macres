@@ -40,10 +40,15 @@ fn active(path: &Path) -> bool {
     let Ok(lock) = File::open(dir.join("writer.lock")) else {
         return false;
     };
-    matches!(
-        lock.try_lock_shared(),
-        Err(std::fs::TryLockError::WouldBlock)
-    )
+    match lock.try_lock_shared() {
+        Ok(()) => {
+            // A short status probe must not hold up the next recorder.
+            let _ = lock.unlock();
+            false
+        }
+        Err(std::fs::TryLockError::WouldBlock) => true,
+        Err(_) => false,
+    }
 }
 
 const HOSTS: &str = "SELECT h.id,h.name,h.platform,h.model,l.run,l.session,s.nested,l.state,l.at_ms,l.period_ms,

@@ -90,27 +90,32 @@ fn local_round_trip_checks_action_again_on_the_app_side() {
     let path = dir.0.clone();
     let peer = thread::spawn(move || {
         let req = parse("status").unwrap();
-        let status = exchange(&path, &req).unwrap().unwrap();
+        let Reply::Viewer(status) = exchange(&path, &Command::Viewer(req)).unwrap().unwrap() else {
+            panic!()
+        };
         assert!(status.enabled);
         assert_eq!(status.port, 8787);
         let mut invalid = parse("enable").unwrap();
         invalid.https_host = Some("invalid address".into());
-        assert!(exchange(&path, &invalid).unwrap().is_err());
+        assert!(exchange(&path, &Command::Viewer(invalid)).unwrap().is_err());
     });
     let mut seen = vec![];
     let end = Instant::now() + BUDGET;
     while !peer.is_finished() && Instant::now() < end {
-        server.handle(|req| {
-            seen.push(req.action);
-            Ok(Status {
-                enabled: true,
-                watching: false,
-                private_view: false,
-                port: 8787,
-                https_host: None,
-                changed: false,
-            })
-        });
+        if let Some(pending) = server.take() {
+            pending.handle(|req| {
+                let Command::Viewer(req) = req else { panic!() };
+                seen.push(req.action);
+                Ok(Reply::Viewer(Status {
+                    enabled: true,
+                    watching: false,
+                    private_view: false,
+                    port: 8787,
+                    https_host: None,
+                    changed: false,
+                }))
+            });
+        }
         thread::sleep(Duration::from_millis(2));
     }
     peer.join().unwrap();

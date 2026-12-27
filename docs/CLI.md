@@ -1,6 +1,6 @@
 # MacRes CLI
 
-MacRes lets people, scripts and [local agents](../.agents/skills/macres/SKILL.md) query history, [manage saved hosts](#manage-saved-hosts) and [control the browser viewer](#control-the-viewer). History queries read a consistent snapshot of the SQLite database on **this Mac**. Queries start no SSH sessions, GUI, background collector or jobs. Run the app to record data. A query can still read earlier sessions after the app quits.
+MacRes lets people, scripts and [local agents](../.agents/skills/macres/SKILL.md) query history, [manage saved hosts](#manage-saved-hosts), [configure the running app](#configure-the-running-app) and [control the browser viewer](#control-the-viewer). History queries read a consistent snapshot of the SQLite database on **this Mac**. Queries start no SSH sessions, GUI, background collector or jobs. Run the app to record data. A query can still read earlier sessions after the app quits.
 
 ## Get started
 
@@ -32,6 +32,9 @@ macres swarm hosts --json
 macres swarm add build-mac --label "Build Mac" --dry-run --json
 macres swarm add build-mac --label "Build Mac"
 macres swarm add devbox --source windows-wsl --label "Windows"
+macres swarm containers build-mac --state on --dry-run --json
+macres swarm containers build-mac --state on
+macres swarm containers build-mac --state off
 macres swarm remove devbox --source windows-wsl --dry-run
 macres swarm remove devbox --source windows-wsl
 ```
@@ -40,6 +43,30 @@ macres swarm remove devbox --source windows-wsl
 - Use the **exact saved address** for `remove`. If both sources share an address, specify the one to remove. Removal ends monitoring of that entry and preserves its history.
 - The CLI edits local configuration. The running app picks up changes on its next checks and may connect or request SSH key approval immediately if monitoring is active. Verify live data separately with `macres swarm now`.
 - `--json` reports `would_change` and `changed`. Adding an identical host or removing an absent one succeeds without a write. To change a label, edit the host in MacRes. If another writer changed the saved list, reread it before retrying. Use `--private` for redacted output.
+
+The `containers` flag on each saved host is false by default. Use `swarm containers TARGET --state on|off` with the exact saved SSH destination. Supply `--source` if both sources share an address. Enabling it permits a second SSH session for limited Docker readings **only while inspecting that host**. It can trigger SSH approval. See [machine details](Guide.md#inspect-one-machine).
+
+## Configure the running app
+
+Use the account running MacRes. `settings status` reads the current app. `configure --dry-run` shows the proposed state, `would_change` and `changed` without writing or connecting. Omit `--dry-run` to apply the chosen fields in one edit. Check `status` after a timeout. Keep the app open for these commands.
+
+```sh
+macres settings status --json --private
+macres settings configure --interval-ms 5000 --view swarm --dry-run --json
+macres settings configure --interval-ms 5000 --view swarm --json
+macres settings configure --view this-mac --json
+```
+
+| Option | Effect |
+| --- | --- |
+| `--interval-ms 500\|1000\|2000\|5000` | Set a single sampling interval for the local and remote resource graphs. |
+| `--view this-mac\|swarm` | Switch the live dashboard for this session. Pause stays in effect. Close any open dialog first. |
+| `--monitor swarm\|always` | Monitor saved SSH hosts in Swarm only or continuously while the app runs. Opening Swarm or selecting `always` may trigger SSH approval. |
+| `--recording off\|load\|processes` | Stop new writes, record load only or also retain sampled leaders for seven days. Existing history remains. |
+| `--byte on\|off` | Show or hide Byte. Close dialogs first. |
+| `--local-containers on\|off` | Control this Mac’s machine detail. The local Containers tab works independently. |
+
+All choices except `--view` are saved. `--private` is accepted for consistency. Settings responses contain no host names, process names or credentials. The settings and viewer commands use the same local socket and exit codes. Exit 1 indicates invalid arguments, 2 a rejected operation, and 3 a result the app could not confirm.
 
 ## Control the viewer
 

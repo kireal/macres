@@ -865,7 +865,12 @@ fn toggle(ui: &Ui, r: Rect, y: f32, name: &str, hint: &str, on: bool) -> bool {
         if hot { BRIGHT } else { INK },
     );
     left(p, r.left(), y + 13.0, hint, sans(12.7), MUTED);
-    let field_r = rect(r.right() - 48.0, y - 10.0, 48.0, 23.0);
+    switch(p, r.right(), y, on);
+    response.clicked()
+}
+
+pub(super) fn switch(p: &Painter, edge: f32, y: f32, on: bool) {
+    let field_r = rect(edge - 48.0, y - 10.0, 48.0, 23.0);
     field(
         p,
         field_r,
@@ -886,7 +891,6 @@ fn toggle(ui: &Ui, r: Rect, y: f32, name: &str, hint: &str, on: bool) -> bool {
     if on {
         Glyph::Check.paint(p, knob.center(), 11.0, INSET);
     }
-    response.clicked()
 }
 
 impl Dashboard<'_> {

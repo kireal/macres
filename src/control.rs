@@ -1,6 +1,7 @@
-//! Same-account CLI control for the optional viewer. This socket has no
+//! Same-account CLI control for app settings and the optional viewer. This socket has no
 //! TCP address. Neither its commands nor its responses contain viewer keys.
 mod cli;
+pub(crate) mod settings;
 #[cfg(test)]
 mod tests;
 pub use cli::command;
@@ -76,10 +77,32 @@ impl Request {
     }
 }
 
-type Answer = Result<Status, String>;
+// Preserve the existing viewer wire format. Each request requires its own
+// discriminator, and rejects unknown fields, so commands cannot overlap.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum Command {
+    Viewer(Request),
+    Settings(settings::Request),
+}
+impl Command {
+    fn validate(&self) -> Result<(), &'static str> {
+        match self {
+            Self::Viewer(r) => r.validate(),
+            Self::Settings(r) => r.validate(),
+        }
+    }
+}
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum Reply {
+    Viewer(Status),
+    Settings(settings::Status),
+}
+type Answer = Result<Reply, String>;
 
-struct Pending {
-    request: Request,
+pub struct Pending {
+    request: Command,
     expires: Instant,
     reply: SyncSender<Answer>,
 }
@@ -206,7 +229,7 @@ fn receive<T: serde::de::DeserializeOwned>(
     Ok(serde_json::from_slice(&buf[2..len])?)
 }
 
-fn exchange(dir: &Path, request: &Request) -> io::Result<Answer> {
+fn exchange(dir: &Path, request: &Command) -> io::Result<Answer> {
     check_dir(dir)?;
     let mut stream = UnixStream::connect(dir.join("viewer"))?;
     same_user(&stream)?;
@@ -275,7 +298,7 @@ impl Control {
                     if stream.set_nonblocking(false).is_err() || same_user(&stream).is_err() {
                         continue;
                     }
-                    let Ok(request) = receive::<Request>(&mut stream, Duration::from_millis(500))
+                    let Ok(request) = receive::<Command>(&mut stream, Duration::from_millis(500))
                     else {
                         continue;
                     };
@@ -304,15 +327,15 @@ impl Control {
         })
     }
 
-    pub fn handle(&self, run: impl FnOnce(Request) -> Result<Status, &'static str>) {
-        if let Ok(pending) = self.requests.try_recv()
-            && Instant::now() < pending.expires
-        {
-            let result = pending
-                .request
-                .validate()
-                .and_then(|()| run(pending.request));
-            let _ = pending.reply.try_send(result.map_err(str::to_owned));
+    pub fn take(&self) -> Option<Pending> {
+        self.requests.try_recv().ok()
+    }
+}
+impl Pending {
+    pub fn handle(self, run: impl FnOnce(Command) -> Result<Reply, &'static str>) {
+        if Instant::now() < self.expires {
+            let result = self.request.validate().and_then(|()| run(self.request));
+            let _ = self.reply.try_send(result.map_err(str::to_owned));
         }
     }
 }

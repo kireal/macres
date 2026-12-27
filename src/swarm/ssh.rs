@@ -63,6 +63,16 @@ fn login_line(script: &'static str) -> String {
 }
 
 fn command(host: &Host) -> Command {
+    command_for(
+        host,
+        match host.source {
+            Source::Auto => REMOTE,
+            Source::WindowsWsl => WINDOWS,
+        },
+    )
+}
+
+pub(super) fn command_for(host: &Host, remote: &'static str) -> Command {
     let mut cmd = Command::new("/usr/bin/ssh");
     cmd.args(["-T", "-a", "-x", "-S", "none"]);
     for option in [
@@ -82,10 +92,6 @@ fn command(host: &Host) -> Command {
     ] {
         cmd.args(["-o", option]);
     }
-    let remote = match host.source {
-        Source::Auto => REMOTE,
-        Source::WindowsWsl => WINDOWS,
-    };
     cmd.args(["--", host.address()]).arg(login_line(remote));
     cmd.env("LC_ALL", "C");
     cmd
@@ -451,7 +457,7 @@ mod tests {
 
     #[test]
     fn login_shells_deliver_the_exact_collector_before_any_sample() {
-        for script in [REMOTE, WINDOWS] {
+        for script in [REMOTE, WINDOWS, crate::swarm::containers::SCRIPT] {
             let line = login_line(script);
             assert!(line.len() < 64 * 1024);
             assert!(!line.contains(['\n', '!']) && !line.contains(r"\\"));

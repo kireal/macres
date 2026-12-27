@@ -59,6 +59,12 @@ cli swarm load --since 1m --json > empty.json || rc=$?
 test "$rc" = 3
 python3 -c 'import json; assert json.load(open("empty.json"))["exit_code"] == 3'
 test ! -e "home/Library/Application Support/MacRes/History"
+cli settings --help > settings.txt
+grep -q 'macres settings configure' settings.txt
+rc=0
+cli settings status --json --private > settings-status.json || rc=$?
+test "$rc" = 3
+python3 -c 'import json; assert json.load(open("settings-status.json"))["exit_code"] == 3'
 cli viewer --help > viewer.txt
 grep -q 'macres viewer configure' viewer.txt
 rc=0
@@ -72,6 +78,9 @@ cli_home=edits
 cli swarm add example.invalid --label Example --dry-run --json > preview.json
 test ! -e "edits/Library/Application Support/MacRes/swarm.json"
 cli swarm add example.invalid --label Example --json > added.json
+cli swarm containers example.invalid --state on --dry-run --json > preview-containers.json
+cli swarm hosts --private --json > original.json
+cli swarm containers example.invalid --state on --json > enable-containers.json
 cli swarm hosts --private --json > saved.json
 cli swarm remove example.invalid --json > removed.json
 python3 - <<'PY'
@@ -81,6 +90,9 @@ def load(name):
         return json.load(f)
 assert load("preview")["would_change"] and not load("preview")["changed"]
 assert load("added")["changed"] and len(load("saved")["hosts"]) == 1
+assert load("preview-containers")["would_change"] and not load("preview-containers")["changed"]
+assert not load("original")["hosts"][0]["containers"]
+assert load("enable-containers")["changed"] and load("saved")["hosts"][0]["containers"]
 assert "example.invalid" not in json.dumps(load("saved"))
 assert load("removed")["changed"] and not load("removed")["hosts"]
 PY

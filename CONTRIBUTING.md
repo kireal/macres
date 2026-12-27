@@ -20,7 +20,7 @@ cargo run --release --locked
 
 Close the app before running the next command. The build script checks formatting, runs Clippy and the MacRes and macmon test suites, then creates `dist/MacRes.app`, the portable ZIP and checksums. Add `--dmg` to create a disk image using [uv](https://docs.astral.sh/uv/) and the pinned packages in [package_dmg.py](scripts/package_dmg.py). Without uv, install those packages in a Python 3.11 or newer environment first.
 
-The smoke test verifies the archives, deployment target, linked libraries and code signatures. It checks the headless CLI, previews and applies changes to a throwaway host list, verifies that viewer commands cannot start the app and opens Byte, CPU, Groups, both Swarm views, History and Viewer in short-lived windows using a temporary home directory. Use `./scripts/smoke.sh --package-only` on a build machine without a Metal display. Keep [the collector protocol](docs/SwarmProtocol.md), [CLI contract](docs/CLI.md), [agent skill](.agents/skills/macres/SKILL.md) and [viewer behavior](docs/Viewer.md) in sync with their parsers and tests. The [technical notes](docs/Sources.md#testing-and-benchmarks) cover the opt-in hardware tests and benchmarks.
+The smoke test verifies the archives, deployment target, linked libraries and code signatures. It checks the headless CLI, previews and applies host and container choices in a throwaway profile, verifies that settings and viewer commands cannot start the app and opens Byte, CPU, Groups, both Swarm views, History and Viewer in short-lived windows using a temporary home directory. Use `./scripts/smoke.sh --package-only` on a build machine without a Metal display. Keep [the collector protocol](docs/SwarmProtocol.md), [CLI contract](docs/CLI.md), [agent skill](.agents/skills/macres/SKILL.md) and [viewer behavior](docs/Viewer.md) in sync with their parsers and tests. The [technical notes](docs/Sources.md#testing-and-benchmarks) cover the opt-in hardware tests and benchmarks.
 
 ## Send a change
 
@@ -37,3 +37,16 @@ Keep the versions in `Cargo.toml`, `Cargo.lock` and `native/Info.plist` in sync.
 Push a stable tag matching the package version, such as `v0.4.0`, from a reviewed commit on `main`. The tagged workflow verifies the release files and publishes the disk image, portable ZIP, source ZIP and SHA-256 checksums. Only the tag publication job has write access. A local build can use a signing certificate by setting `SIGN_IDENTITY`. Notarization is a separate step.
 
 After publication, verify the downloadable files, then follow the [tap’s release checklist](https://github.com/kireal/homebrew-tap#update-the-cask). In that repository, `python3 scripts/update-macres.py` checks the signed app’s disk image against both published digests before updating the cask. Check the diff, test a clean installation and an upgrade, and publish the cask change.
+
+
+## Browser checks
+
+Run this [offline WebKit test](scripts/check-viewer.m) from the repository root after changing the viewer. It exercises the real charts and navigation at four screen widths with [synthetic snapshots](scripts/viewer-cases.js). It opens no listener and needs no viewer link or live host.
+
+```sh
+mkdir -p target
+xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework WebKit scripts/check-viewer.m -o target/check-viewer
+target/check-viewer
+```
+
+Run `node --check src/viewer/viewer.js`, `node --check src/viewer/charts.js` and `node --check src/viewer/inspect.js` after browser changes. With the app using synthetic or disposable data, confirm Explore and Mirror at phone, tablet and desktop widths. Exercise touch inspection, arrow keys, Escape, all three tabs and a host detail. Leave the Mac on a different screen and confirm browser navigation never changes it. Opening a private dialog on the Mac must remove the prior dashboard on refresh. Disabling the viewer must revoke access. Never record a live private link in a test, issue or screenshot.

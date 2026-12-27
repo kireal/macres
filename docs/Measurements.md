@@ -50,7 +50,7 @@ If the initial API version is rejected, MacRes asks that engine for its supporte
 
 ## Swarm
 
-[Swarm](Guide.md#swarm) measures This Mac with the dashboard’s existing sampler. Each saved destination has one SSH session. The interval selector applies to every machine. An idle remote sampler waits for a one-byte request and exits when the connection closes or it waits 15 seconds without a request. Only one request per machine can be outstanding.
+[Swarm](Guide.md#swarm) measures This Mac with the dashboard’s existing sampler. Each monitored destination uses one SSH session for resource readings. An [opted-in Docker detail](Guide.md#inspect-one-machine) uses an extra session while open. That snapshot is independent of the resource graphs. The interval selector applies to every machine. An idle remote sampler waits for a one-byte request and exits when the connection closes or it waits 15 seconds without a request. Only one request per machine can be outstanding.
 
 ### Sources by machine
 

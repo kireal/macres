@@ -370,6 +370,30 @@ fn writer_modes_do_not_leak_hidden_processes_and_shutdown_flushes() {
 }
 
 #[test]
+fn a_duplicate_descriptor_cannot_keep_a_finished_writer_active() {
+    let f = Fixture::new();
+    let mut writer = Writer::open(&f.0, BASE).unwrap();
+    writer.record(observation(BASE + 1_000, 1_000, 35.));
+    writer.flush(BASE + 1_000, 0, false).unwrap();
+    // Simulate the descriptor briefly held by a concurrent child launch.
+    let duplicate = writer._lock.0.try_clone().unwrap();
+    assert_eq!(f.query("now", BASE + 1_000, 0)["writer_active"], true);
+    drop(writer);
+    assert_eq!(f.query("now", BASE + 1_001, 0)["writer_active"], false);
+    assert_eq!(
+        f.query("runs", BASE + 1_001, 0)["runs"][0]["state"],
+        "interrupted"
+    );
+    let next = Writer::open(&f.0, BASE + 1_002).unwrap();
+    drop(duplicate);
+    assert!(matches!(
+        Writer::open(&f.0, BASE + 1_003),
+        Err(Fault::Locked)
+    ));
+    drop(next);
+}
+
+#[test]
 fn aggregate_weights_observed_capacity_and_excludes_offline_hosts_from_now() {
     let f = Fixture::new();
     let mut writer = Writer::open(&f.0, BASE).unwrap();
@@ -572,8 +596,11 @@ fn profile_hour_at_maximum_sampling_rate() {
     );
 }
 
+#[track_caller]
 fn wait_for(mut condition: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    // A failed clear waits one full flush interval before reopening.
+    // Give the worker time to actually open SQLite after that timer fires.
+    let deadline = Instant::now() + FLUSH + Duration::from_secs(5);
     while !condition() {
         assert!(
             Instant::now() < deadline,

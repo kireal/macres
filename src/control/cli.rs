@@ -1,4 +1,4 @@
-use super::{Action, Request, Status, directory, exchange};
+use super::{Action, Command, Reply, Request, Status, directory, exchange, settings};
 use serde_json::json;
 use std::io::{self, Write};
 
@@ -94,9 +94,11 @@ fn format_status(req: &Request, mut status: Status, json: bool, private: bool) -
 
 pub fn command() -> Option<i32> {
     let mut args = std::env::args_os().skip(1);
-    if !matches!(args.next()?.to_str()?, "viewer" | "http") {
-        return None;
-    }
+    let app = match args.next()?.to_str()? {
+        "viewer" | "http" => false,
+        "settings" => true,
+        _ => return None,
+    };
     let args = args
         .map(|v| v.to_string_lossy().into_owned())
         .collect::<Vec<_>>();
@@ -104,18 +106,31 @@ pub fn command() -> Option<i32> {
         .iter()
         .any(|a| matches!(a.as_str(), "--help" | "-h" | "help"))
     {
-        println!("{USAGE}");
+        println!("{}", if app { settings::USAGE } else { USAGE });
         return Some(0);
     }
     let json = args.iter().any(|a| a == "--json");
     let private = args.iter().any(|a| a == "--private");
-    let outcome = parse(&args).map_err(|e| (1, e.to_owned())).and_then(|req| {
-        let unavailable = "Cannot confirm viewer state. Open MacRes on this account and check macres viewer status.";
+    let request = if app {
+        settings::parse(&args).map(Command::Settings)
+    } else {
+        parse(&args).map(Command::Viewer)
+    };
+    let outcome = request.map_err(|e| (1, e.to_owned())).and_then(|req| {
+        let unavailable = if app {
+            "Cannot confirm settings. Open this version of MacRes on this account and check macres settings status."
+        } else {
+            "Cannot confirm viewer state. Open MacRes on this account and check macres viewer status."
+        };
         let answer = directory()
             .and_then(|dir| exchange(&dir, &req))
-            .map_err(|_| (3, unavailable.to_owned()))?;
-        answer.map(|status| format_status(&req, status, json, private))
-            .map_err(|e| (2, e))
+            .map_err(|_| (3, unavailable.to_owned()))?
+            .map_err(|e| (2, e))?;
+        match (req, answer) {
+            (Command::Viewer(r), Reply::Viewer(v)) => Ok(format_status(&r, v, json, private)),
+            (Command::Settings(r), Reply::Settings(v)) => Ok(settings::format(&r, &v, json)),
+            _ => Err((3, unavailable.to_owned())),
+        }
     });
     let mut out = io::stdout().lock();
     Some(match outcome {

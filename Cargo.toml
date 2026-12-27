@@ -12,6 +12,7 @@ publish = false
 eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "wgpu_no_default_features", "clipboard"] }
 wgpu = { version = "30", default-features = false, features = ["std", "metal", "wgsl"] }
 png = "0.18"
+flate2 = "1"
 macmon = { path = "vendor/macmon" }
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
@@ -20,6 +21,7 @@ rusqlite = { version = "0.44.0", default-features = false, features = ["bundled"
 
 [build-dependencies]
 cc = "1"
+png = "0.18"
 
 [profile.release]
 opt-level = 3

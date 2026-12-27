@@ -1,17 +1,43 @@
 # Read MacRes from a browser
 
-The viewer mirrors the current MacRes window. Switch tabs, change the graph range or choose a host on the Mac. Your browser sees the same view. It can zoom the picture, but cannot click controls, change settings, query history or run commands.
+Open the dashboard on a phone, tablet or computer. **Explore** is the initial view. Each browser has its own controls for navigating the readings. The Mac keeps its own screen, sampling interval and settings.
+
+- Choose **This Mac** or **Swarm**. Use the **Swarm** tab to open a machine. **‹ Swarm** returns to the combined charts.
+- Choose **30s**, **1m** or **5m**. Tap a title to expand its chart, then select it again to return. Slide across a chart to inspect that instant on all charts. A mouse and the arrow keys work too. **Live** or Esc clears the cursor. Byte describes the measured point. The one-minute view labels isolated bursts. Tap a label or its dot to select the recorded peak.
+- Choose **Processes**, **Containers** or **Swarm** below the graphs. The machine list keeps this Mac first and sorts the remaining hosts by name. Process CPU refers to the selected host, or the entire contributing Swarm in the combined dashboard. A container using one core shows 100%. Select a process in the combined list to open its machine.
+- Use **Mirror** for the exact MacRes window, including the graph range and tabs selected on the Mac. **Full size** lets you pan over small text. **Fit window** shows the entire window. Select **Explore** to return to the interactive charts.
+
+All browser controls affect only that browser. There is no remote keyboard or mouse, settings editor, history query, host management or shell. A remote page cannot initiate a new SSH connection or enable monitoring.
+
+![Read-only Swarm dashboard with Byte, the busiest processes, machine list and charts](Explore.png)
+
+<p>
+  <img src="ExploreHost.png" width="294" alt="Phone view of one host and its CPU leaders">
+  <img src="ExplorePoint.png" width="294" alt="Inspecting a network point with Byte on a phone">
+</p>
+
+*These examples use simulated readings in WebKit at desktop and phone sizes.*
 
 ## Start and stop
 
 1. On the Mac, open **Settings → Viewer**. Choose a free port. The examples below use `8787`.
 2. Leave **Private HTTPS host** blank for direct access or SSH forwarding. Select **Enable**, then **Copy link**.
 3. Close settings and open the private link on the same Mac. For another device, first use one of the connection options below.
-4. Choose **Full size** to inspect small text or **Fit window** for the entire dashboard. On a phone or tablet, turn the device sideways or pinch to zoom.
+4. A working link starts in Explore. If the sign-in screen appears, check the address and paste the complete private viewer link.
 
 The viewer is off by default. **Disable** stops it and revokes the link. A new viewer session gets a new link, including after a restart. To replace a link, disable and enable the viewer, then copy it again.
 
 ![Viewer settings showing the port, optional HTTPS hostname and session controls](Viewer.png)
+
+### Use it from the Home Screen
+
+For a private HTTPS address, sign in at the root of the site first. Add that clean address to the Home Screen using the browser’s share menu. Open the shortcut and paste the current link into the locked viewer. The [web app manifest](../src/viewer/app.webmanifest) requests a standalone window and always starts at `/`. Home Screen behavior depends on the device and browser. See [WebKit’s overview](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/). The shortcut contains no viewer key. Expect to reconnect after a restart or reload.
+
+### Which readings appear
+
+Explore uses the app’s existing measurements, including at most five minutes of chart data per monitored machine. Other machines remain **Not monitoring** unless Swarm is open or the owner enabled background monitoring. An authenticated viewer can keep top-process reporting active on existing samplers. It sees up to 32 local leaders, five per reporting remote host and the combined ranking. The Mac controls whether local process groups are combined.
+
+Containers are available only when the Mac is already collecting them. Open Containers on the Mac for its local engines, or enable the per-machine switch and keep that machine’s detail open on the Mac. The combined view has no independent container collector. Readings can be absent during warm-up, a pause, a gap or a disconnect.
 
 ## Configure from a local agent or Terminal
 
@@ -64,8 +90,8 @@ If a sign-in page strips the end of the link, complete sign-in, check the browse
 
 ## Privacy and performance
 
-- Treat the entire link as a password. Anyone with the link and network access to the viewer can see the window, including visible process names, host labels, searches and Byte messages. Share it through a trusted private channel. Avoid pasting it into logs, command lines or shared documents.
-- The part after `#` contains a fresh random key. The viewer page removes it from the address bar, keeps it in memory and sends it in a header when requesting an image. Reloading the page can require the link again. The proxy can see the header and image data. Use only a proxy you trust.
-- MacRes reads its own rendered window. No desktop capture or Screen Recording permission is needed. The dashboard, machine details with top processes and instrument charts are visible. Settings, the host editor, process details and the guide pause sharing and clear the server’s previous image. The browser removes the previous frame on its next refresh. Images already received by a browser cannot be recalled.
-- The app requests an image only for an authenticated viewer. Multiple viewers share a frame at the selected sampling interval, at most twice per second. Large windows are reduced for transmission. Encoding runs on a background thread. Hidden browser tabs stop requesting frames.
-- If the viewer is waiting, bring the MacRes window forward or reduce its size. If it shows **Offline**, check the tunnel or proxy. If it shows **Locked**, copy a fresh link from the running MacRes window.
+- Treat the entire link as a password. Anyone with the link and network access to the viewer can browse monitored hosts, processor models, recent readings, process and available container names. They can also mirror visible searches and Byte messages. Share it through a trusted private channel. Avoid pasting it into logs, command lines or shared documents.
+- The part after `#` contains a fresh random key. The viewer page removes it from the address bar, keeps it in memory and sends it in a header for `/inspect` and `/frame`. Reloading the page can require the link again. The proxy can see the header, readings and images. Use only a proxy you trust.
+- MacRes reads its own rendered window. No desktop capture or Screen Recording permission is needed. The dashboard, machine details with top processes and instrument charts are visible. Settings, the host editor, process details and the guide pause sharing and clear the server’s cached readings and image. The browser removes the prior view on its next refresh. Data already received by a browser cannot be recalled.
+- Explore reuses the sampled data without taking a screenshot. Mirror requests a window image only for an authenticated viewer. Each mode shares a snapshot across clients at the chosen sampling interval, at most twice per second. Large images are reduced and PNG encoding runs on a background thread. Hidden tabs clear their view and stop polling.
+- If Mirror is waiting, choose Explore, bring the MacRes window forward or reduce its size. If it shows **Offline**, check the tunnel or proxy. If it shows **Locked**, copy a fresh link from the running MacRes window.

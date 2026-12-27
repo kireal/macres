@@ -2,6 +2,8 @@
   "use strict";
   const byId = id => document.getElementById(id);
   const status = byId("status"), scale = byId("scale");
+  const mode = byId("mode");
+  let mirror = false;
   let image = byId("image");
   const clock = document.createElement("span");
   const field = byId("link"), notice = byId("notice"), unlock = byId("unlock");
@@ -10,7 +12,8 @@
   let active, timer, current;
 
   function release() {
-    image.hidden = scale.hidden = true;
+    image.hidden = scale.hidden = mode.hidden = true;
+    inspector.clear();
     image.removeAttribute("src");
     if (current) URL.revokeObjectURL(current);
     current = undefined;
@@ -31,6 +34,9 @@
   function signIn(candidate) {
     suspend();
     key = candidate;
+    image.classList.remove("full");
+    scale.textContent = "Full size";
+    mirror = false;
     message("Connecting", "Waiting for MacRes", "Keep the MacRes window open on your Mac.");
     refresh();
   }
@@ -48,12 +54,23 @@
     field.value = "";
     try {
       const url = new URL(value);
-      if (url.origin === location.origin && url.pathname === "/" && valid(url.hash.slice(1))) {
+      if (url.origin === location.origin && !url.username && !url.password && !url.search && url.pathname === "/" && valid(url.hash.slice(1))) {
         signIn(url.hash.slice(1));
         return;
       }
     } catch {}
     lock("Paste the entire private link for this address from MacRes settings.");
+  }
+  function live(response, received, paused = false) {
+    mode.hidden = false;
+    notice.hidden = true;
+    mode.textContent = mirror ? "Explore" : "Mirror";
+    mode.title = mirror ? "Browse charts on this device" : "See the exact Mac window";
+    status.className = paused ? "paused" : "live";
+    clock.textContent = " · " + new Date().toLocaleTimeString();
+    status.replaceChildren(paused ? "Paused" : "Live", clock);
+    const after = Number(response.headers.get("X-MacRes-After-Ms")) || 1000;
+    return Math.max(100, Math.ceil(Math.min(5000, after) - (performance.now() - received)));
   }
   async function refresh() {
     if (!key || document.hidden || active) return;
@@ -62,16 +79,23 @@
     active = request;
     const timeout = setTimeout(() => request.abort(), 8000);
     try {
-      const response = await fetch("/frame", {
+      const response = await fetch(mirror ? "/frame" : "/inspect", {
         headers: {"X-MacRes-Key": key}, signal: request.signal,
         cache: "no-store", mode: "same-origin", redirect: "error"
       });
       if (active !== request) return;
+      const type = response.headers.get("Content-Type")?.split(";",1)[0].trim().toLowerCase();
       if (response.status === 403) {
         lock("The private link is no longer valid. Copy a new one from MacRes settings.");
       } else if (response.status === 204) {
         message("Private", "Viewing paused", "MacRes is showing a private view. The dashboard will return when it closes.");
-      } else if (response.status === 200 && response.headers.get("Content-Type") === "image/png") {
+      } else if (!mirror && response.status === 200 && type === "application/json") {
+        const received = performance.now();
+        const sample = await response.json();
+        if (active !== request) return;
+        inspector.update(sample);
+        delay = live(response, received, sample.paused);
+      } else if (mirror && response.status === 200 && type === "image/png") {
         const received = performance.now();
         const blob = await response.blob();
         if (active !== request) return;
@@ -95,14 +119,15 @@
           if (current !== url) URL.revokeObjectURL(url);
         }
         scale.hidden = false;
-        notice.hidden = true;
-        status.className = "live";
-        clock.textContent = " · " + new Date().toLocaleTimeString();
-        status.replaceChildren("Live", clock);
-        const after = Number(response.headers.get("X-MacRes-After-Ms")) || 1000;
-        delay = Math.max(100, Math.ceil(Math.min(5000, after) - (performance.now() - received)));
+        delay = live(response, received);
       } else {
-        message("Waiting", "Waiting for an image", "Bring MacRes forward on the Mac or make its window smaller.");
+        if (mirror) {
+          message("Waiting", "Waiting for an image", "Bring MacRes forward or choose Explore to see the dashboard.");
+          mode.hidden = false;
+          mode.textContent = "Explore";
+        } else {
+          message("Waiting", "Waiting for readings", "Keep MacRes open on your Mac.");
+        }
       }
     } catch {
       if (active === request) {
@@ -127,6 +152,16 @@
   }
   byId("connect").onclick = connect;
   field.onkeydown = e => { if (e.key === "Enter") connect(); };
+  mode.onclick = () => {
+    if (!key) return;
+    suspend();
+    mirror = !mirror;
+    image.classList.remove("full");
+    scale.textContent = "Full size";
+    notice.parentElement.scrollTo(0,0);
+    byId("title").textContent = mirror ? "Opening the Mac window" : "Loading graphs";
+    refresh();
+  };
   scale.onclick = () => {
     scale.textContent = image.classList.toggle("full") ? "Fit window" : "Full size";
   };

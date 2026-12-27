@@ -30,6 +30,9 @@ impl Viewer {
     pub fn watching(&self) -> bool {
         self.server.as_ref().is_some_and(Server::watching)
     }
+    pub fn exploring(&self) -> bool {
+        self.server.as_ref().is_some_and(Server::exploring)
+    }
     pub fn enabled(&self) -> bool {
         self.server.is_some()
     }
@@ -79,7 +82,7 @@ impl Viewer {
                     .ok_or("Enable the viewer before copying the link.")?;
                 ctx.copy_text(s.link());
                 self.notice = Some((
-                    "Private link copied. Close Settings to resume the mirror.",
+                    "Private link copied. Close Settings to resume sharing.",
                     MINT,
                 ));
             }
@@ -133,7 +136,7 @@ impl Viewer {
         let x = r.left();
         let y = r.top();
         let on = self.enabled();
-        left(&p, x, y + 24., "Read-only mirror", sans(17.), BRIGHT);
+        left(&p, x, y + 24., "Read-only viewer", sans(17.), BRIGHT);
         let (status, accent) = if on {
             ("ENABLED", MINT)
         } else {
@@ -145,7 +148,7 @@ impl Viewer {
             &p,
             x,
             y + 55.,
-            "Share the current MacRes view, including visible process and host names.",
+            "Browse graphs and machines on your phone, tablet or another computer.",
             sans(14.),
             INK,
         );
@@ -153,7 +156,7 @@ impl Viewer {
             &p,
             x,
             y + 78.,
-            "Viewers can only watch. Settings, host editing and process details stay private.",
+            "Viewers can also mirror this window. Settings and process details stay private.",
             sans(14.),
             INK,
         );
@@ -240,7 +243,7 @@ impl Viewer {
             &p,
             x,
             y + 283.,
-            "Anyone with the link and access to the viewer can see the shared view.",
+            "Viewers can see host, container and process names and up to five minutes of charts.",
             sans(13.5),
             INK,
         );
@@ -318,6 +321,9 @@ impl App {
                 return;
             }
             server.refresh(ctx, allowed, Duration::from_millis(self.schedule.millis));
+        }
+        if allowed && let Some(server) = self.viewer.server.as_ref() {
+            server.provide_dashboard(|| self.dashboard_payload(ctx));
         }
     }
 }

@@ -112,7 +112,13 @@ fn static_shell_and_invalid_requests_never_start_capture() {
     );
     assert_eq!(server.http.key.len(), 64);
     assert!(refresh(&mut server, true).is_none());
-    for path in ["/", "/viewer.js", "/viewer.css"] {
+    for path in [
+        "/",
+        "/viewer.js",
+        "/viewer.css",
+        "/app.webmanifest",
+        "/font-license.txt",
+    ] {
         let reply = call(
             port,
             &format!("GET {path} HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n"),
@@ -279,4 +285,138 @@ fn measure_viewer_frames() {
         times[5],
         times[9]
     );
+}
+
+#[test]
+fn dashboard_is_demand_driven_shared_and_revoked_independently_of_gpu_capture() {
+    let mut server = Server::start(0, Context::default(), None).unwrap();
+    let port = server.port();
+    let req = request(&server).replace("/frame", "/inspect");
+    assert!(refresh(&mut server, true).is_none());
+    assert!(call(port, &req.replace(&server.http.key, "")).starts_with(b"HTTP/1.1 403"));
+    assert!(!server.watching());
+    server.provide_dashboard(|| panic!("idle viewer serialized activity"));
+    let query = req.clone();
+    let client = thread::spawn(move || call(port, &query));
+    let end = Instant::now() + Duration::from_secs(2);
+    while !server.exploring() {
+        assert!(Instant::now() < end);
+        thread::sleep(Duration::from_millis(2));
+    }
+    assert!(refresh(&mut server, true).is_none());
+    assert!(!server.http.feed.watching());
+    let sample = format!(
+        r#"{{"scope":"local","points":[{}]}}"#,
+        "[100,45,29],".repeat(800).trim_end_matches(',')
+    );
+    let sample = sample.as_bytes();
+    server.provide_dashboard(|| Some(sample.to_vec()));
+    let reply = client.join().unwrap();
+    assert!(reply.starts_with(b"HTTP/1.1 200 OK"));
+    assert!(String::from_utf8_lossy(&reply).contains("Content-Type: application/json\r\n"));
+    assert!(reply.ends_with(sample));
+    assert!(call(port, &req).ends_with(sample));
+    let encoded = call(
+        port,
+        &req.replace("Host:", "Accept-Encoding: deflate, gzip, br\r\nHost:"),
+    );
+    let body = encoded.windows(4).position(|b| b == b"\r\n\r\n").unwrap() + 4;
+    assert!(String::from_utf8_lossy(&encoded[..body]).contains("Content-Encoding: gzip"));
+    let mut plain = Vec::new();
+    flate2::read::GzDecoder::new(&encoded[body..])
+        .read_to_end(&mut plain)
+        .unwrap();
+    assert_eq!(plain, sample);
+    assert!(
+        call(
+            port,
+            &req.replace("Host:", "Accept-Encoding: gzip;q=0\r\nHost:")
+        )
+        .ends_with(sample)
+    );
+    server.provide_dashboard(|| panic!("rebuilt the same sample"));
+    assert!(refresh(&mut server, false).is_none());
+    assert!(!server.watching());
+    let redacted = call(port, &req);
+    assert!(redacted.starts_with(b"HTTP/1.1 204"));
+    assert!(redacted.ends_with(b"\r\n\r\n"));
+    assert!(refresh(&mut server, true).is_none());
+    let client = thread::spawn(move || call(port, &req));
+    let end = Instant::now() + Duration::from_secs(2);
+    while !server.exploring() {
+        assert!(
+            !client.is_finished(),
+            "reused stale dashboard after privacy changed"
+        );
+        assert!(Instant::now() < end);
+        thread::sleep(Duration::from_millis(2));
+    }
+    refresh(&mut server, false);
+    server.provide_dashboard(|| panic!("delivered dashboard from a private view"));
+    assert!(client.join().unwrap().starts_with(b"HTTP/1.1 204"));
+}
+
+#[test]
+fn two_page_loads_can_fetch_their_assets_while_live_feeds_wait() {
+    let mut server = Server::start(0, Context::default(), None).unwrap();
+    refresh(&mut server, true);
+    let port = server.port();
+    let pending: Vec<_> = ["/inspect", "/frame"]
+        .into_iter()
+        .map(|path| {
+            let text = request(&server).replace("/frame", path);
+            thread::spawn(move || call(port, &text))
+        })
+        .collect();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !server.exploring() || !server.http.feed.watching() {
+        assert!(
+            Instant::now() < deadline,
+            "waiting for the two live requests"
+        );
+        thread::sleep(Duration::from_millis(1));
+    }
+    // Open both sets before reading the first response, as can happen
+    // when a private proxy forwards multiple browser requests together.
+    let assets = [
+        "/",
+        "/viewer.css",
+        "/viewer.js",
+        "/app.webmanifest",
+        "/icon.png",
+        "/byte.png",
+        "/skyline.png",
+        "/pixel.ttf",
+    ];
+    let mut clients: Vec<_> = assets
+        .iter()
+        .chain(&assets)
+        .map(|path| {
+            let socket = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            (path, socket)
+        })
+        .collect();
+    for (path, client) in &mut clients {
+        write!(
+            client,
+            "GET {path} HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n"
+        )
+        .unwrap();
+    }
+    for (path, mut client) in clients {
+        let mut response = Vec::new();
+        client.read_to_end(&mut response).unwrap();
+        assert!(response.starts_with(b"HTTP/1.1 200 OK"), "{path}");
+        if *path == "/viewer.js" {
+            let script = std::str::from_utf8(&response).unwrap();
+            assert!(script.contains("const MacResCharts") && script.contains("const inspector"));
+        }
+    }
+    refresh(&mut server, false);
+    for pending in pending {
+        assert!(pending.join().unwrap().starts_with(b"HTTP/1.1 204"));
+    }
 }

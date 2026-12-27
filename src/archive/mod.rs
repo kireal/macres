@@ -31,7 +31,8 @@ const CLEARING: u8 = 1;
 const CLEARED: u8 = 2;
 const CLEAR_FAILED: u8 = 3;
 
-#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 #[repr(u8)]
 pub enum Mode {
     Off,

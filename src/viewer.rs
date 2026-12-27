@@ -1,4 +1,4 @@
-//! Opt-in, read-only mirror of MacRes's own Metal window. The network code
+//! Read-only Metal mirror and interactive dashboard. The network code
 //! receives no reference to the app, sampler, archive or input handling.
 mod feed;
 mod frame;
@@ -66,6 +66,7 @@ impl Server {
         let http = Arc::new(http::Http {
             ctx,
             feed: Arc::default(),
+            inspect: feed::Feed::default(),
             host: https_host.map(str::to_owned),
             key,
         });
@@ -107,7 +108,13 @@ impl Server {
     }
 
     pub fn watching(&self) -> bool {
-        self.http.feed.watching()
+        self.http.feed.watching() || self.exploring()
+    }
+    pub fn exploring(&self) -> bool {
+        self.http.inspect.watching()
+    }
+    pub fn provide_dashboard(&self, build: impl FnOnce() -> Option<Vec<u8>>) {
+        self.http.inspect.provide(build);
     }
 
     pub fn refresh(&mut self, ctx: &Context, allowed: bool, interval: Duration) {
@@ -115,6 +122,7 @@ impl Server {
         if self.policy != Some((allowed, interval)) {
             self.policy = Some((allowed, interval));
             self.http.feed.configure(allowed, interval);
+            self.http.inspect.configure(allowed, interval);
         }
         if allowed {
             self.http.feed.capture(ctx, &self.tx);
@@ -126,5 +134,7 @@ impl Drop for Server {
     fn drop(&mut self) {
         self.http.feed.stopped.store(true, Ordering::Release);
         self.http.feed.configure(false, Duration::ZERO);
+        self.http.inspect.stopped.store(true, Ordering::Release);
+        self.http.inspect.configure(false, Duration::ZERO);
     }
 }

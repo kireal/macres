@@ -10,16 +10,18 @@ use chart::{Trace, draw_graph};
 #[derive(Default)]
 pub(super) struct Board {
     previous_pane: Option<Pane>,
+    revision: u64,
+    continuity: u64,
     pub(super) ranking_enabled: bool,
     local: Stream,
     local_top: Vec<TopProcess>,
     timeline: Timeline,
-    history: History,
+    pub(super) history: History,
     totals: Totals,
     at: Option<Instant>,
     changed: Option<Instant>,
-    ranked: Vec<Ranked>,
-    ranked_hosts: u16,
+    pub(super) ranked: Vec<Ranked>,
+    pub(super) ranked_hosts: u16,
 }
 
 impl Board {
@@ -43,6 +45,9 @@ impl Board {
     }
 
     fn clear_ranking(&mut self) {
+        if !self.ranked.is_empty() {
+            self.revision = self.revision.wrapping_add(1);
+        }
         self.ranked.clear();
         self.local_top.clear();
         self.ranked_hosts = 0;
@@ -58,7 +63,9 @@ impl Board {
         self.suspend();
         // Edits can renumber hosts while paused. Old coverage bits no
         // longer identify the same machines, even before the next frame.
+        self.continuity = self.continuity.wrapping_add(1);
         self.totals = Totals::default();
+        self.revision = self.revision.wrapping_add(1);
     }
 
     pub(super) fn advance(&mut self, peers: &[Peer], period: Duration) -> Option<Duration> {
@@ -74,6 +81,9 @@ impl Board {
         let Some(frame) = self.timeline.advance(&streams[..=peers.len()], now, period) else {
             return self.timeline.wait();
         };
+        if frame.discontinuous {
+            self.continuity = self.continuity.wrapping_add(1);
+        }
         let smooth = !frame.discontinuous && self.totals.coverage == frame.totals.coverage;
         if frame.discontinuous
             && let Some(old) = self.at
@@ -83,6 +93,7 @@ impl Board {
                 .push(old + (frame.at - old) / 2, &Sample::default());
         }
         self.totals = frame.totals;
+        self.revision = self.revision.wrapping_add(1);
         self.history.push(frame.at, &sample(self.totals.reading));
         self.at = Some(frame.at);
         self.changed = smooth.then(Instant::now);
@@ -134,7 +145,7 @@ impl View {
     }
 
     pub fn rankings(&mut self, visible: bool) {
-        let enabled = visible && self.combined();
+        let enabled = visible && (self.combined() || self.exploring);
         if self.board.ranking_enabled && !enabled {
             self.board.clear_ranking();
         }
@@ -475,5 +486,113 @@ impl View {
             display.graph(ui, rect(x, next, w, panels.bottom() - next), b);
         }
         display.tasks(ui, panels.with_min_x(panels.right() - right))
+    }
+}
+
+impl View {
+    pub(in crate::ui) fn byte_revision(&self, private: bool) -> (u64, bool, bool, u16) {
+        let now = Instant::now();
+        let valid = self.peers.iter().enumerate().fold(1u16, |mask, (i, peer)| {
+            if !peer.watch.nested && peer.data(now, self.paused).is_some() {
+                mask | (1 << (i + 1))
+            } else {
+                mask
+            }
+        });
+        (self.board.revision, self.paused, private, valid)
+    }
+
+    pub(super) fn fresh_totals(&self, valid: u16) -> Totals {
+        // A pause or disconnect may precede the next aggregate frame. Never
+        // revive a delayed host from the dashboard’s frozen totals.
+        if self.board.totals.coverage.active & !valid == 0 {
+            self.board.totals
+        } else {
+            Totals::default()
+        }
+    }
+
+    pub(in crate::ui) fn byte_snapshot(&self, private: bool) -> crate::ui::byte::swarm::Snapshot {
+        use crate::ui::byte::swarm::{Host as ByteHost, Snapshot};
+        let now = Instant::now();
+        let name = |index: usize| {
+            if private {
+                if index == 0 {
+                    "This Mac".into()
+                } else {
+                    format!("Host {index}")
+                }
+            } else {
+                self.host_name(index)
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(48)
+                    .collect()
+            }
+        };
+        let revision = self.byte_revision(private);
+        let totals = self.fresh_totals(revision.3);
+        let hosts = (0..=self.peers.len())
+            .filter_map(|index| {
+                let mut reading = if index == 0 {
+                    (totals.coverage.active & 1 != 0).then_some(self.local)?
+                } else {
+                    let peer = &self.peers[index - 1];
+                    if peer.watch.nested {
+                        return None;
+                    }
+                    peer.data(now, self.paused)?
+                };
+                let bit = 1 << index;
+                if totals.coverage.active & bit == 0 {
+                    return None;
+                }
+                if totals.coverage.cpu & bit == 0 {
+                    reading.cpu = None;
+                }
+                if totals.coverage.memory & bit == 0 {
+                    reading.memory = None;
+                }
+                Some(ByteHost {
+                    name: name(index),
+                    reading,
+                })
+            })
+            .collect();
+        let process = if private || self.paused {
+            None
+        } else {
+            self.board
+                .ranked
+                .iter()
+                .filter(|p| p.share >= 0.1 && totals.coverage.cpu & (1 << p.host) != 0)
+                .max_by(|a, b| a.share.total_cmp(&b.share))
+                .map(|p| {
+                    let task: String = p
+                        .process
+                        .name
+                        .chars()
+                        .filter(|c| !c.is_control())
+                        .take(48)
+                        .collect();
+                    format!("{:.1}% of Swarm CPU · {task} on {}", p.share, name(p.host))
+                })
+        };
+        Snapshot {
+            revision,
+            at: self.board.at,
+            continuity: self.board.continuity,
+            totals,
+            expected: 1 + self.peers.iter().filter(|p| !p.watch.nested).count(),
+            excluded: self.peers.iter().filter(|p| p.watch.nested).count(),
+            contributors: (0..=self.peers.len())
+                .filter(|i| totals.coverage.active & (1 << i) != 0)
+                .map(name)
+                .collect::<Vec<_>>()
+                .join(" · "),
+            hosts,
+            process,
+            process_hosts: (self.board.ranked_hosts & totals.coverage.cpu).count_ones(),
+        }
     }
 }

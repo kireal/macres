@@ -2,6 +2,7 @@
 //! enabled process history share the same paced SSH connection.
 pub mod aggregate;
 pub mod config;
+pub(crate) mod containers;
 #[cfg(test)]
 mod linux_tests;
 mod protocol;

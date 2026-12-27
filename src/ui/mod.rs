@@ -8,6 +8,7 @@ mod glyph;
 mod menu;
 mod preferences;
 use preferences::Preferences;
+mod settings;
 mod style;
 mod swarm;
 mod table;
@@ -35,7 +36,7 @@ use table::Table;
 
 const LOGO: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mascot.rgba"));
 const SKYLINE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/skyline.rgba"));
-const CADENCES: [u64; 4] = [500, 1000, 2000, 5000];
+pub(crate) const CADENCES: [u64; 4] = [500, 1000, 2000, 5000];
 const WINDOWS: [u64; 6] = [30, 60, 300, 900, 1800, crate::history::MAX_SECONDS];
 const RANGE_WIDTH: f32 = WINDOWS.len() as f32 * 45.;
 
@@ -233,6 +234,7 @@ impl App {
                 let mut view = swarm::View::new(options.snapshot.is_none());
                 view.sink = recorder.sink.clone();
                 view.background = prefs.background_swarm;
+                view.local_containers = prefs.local_containers;
                 if options.view == "swarm-overview" {
                     view.enter_combined(Pane::Processes);
                 }
@@ -282,6 +284,10 @@ impl App {
         self.byte.enabled && ctx.content_rect().width() >= 1300.0 && !self.table.expanded
     }
     fn draw_byte(&mut self, ui: &mut Ui, area: Rect) -> bool {
+        self.byte.set_swarm(
+            (self.table.pane == Pane::Swarm && self.swarm.combined()).then_some(&self.swarm),
+            self.private,
+        );
         self.byte.draw(
             ui,
             area,
@@ -441,18 +447,21 @@ impl App {
     fn sync_swarm(&mut self, ctx: &egui::Context) {
         self.swarm.sharing = self.viewer.enabled();
         self.swarm.mirrored = self.viewer.watching();
+        // An authenticated dashboard can request rankings only on connections
+        // the owner is already monitoring. It never adds an SSH destination.
+        self.swarm.exploring =
+            self.viewer.exploring() && (self.swarm.background || self.table.pane == Pane::Swarm);
         let visible = self.swarm.mirrored || ctx.input(|i| i.viewport().visible() != Some(false));
         let detail = match self.dialog {
             Some(Dialog::Mac(index)) if visible => index.checked_sub(1),
             _ => None,
         };
-        self.swarm.rankings(
-            self.table.pane == Pane::Swarm
-                && !self.table.expanded
-                && !self.schedule.paused
-                && self.dialog.is_none()
-                && visible,
-        );
+        let dashboard = self.table.pane == Pane::Swarm
+            && !self.table.expanded
+            && self.dialog.is_none()
+            && visible;
+        self.swarm
+            .rankings((dashboard || self.swarm.exploring) && !self.schedule.paused);
         self.swarm.sync(
             ctx,
             self.table.pane == Pane::Swarm,
@@ -460,6 +469,15 @@ impl App {
             self.schedule.millis,
             detail,
         );
+        let inspecting = match self.dialog {
+            Some(Dialog::Mac(index)) if visible => Some(index),
+            _ => None,
+        };
+        self.swarm
+            .sync_container_detail(ctx, inspecting, self.private);
+        if self.table.pane != Pane::Swarm || !self.swarm.combined() {
+            self.byte.set_swarm(None, self.private);
+        }
     }
 
     fn status(&self, ctx: &egui::Context) -> (Color32, &'static str) {
@@ -619,14 +637,7 @@ impl App {
             }
             left(p, l + 22., y, label, sans(13.), tint);
             if response.on_hover_text(hint).clicked() && (!selected || self.table.expanded) {
-                if i == 1 {
-                    self.swarm.enter_combined(self.table.pane);
-                    self.table.pane = Pane::Swarm;
-                } else if !selected {
-                    self.table.pane = self.swarm.leave_combined();
-                }
-                self.table.expanded = false;
-                self.transition = 1.;
+                self.set_dashboard(i == 1);
             }
         }
         let origin = r.right() - 51.;
@@ -954,11 +965,13 @@ impl eframe::App for App {
         // Logic runs even when covered. A pending egui screenshot requests
         // its own paint, so only submit that one command at the deadline.
         self.screenshot(ctx);
-        if let Some(control) = &self.control {
-            let private = !self.can_mirror();
-            control.handle(|request| self.viewer.command(ctx, request, private));
+        if let Some(pending) = self
+            .control
+            .as_ref()
+            .and_then(crate::control::Control::take)
+        {
+            pending.handle(|request| self.handle_command(ctx, request));
         }
-        self.mirror(ctx, true);
         if self.swarm.reload_if_changed(ctx) && matches!(self.dialog, Some(Dialog::Mac(i)) if i > 0)
         {
             // Remote detail dialogs are indexed by their saved slot.
@@ -985,6 +998,7 @@ impl eframe::App for App {
         }
         if self.schedule.paused {
             self.sync_swarm(ctx);
+            self.mirror(ctx, true);
             return;
         }
         self.swarm.record_intervals(inbox.swarm);
@@ -1021,6 +1035,9 @@ impl eframe::App for App {
             self.sample = update.data;
         }
         self.sync_swarm(ctx);
+        // Service a pending viewer after draining the sampler. Covered
+        // windows may have no paint pass before the next sampling tick.
+        self.mirror(ctx, true);
     }
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();

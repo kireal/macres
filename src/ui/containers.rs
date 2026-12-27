@@ -148,7 +148,7 @@ enum Line {
 
 #[derive(Default)]
 pub(super) struct View {
-    engines: Vec<Engine>,
+    pub(super) engines: Vec<Engine>,
     lines: Vec<Line>,
     total: usize,
     matching: usize,

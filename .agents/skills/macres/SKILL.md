@@ -1,6 +1,6 @@
 ---
 name: macres
-description: Use MacRes on Apple silicon to check local or Swarm load, choose a machine for a workload, inspect recent process leaders and historical utilization, add and remove saved SSH hosts, or configure the private read-only HTTP viewer.
+description: Use MacRes on Apple silicon to check local or Swarm load, choose a machine for a workload, inspect recent process leaders and historical utilization, add and remove saved SSH hosts, set the global sampling interval and dashboard, or configure the private read-only HTTP viewer.
 ---
 
 # MacRes Swarm
@@ -33,9 +33,18 @@ Change membership only when requested. Adding a trusted SSH target can make the 
 
 For Swarm, JSON schema version 1 uses exit 0 for success, 1 for invalid input, 2 for no matching history or capacity, 3 for unavailable storage or conflicting host edits and 4 for an unsupported archive format. On exit 3 from a host edit, reread `macres swarm hosts --json` before retrying. Check that the requested change still applies. Avoid editing SQLite, SSH files or `swarm.json` directly. See [the CLI guide](../../../docs/CLI.md) for all flags and measurement limits.
 
+For optional host Docker readings, preview `macres swarm containers build-mac --state on --dry-run --json`. Only enable on request. The exact saved address and optional `--source` follow the removal rules. Check `containers` in `swarm hosts --json`. An enabled machine can start an extra SSH session when opened. `--state off` revokes it. No container history is collected.
+
+## Configure the running app
+
+1. Read `macres settings status --json --private` on the owner’s account. Use `macres settings --help` for supported options. The app must be running.
+2. Preview the requested changes together, for example `macres settings configure --interval-ms 5000 --view swarm --dry-run --json`. Use the global cadence 500, 1000, 2000 or 5000 ms. `--view this-mac|swarm` lasts for the session. Pause stays in effect.
+3. Only include fields the owner requested. `--monitor swarm|always` controls when SSH sessions run. Opening Swarm or enabling continuous monitoring may prompt for keys. `--recording off|load|processes` controls future samples and the last option stores sampled process names for seven days. `--byte on|off` controls the guide. `--local-containers on|off` governs This Mac’s machine detail.
+4. Apply without `--dry-run`, then recheck status. Do not assume a timed-out command failed. Close modal dialogs on the Mac before changing Byte or the dashboard. `settings` uses the same local connection and error codes as `viewer`.
+
 ## Configure the read-only viewer
 
-Start with `macres viewer status --json --private`. The alias `macres http` accepts the same commands. A running GUI and the same local macOS account are required. Commands go over a Unix socket. The HTTP listener serves images only after authorization and exposes no controls.
+Start with `macres viewer status --json --private`. The alias `macres http` accepts the same commands. A running GUI and the same local macOS account are required. Commands go over a Unix socket. Only authorized viewers can explore a bounded dashboard or mirror the window. The browser has no app controls.
 
 1. On request, save settings with `macres viewer configure --port 8787 --local-only`. For a user-provided private proxy, substitute `--https-host metrics.example.com` for `--local-only`, using the exact host without a scheme, port or path. This setting does not configure a tunnel or publish a site.
 2. Enable only when requested. Use `macres viewer enable` for the saved settings or supply options in the same call. Check the returned state. While enabled, changing either setting requires disabling first, which invalidates every current link.

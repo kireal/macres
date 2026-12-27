@@ -115,6 +115,10 @@ impl View {
             return Err("That SSH address and source are already in Swarm.");
         }
         if let Some(i) = editing {
+            // A rename keeps the opt-in. A new login, source or machine needs a new choice.
+            if hosts[i].address() == next.address() && hosts[i].source == next.source {
+                next.containers = hosts[i].containers;
+            }
             hosts[i] = next.clone();
         } else {
             if hosts.len() >= config::MAX_HOSTS {

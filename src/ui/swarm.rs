@@ -1,5 +1,7 @@
 //! Swarm owns remote readings. Background sampling is a separate opt-in.
 //! Remote processes never enter the local process table or Byte’s journal.
+mod browser;
+mod containers;
 mod detail;
 mod editor;
 mod list;
@@ -101,6 +103,9 @@ fn sample(data: Reading) -> Sample {
 }
 
 struct Peer {
+    // A viewer may keep a detail open across host edits. Slot, CPU and
+    // label aren't identities. This in-memory number carries no login data.
+    viewer_id: u64,
     watch: Watch,
     status: Status,
     history: History,
@@ -111,7 +116,10 @@ struct Peer {
 }
 impl Peer {
     fn new(host: Host) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT_ID: AtomicU64 = AtomicU64::new(1);
         Self {
+            viewer_id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             watch: Watch::new(host),
             status: Status::Connecting,
             history: History::default(),
@@ -137,13 +145,18 @@ impl Peer {
             self.restart();
         }
     }
-    fn receive(&mut self) {
+    // A covered window can receive a disconnect and a fresh reading in
+    // one batch. Let the caller invalidate any old detail reader in between.
+    fn receive(&mut self) -> bool {
+        let mut disconnected = false;
         for (stamp, status) in self.watch.take() {
+            disconnected |= matches!(status, Status::Trouble(..) | Status::Connecting);
             if let Some(model) = self.watch.model() {
                 self.model = Some(model);
             }
             self.record(stamp, status);
         }
+        disconnected
     }
     fn record(&mut self, stamp: Instant, incoming: Status) {
         if incoming == self.status {
@@ -258,7 +271,10 @@ pub(super) struct View {
     revision: Option<config::Revision>,
     last_check: Instant,
     pub background: bool,
+    pub local_containers: bool,
+    container_detail: containers::Panel,
     pub mirrored: bool,
+    pub exploring: bool,
     pub sharing: bool,
     monitor: Monitor,
     peers: Vec<Peer>,
@@ -307,7 +323,10 @@ impl View {
             revision,
             last_check: Instant::now(),
             background: false,
+            local_containers: false,
+            container_detail: containers::Panel::default(),
             mirrored: false,
+            exploring: false,
             sharing: false,
             monitor: Monitor::default(),
             peers,
@@ -361,6 +380,18 @@ impl View {
         if old == saved {
             return false;
         }
+        // Per-host display choices do not move slots. Keep the open detail,
+        // SSH stream and chart history while accepting a CLI opt-in or revocation.
+        if saved.len() == old.len()
+            && old.iter().zip(&saved).all(|(a, b)| {
+                a.address() == b.address() && a.label() == b.label() && a.source == b.source
+            })
+        {
+            for (p, h) in self.peers.iter_mut().zip(saved) {
+                p.watch.host.containers = h.containers;
+            }
+            return false;
+        }
         self.form.reconcile(&old, &saved);
         let mut previous = std::mem::take(&mut self.peers);
         for host in saved {
@@ -395,6 +426,7 @@ impl View {
         Ok(())
     }
     pub fn stop(&mut self) {
+        self.container_detail.stop();
         self.monitor.stop();
     }
 
@@ -486,7 +518,7 @@ impl View {
             changed_query |= peer.watch.configure(
                 millis,
                 repaint,
-                (repaint || (self.mirrored && visible && active))
+                (repaint || (self.mirrored && (visible || self.exploring) && active))
                     && !peer.held
                     && (detail == Some(i) || (self.board.ranking_enabled && !peer.watch.nested)),
             );
@@ -512,8 +544,8 @@ impl View {
         }
         if active && !self.peers.is_empty() {
             for peer in &mut self.peers {
-                if !peer.held {
-                    peer.receive();
+                if !peer.held && peer.receive() {
+                    self.container_detail.disconnected(&peer.watch.host);
                 }
             }
             if repaint {

@@ -43,6 +43,7 @@ pub(super) struct Preferences {
     pub history: u64,
     pub recording: crate::archive::Mode,
     pub background_swarm: bool,
+    pub local_containers: bool,
     pub viewer_port: u16,
     pub viewer_host: String,
     pub sensors: bool,
@@ -69,6 +70,7 @@ impl Default for Preferences {
             history: 60,
             recording: crate::archive::Mode::default(),
             background_swarm: false,
+            local_containers: false,
             viewer_port: 8787,
             viewer_host: String::new(),
             sensors: true,
@@ -105,6 +107,7 @@ impl Preferences {
                         .filter(|v| CADENCES.contains(v))
                         .unwrap_or(p.millis)
                 }
+                "local_containers" => p.local_containers = val.parse().unwrap_or(false),
                 "background_swarm" => p.background_swarm = val.parse().unwrap_or(false),
                 "viewer_port" => {
                     p.viewer_port = val
@@ -160,11 +163,12 @@ impl Preferences {
     }
     fn encode(&self) -> String {
         format!(
-            "interval_ms={}\nhistory_s={}\nrecording={}\nbackground_swarm={}\nviewer_port={}\nviewer_host={}\ngpu_sensors={}\nmotion={}\nbyte_reactions={}\nbyte={}\nlookback_s={}\ngroup={}\npin={}\nsort={}\ndescending={}\n",
+            "interval_ms={}\nhistory_s={}\nrecording={}\nbackground_swarm={}\nlocal_containers={}\nviewer_port={}\nviewer_host={}\ngpu_sensors={}\nmotion={}\nbyte_reactions={}\nbyte={}\nlookback_s={}\ngroup={}\npin={}\nsort={}\ndescending={}\n",
             self.millis,
             self.history,
             self.recording.label(),
             self.background_swarm,
+            self.local_containers,
             self.viewer_port,
             self.viewer_host,
             self.sensors,
@@ -231,6 +235,32 @@ impl Preferences {
             }
             _ => "Could not save settings. Check the MacRes folder and available space.",
         })
+    }
+
+    pub fn apply_settings(&mut self, r: &crate::control::settings::Request) {
+        if let Some(v) = r.interval_ms {
+            self.millis = v;
+        }
+        if let Some(v) = r.recording {
+            self.recording = v;
+        }
+        if let Some(v) = r.monitor {
+            self.background_swarm = v == crate::control::settings::Monitor::Always;
+        }
+        if let Some(v) = r.byte {
+            self.byte = v;
+        }
+        if let Some(v) = r.local_containers {
+            self.local_containers = v;
+        }
+    }
+
+    pub fn save_settings(r: &crate::control::settings::Request) -> Result<(), &'static str> {
+        Self::update(|p| p.apply_settings(r))
+    }
+
+    pub fn save_local_containers(on: bool) -> Result<(), &'static str> {
+        Self::update(|p| p.local_containers = on)
     }
 
     pub fn save_monitoring(

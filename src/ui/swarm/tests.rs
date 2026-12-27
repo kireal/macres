@@ -645,3 +645,243 @@ fn external_edits_keep_existing_sessions_and_never_reassign_a_saved_slot() {
     assert!(view.commit().is_err());
     assert_eq!(view.hosts(), hosts);
 }
+
+#[test]
+fn byte_snapshot_uses_weighted_totals_and_excludes_missing_and_overlapping_hosts() {
+    for millis in [500, 5000] {
+        let ctx = Context::default();
+        let mut view = View::new(false);
+        view.peers = vec![
+            host("dev@work", "Guest secret"),
+            host("work", "Build"),
+            host("gone", "Missing"),
+            host("late", "Delayed"),
+        ];
+        view.peers[1].watch.host.source = config::Source::WindowsWsl;
+        view.peers[2].held = true;
+        view.enter_combined(Pane::Processes);
+        view.sync(&ctx, true, false, millis, None);
+        let local = Reading {
+            capacity: Some(2.),
+            ..reading(100.)
+        };
+        view.local = local;
+        view.record_intervals([(history_time(), Some(local))].into());
+        view.peers[0]
+            .watch
+            .send_test_status(Status::Live(Instant::now(), reading(99.)));
+        view.peers[1].watch.send_test_status(Status::Live(
+            Instant::now(),
+            Reading {
+                capacity: Some(8.),
+                network: None,
+                ..reading(0.)
+            },
+        ));
+        view.peers[3].record(
+            history_time() - Duration::from_secs(10),
+            Status::Live(Instant::now() - Duration::from_secs(10), reading(100.)),
+        );
+        view.sync(&ctx, true, false, millis, None);
+        let snapshot = view.byte_snapshot(false);
+        assert_eq!(snapshot.totals.reading.cpu, Some(20.));
+        assert_eq!(snapshot.totals.reading.capacity, Some(10.));
+        assert_eq!(snapshot.totals.coverage.active, 0b101);
+        assert_eq!(snapshot.totals.coverage.network, 1);
+        assert_eq!((snapshot.expected, snapshot.excluded), (4, 1));
+        assert_eq!(snapshot.contributors, "This Mac · Build");
+        assert_eq!(snapshot.hosts.len(), 2);
+        assert!(!snapshot.contributors.contains("secret"));
+        assert!(view.byte_snapshot(true).contributors.contains("Host 2"));
+        assert!(!view.byte_snapshot(true).contributors.contains("Build"));
+        // Disconnect can happen before another combined frame, including at pause.
+        let old_revision = view.byte_revision(false);
+        view.peers[1].held = true;
+        assert_ne!(view.byte_revision(false), old_revision);
+        assert_eq!(view.byte_snapshot(false).totals.coverage.active, 0);
+    }
+}
+
+#[test]
+fn byte_private_snapshot_and_pause_never_expose_process_identities() {
+    let ctx = Context::default();
+    let mut view = View::new(false);
+    view.peers = vec![host("worker", "Secret host")];
+    view.enter_combined(Pane::Processes);
+    view.rankings(true);
+    view.sync(&ctx, true, false, 500, None);
+    view.peers[0].watch.send_test_ranking(
+        Status::Live(Instant::now(), reading(70.)),
+        crate::swarm::TopProcess {
+            pid: 999,
+            name: "Secret task".into(),
+            cpu: 20.,
+            rss: 1024,
+        },
+    );
+    view.sync(&ctx, true, false, 500, None);
+    let snapshot = view.byte_snapshot(false);
+    assert!(
+        snapshot
+            .process
+            .as_ref()
+            .unwrap()
+            .contains("Secret task on Secret host")
+    );
+    assert!(!snapshot.process.unwrap().contains("999"));
+    let private = view.byte_snapshot(true);
+    assert!(private.process.is_none());
+    assert_eq!(private.contributors, "Host 1");
+    assert_eq!(private.hosts[0].name, "Host 1");
+    view.sync(&ctx, true, true, 500, None);
+    assert!(view.byte_snapshot(false).process.is_none());
+    assert_eq!(view.byte_snapshot(false).totals.coverage.active, 2);
+}
+
+#[test]
+fn byte_follows_top_switch_in_dock_and_dialog_with_reactions_disabled() {
+    for size in [vec2(1760., 930.), vec2(960., 630.)] {
+        let (ctx, mut app) = fixture();
+        app.byte.enabled = true;
+        app.byte_reactions = false;
+        app.schedule.millis = 5000;
+        scope_click(&ctx, &mut app, size, "Swarm");
+        if size.x < 1300. {
+            app.dialog = Some(Dialog::Guide);
+        }
+        for _ in 0..3 {
+            render(
+                &ctx,
+                &mut app,
+                size / ctx.zoom_factor(),
+                vec![Event::PointerGone],
+            );
+        }
+        let frame = render(&ctx, &mut app, size / ctx.zoom_factor(), vec![]);
+        assert!(
+            labels(&frame).any(|(s, _)| s == "Swarm guide"),
+            "missing Swarm guide at {size:?}"
+        );
+        assert!(labels(&frame).any(|(s, _)| s == "SWARM · CURRENT READINGS"));
+        assert!(!labels(&frame).any(|(s, _)| s == "APP PATTERNS" || s == "Avg load"));
+        assert_eq!(app.schedule.millis, 5000);
+        app.dialog = None;
+        scope_click(&ctx, &mut app, size, "This Mac");
+        if size.x < 1300. {
+            app.dialog = Some(Dialog::Guide);
+        }
+        for _ in 0..3 {
+            render(
+                &ctx,
+                &mut app,
+                size / ctx.zoom_factor(),
+                vec![Event::PointerGone],
+            );
+        }
+        let frame = render(&ctx, &mut app, size / ctx.zoom_factor(), vec![]);
+        assert!(labels(&frame).any(|(s, _)| s == "Activity guide"));
+        assert!(labels(&frame).any(|(s, _)| s == "APP PATTERNS"));
+    }
+}
+
+#[test]
+fn dashboard_shares_bounded_display_data_and_respects_local_privacy() {
+    let (ctx, mut app) = fixture();
+    app.history.push(history_time(), &app.sample);
+    app.swarm.record_local(&app.sample.host, true);
+    let mut peer = host("qa-account@lab.local", "Test Studio");
+    peer.model = Some("Apple M4".into());
+    peer.status = Status::Live(Instant::now(), reading(21.));
+    peer.history.push(history_time(), &sample(reading(21.)));
+    app.swarm.peers = vec![peer];
+    let read = |app: &App| -> serde_json::Value {
+        let bytes = app
+            .dashboard_for(if app.schedule.paused {
+                "PAUSED"
+            } else {
+                "LIVE"
+            })
+            .unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains("qa-account"));
+        serde_json::from_slice(&bytes).unwrap()
+    };
+    // The fixture has no sampler. A stopped real sampler exposes no old leaders.
+    let stopped: serde_json::Value =
+        serde_json::from_slice(&app.dashboard_payload(&ctx).unwrap()).unwrap();
+    assert!(!stopped["hosts"][0]["live"].as_bool().unwrap());
+    assert!(stopped["hosts"][0]["tasks"].as_array().unwrap().is_empty());
+    let local = read(&app);
+    assert_eq!(local["hosts"][0]["plot"]["points"][0][1], 66.5);
+    let tasks = local["hosts"][0]["tasks"].as_array().unwrap();
+    assert_eq!(tasks.len(), 32);
+    assert!(
+        tasks
+            .iter()
+            .all(|task| task.get("pid").is_none() && task.get("path").is_none())
+    );
+    assert_eq!(local["hosts"][1]["state"], "Not monitoring");
+    assert_eq!(local["hosts"][1]["live"], false);
+    assert!(
+        local["hosts"][1]["plot"]["points"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(!app.swarm.enabled);
+    app.swarm.enabled = true;
+    app.dialog = Some(Dialog::Mac(1));
+    let visible = read(&app);
+    assert_eq!(visible["hosts"][1]["name"], "Test Studio");
+    assert_eq!(visible["hosts"][1]["chip"], "Apple M4");
+    assert_eq!(visible["hosts"][1]["plot"]["points"][0][1], 21.);
+    assert!(visible["hosts"][1]["containers"].is_null());
+    app.private = true;
+    let hidden = read(&app);
+    assert_eq!(hidden["hosts"][1]["name"], "Host 1");
+    assert!(!hidden.to_string().contains("Test Studio"));
+    assert!(hidden["hosts"][0]["tasks"].as_array().unwrap().is_empty());
+    app.private = false;
+    app.schedule.paused = true;
+    let paused = read(&app);
+    assert_eq!(paused["paused"], true);
+    assert!(paused["hosts"][0]["tasks"].as_array().unwrap().is_empty());
+    for dialog in [
+        Dialog::Settings,
+        Dialog::Swarm,
+        Dialog::Viewer,
+        Dialog::Recording,
+        Dialog::Guide,
+    ] {
+        app.dialog = Some(dialog);
+        assert!(app.dashboard_payload(&ctx).is_none());
+    }
+}
+
+#[test]
+fn viewer_identity_follows_the_actual_peer_across_duplicate_labels_and_reordering() {
+    let (_, mut app) = fixture();
+    let first = Host::new("user@one.test", "Studio").unwrap();
+    let second = Host::new("user@two.test", "Studio").unwrap();
+    let snapshot = |app: &App| -> Vec<u64> {
+        let bytes = app.dashboard_for("LIVE").unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains(".test"));
+        let data: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        data["hosts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["id"].as_u64().unwrap())
+            .collect()
+    };
+    app.swarm.replace_hosts(vec![first.clone(), second.clone()]);
+    for peer in &mut app.swarm.peers {
+        peer.model = Some("Apple M4".into());
+    }
+    let initial = snapshot(&app);
+    assert_ne!(initial[1], initial[2]);
+    app.swarm.replace_hosts(vec![second.clone(), first.clone()]);
+    assert_eq!(snapshot(&app), vec![0, initial[2], initial[1]]);
+    app.swarm.replace_hosts(vec![second.clone()]);
+    app.swarm.replace_hosts(vec![second, first]);
+    assert_ne!(snapshot(&app)[2], initial[1]);
+}

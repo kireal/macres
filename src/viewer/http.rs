@@ -1,23 +1,39 @@
 //! One HTTP/1.x GET per connection, no request body or file-system paths.
-//! Only /frame is dynamic. Only an authenticated request can wake the GPU.
+//! The two live views require the same session key and permission checks.
 use super::{
     feed::{Feed, Reply},
     *,
 };
 use std::{io::Write, net::TcpStream};
 
-const CLIENTS: usize = 8;
+// Two simultaneous page loads, including fonts and art, must have room
+// alongside live requests waiting for the next frame. Keep both limits finite.
+const CLIENTS: usize = 24;
+const REQUESTS_PER_SECOND: usize = 64;
+const STYLES: &str = concat!(
+    include_str!("viewer.css"),
+    "\n",
+    include_str!("inspect.css")
+);
+const SCRIPTS: &str = concat!(
+    include_str!("charts.js"),
+    "\n",
+    include_str!("inspect.js"),
+    "\n",
+    include_str!("viewer.js")
+);
 const TIMEOUT: Duration = Duration::from_secs(2);
 const HEADERS: &str = "Connection: close\r\nCache-Control: private, no-store\r\n\
 X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n\
 Referrer-Policy: no-referrer\r\nCross-Origin-Resource-Policy: same-origin\r\n\
 Cross-Origin-Opener-Policy: same-origin\r\n\
 Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; \
-img-src blob:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'\r\n";
+img-src 'self' blob:; font-src 'self'; manifest-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'\r\n";
 
 pub(super) struct Http {
     pub ctx: Context,
     pub feed: Arc<Feed>,
+    pub inspect: Feed,
     pub host: Option<String>,
     pub key: String,
 }
@@ -49,7 +65,8 @@ impl Http {
                 accepted = 0;
             }
             jobs.retain(|j| !j.is_finished());
-            if !peer.ip().is_loopback() || jobs.len() >= CLIENTS || accepted >= 32 {
+            if !peer.ip().is_loopback() || jobs.len() >= CLIENTS || accepted >= REQUESTS_PER_SECOND
+            {
                 continue;
             }
             accepted += 1;
@@ -92,6 +109,7 @@ impl Http {
         let raw = std::str::from_utf8(&buf[..len]).unwrap_or_default();
         let mut extra = String::new();
         let mut payload = None;
+        let mut response_feed = self.feed.as_ref();
         let empty = |status| (status, "text/plain", &[][..]);
         let (status, media, body): (_, _, &[u8]) = match self.route(raw) {
             Some("/") => (
@@ -99,24 +117,69 @@ impl Http {
                 "text/html; charset=utf-8",
                 include_bytes!("index.html"),
             ),
-            Some("/viewer.css") => ("200 OK", "text/css", include_bytes!("viewer.css")),
-            Some("/viewer.js") => ("200 OK", "text/javascript", include_bytes!("viewer.js")),
-            Some("/frame") => match self.feed.request(&self.ctx) {
-                Reply::Png(permission, data, after) => {
-                    // Round up so a fast loopback request doesn't land just
-                    // before the deadline and download a duplicate frame.
-                    let ms = after.as_micros().div_ceil(1000).max(100);
-                    extra = format!("X-MacRes-After-Ms: {ms}\r\n");
-                    payload = Some((permission, data));
-                    (
-                        "200 OK",
-                        "image/png",
-                        payload.as_ref().unwrap().1.as_slice(),
-                    )
+            Some("/viewer.css") => ("200 OK", "text/css", STYLES.as_bytes()),
+            Some("/viewer.js") => ("200 OK", "text/javascript", SCRIPTS.as_bytes()),
+            Some("/app.webmanifest") => (
+                "200 OK",
+                "application/manifest+json",
+                include_bytes!("app.webmanifest"),
+            ),
+            Some("/icon.png") => (
+                "200 OK",
+                "image/png",
+                include_bytes!(concat!(env!("OUT_DIR"), "/icon.png")),
+            ),
+            Some("/skyline.png") => (
+                "200 OK",
+                "image/png",
+                include_bytes!(concat!(env!("OUT_DIR"), "/skyline.png")),
+            ),
+            Some("/byte.png") => (
+                "200 OK",
+                "image/png",
+                include_bytes!(concat!(env!("OUT_DIR"), "/byte.png")),
+            ),
+            Some("/pixel.ttf") => (
+                "200 OK",
+                "font/ttf",
+                include_bytes!("../../assets/fonts/Jersey10-Regular.ttf"),
+            ),
+            Some("/font-license.txt") => (
+                "200 OK",
+                "text/plain; charset=utf-8",
+                include_bytes!("../../assets/fonts/jersey10-OFL.txt"),
+            ),
+            Some(route @ ("/frame" | "/inspect")) => {
+                let media = if route == "/inspect" {
+                    response_feed = &self.inspect;
+                    "application/json"
+                } else {
+                    "image/png"
+                };
+                match response_feed.request(&self.ctx) {
+                    Reply::Bytes(permission, data, after) => {
+                        // Round up so a fast loopback request doesn't land just
+                        // before the deadline and download a duplicate frame.
+                        let ms = after.as_micros().div_ceil(1000).max(100);
+                        extra = format!("X-MacRes-After-Ms: {ms}\r\n");
+                        payload = Some((permission, data));
+                        let data = &payload.as_ref().unwrap().1;
+                        let mut bytes = data.raw.as_slice();
+                        if route == "/inspect" {
+                            extra.push_str("Vary: Accept-Encoding\r\n");
+                            if accepts_gzip(raw)
+                                && let Some(compressed) = data.gzip()
+                            {
+                                extra.push_str("Content-Encoding: gzip\r\n");
+                                bytes = compressed;
+                            }
+                        }
+                        ("200 OK", media, bytes)
+                    }
+                    Reply::Private => empty("204 No Content"),
+                    Reply::Waiting => empty("503 Service Unavailable"),
                 }
-                Reply::Private => empty("204 No Content"),
-                Reply::Waiting => empty("503 Service Unavailable"),
-            },
+            }
             Some(_) => empty("404 Not Found"),
             None => empty("403 Forbidden"),
         };
@@ -135,7 +198,7 @@ impl Http {
                 if self.feed.stopped.load(Ordering::Acquire)
                     || payload
                         .as_ref()
-                        .is_some_and(|(permission, _)| !self.feed.allowed(*permission))
+                        .is_some_and(|(permission, _)| !response_feed.allowed(*permission))
                 {
                     return Ok(());
                 }
@@ -202,7 +265,7 @@ impl Http {
         {
             return None;
         }
-        if path == "/frame" && !self.authenticated(key?) {
+        if matches!(path, "/frame" | "/inspect") && !self.authenticated(key?) {
             return None;
         }
         Some(path)
@@ -225,4 +288,17 @@ fn unique<'a>(prior: Option<&str>, value: &'a str) -> Option<&'a str> {
 fn left(end: Instant) -> io::Result<Duration> {
     end.checked_duration_since(Instant::now())
         .ok_or(io::ErrorKind::TimedOut.into())
+}
+
+// Browsers normally offer bare tokens. Fall back to identity for
+// unsupported or weighted preferences, including gzip;q=0.
+fn accepts_gzip(request: &str) -> bool {
+    request.lines().skip(1).any(|line| {
+        line.split_once(':').is_some_and(|(name, value)| {
+            name.eq_ignore_ascii_case("accept-encoding")
+                && value
+                    .split(',')
+                    .any(|v| v.trim().eq_ignore_ascii_case("gzip"))
+        })
+    })
 }

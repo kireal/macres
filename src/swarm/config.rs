@@ -1,4 +1,4 @@
-//! Local opt-in destinations. This file only stores SSH targets, labels and source choices.
+//! Local opt-in destinations. This file only stores targets, labels, source choices and per-host opt-ins.
 pub mod cli;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -37,6 +37,9 @@ pub struct Host {
     label: String,
     #[serde(default, skip_serializing_if = "automatic")]
     pub source: Source,
+    /// Inspect container CPU and RAM only while this host's detail is visible.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub containers: bool,
 }
 
 impl Host {
@@ -86,6 +89,7 @@ impl Host {
             address: format!("{prefix}{normalized}"),
             label: label.to_owned(),
             source: Source::Auto,
+            containers: false,
         })
     }
 
@@ -200,6 +204,7 @@ fn read(path: &Path) -> Result<Vec<Host>, &'static str> {
     for host in data.hosts {
         let mut checked = Host::new(&host.address, &host.label).map_err(|_| READ_ERROR)?;
         checked.source = host.source;
+        checked.containers = host.containers;
         if checked != host || result.iter().any(|prev| checked.duplicate_of(prev)) {
             return Err(READ_ERROR);
         }

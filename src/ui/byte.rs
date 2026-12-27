@@ -4,6 +4,7 @@ mod containers;
 mod patterns;
 mod scene;
 mod spike;
+pub(super) mod swarm;
 mod voice;
 use super::{format as fmt, glyph::Glyph, style::*};
 use crate::insights::{Finding, Journal, Pattern, Report, Topic};
@@ -27,6 +28,7 @@ enum Conversation {
     Question(Ask),
     Patterns(Query, Option<ProcessKey>),
     NoProcessMatch,
+    Swarm(swarm::Question),
 }
 
 // A refreshed list can reorder or change values. Follow a reading by
@@ -46,6 +48,7 @@ pub struct Byte {
     pattern_rows: Vec<usize>,
     show_patterns: bool,
     containers: Option<containers::Summary>,
+    swarm: Option<swarm::State>,
     scene: scene::Scene,
     draft: String,
     last: Option<Instant>,
@@ -83,6 +86,7 @@ impl Byte {
             pattern_rows: Vec::new(),
             show_patterns: false,
             containers: None,
+            swarm: None,
             scene: scene::Scene::new(ctx),
             draft: String::new(),
             last: None,
@@ -106,7 +110,9 @@ impl Byte {
 
     fn update_patterns(&mut self) {
         let mut pinned = None;
-        if let Conversation::Patterns(query, id) = self.talk {
+        if self.swarm.is_none()
+            && let Conversation::Patterns(query, id) = self.talk
+        {
             // When a question has an answer, do not switch processes on a
             // refresh. A question asked during warm-up can still get one.
             pinned = id.or_else(|| patterns::pick(self.process_report(), query, None, None));
@@ -183,7 +189,15 @@ impl Byte {
 
     fn speak(&mut self, choice: Conversation) {
         self.talk = choice;
+        if let Some(state) = &self.swarm {
+            self.speech = match choice {
+                Conversation::Swarm(q) => state.answer(q),
+                _ => state.auto(self.next),
+            };
+            return;
+        }
         self.speech = match choice {
+            Conversation::Swarm(_) => voice::answer(Ask::Recap, &self.report, None),
             Conversation::Auto => match CHATTER[self.next % CHATTER.len()] {
                 Some(ask) => voice::answer(ask, &self.report, None),
                 None => patterns::answer(Query::Patterns, self.process_report(), self.next / 5),
@@ -225,6 +239,11 @@ impl Byte {
 
     fn cycle(&mut self) {
         self.turn = 0.;
+        if self.swarm.is_some() {
+            self.next = self.next.wrapping_add(1);
+            self.speak(Conversation::Auto);
+            return;
+        }
         let previous = self.speech.text.clone();
         for _ in 0..CHATTER.len() {
             self.next = self.next.wrapping_add(1);
@@ -310,6 +329,12 @@ impl Byte {
         if self.draft.trim().is_empty() {
             return;
         }
+        if self.swarm.is_some() {
+            let question = swarm::Question::parse(&self.draft);
+            self.draft.clear();
+            self.speak(Conversation::Swarm(question));
+            return;
+        }
         let target = patterns::Target::extract(&self.draft, &self.processes);
         let subject = target
             .as_ref()
@@ -341,7 +366,7 @@ impl Byte {
     }
 
     pub fn draw(&mut self, ui: &mut Ui, r: Rect, reactions: bool, paused: bool) -> bool {
-        if !ui.input(|i| i.pointer.primary_down()) {
+        if self.swarm.is_none() && !ui.input(|i| i.pointer.primary_down()) {
             self.refresh();
         }
         let tight = r.height() < 690.0;
@@ -360,7 +385,11 @@ impl Byte {
             &p,
             title.right() + 11.,
             y + 1.,
-            heading.as_deref().unwrap_or("Activity guide"),
+            heading.as_deref().unwrap_or(if self.swarm.is_some() {
+                "Swarm guide"
+            } else {
+                "Activity guide"
+            }),
             sans(13.0),
             MUTED,
         );
@@ -382,7 +411,9 @@ impl Byte {
             ui,
             scene,
             if point.is_some() { 1 } else { self.speech.pose },
-            &self.report,
+            self.swarm
+                .as_ref()
+                .map_or(&self.report, |state| &state.scene),
             reactions,
             paused,
         ) && self.talk == Conversation::Auto
@@ -486,6 +517,16 @@ impl Byte {
         self.question(ui, &p, input);
 
         let mut y = input.bottom() + if tight { 5. } else { 8. };
+        if self.swarm.is_some() {
+            self.swarm_details(
+                ui,
+                &p,
+                Rect::from_min_max(pos2(x, y), pos2(right_edge, r.bottom() - 12.)),
+                tight,
+                paused,
+            );
+            return hide;
+        }
         {
             let cell_width = (w + 5.) / 3.;
             for (i, (ask, label)) in [
@@ -663,7 +704,14 @@ impl Byte {
         let input = TextEdit::singleline(&mut self.draft)
             .id(input_id())
             .char_limit(120)
-            .hint_text(RichText::new("Ask Byte about this Mac…").color(MUTED))
+            .hint_text(
+                RichText::new(if self.swarm.is_some() {
+                    "Ask Byte about Swarm…"
+                } else {
+                    "Ask Byte about this Mac…"
+                })
+                .color(MUTED),
+            )
             .desired_width(r.width() - 50.)
             .font(sans(13.5))
             .text_color(INK)
@@ -677,7 +725,7 @@ impl Byte {
         if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
             self.draft.clear();
         }
-        response.on_hover_text("Try “which apps are growing?”, “CPU bursts”, “patterns 30m”, an app name or a PID. Questions stay on this Mac.");
+        response.on_hover_text(if self.swarm.is_some() { "Try “CPU headroom”, “RAM”, “changes”, “processes” or “contributors”. Swarm answers use current readings." } else { "Try “which apps are growing?”, “CPU bursts”, “patterns 30m”, an app name or a PID. Questions stay on this Mac." });
         let send = click(ui, submit, "ask-byte");
         let color = if send.hovered() || !self.draft.is_empty() {
             MINT
@@ -687,7 +735,11 @@ impl Byte {
         Glyph::Send.paint(p, submit.center(), 15., color);
         if send.on_hover_text("Ask Byte  [Enter]").clicked() || enter {
             if self.draft.trim().is_empty() {
-                self.speak(Conversation::Question(Ask::Help));
+                self.speak(if self.swarm.is_some() {
+                    Conversation::Swarm(swarm::Question::Help)
+                } else {
+                    Conversation::Question(Ask::Help)
+                });
             } else {
                 self.ask();
             }

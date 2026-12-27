@@ -5,6 +5,7 @@ MacRes · Swarm hosts and local history
 
   macres swarm hosts [--json]
   macres swarm add TARGET [--label NAME] [--source auto|windows-wsl] [--dry-run] [--json]
+  macres swarm containers TARGET --state on|off [--source auto|windows-wsl] [--dry-run] [--json]
   macres swarm remove TARGET [--source auto|windows-wsl] [--dry-run] [--json]
 
   macres swarm [load] [--since 15m] [--host NAME] [--json]
@@ -18,6 +19,7 @@ MacRes · Swarm hosts and local history
 
 Add and remove change saved SSH targets. Running MacRes picks up changes
 when monitoring. Remove keeps recorded history. Use --dry-run to preview.
+Container detail is off by default. It collects only when that machine is open.
 All commands support --json and --private. --host accepts a display name or #ID.
 Use m, h or d for minutes, hours or days. Reports use UTC bucket boundaries.
 --until ends a report just before the specified UTC day.
@@ -25,7 +27,7 @@ Load is weighted by observed time. Coverage excludes pauses and missed intervals
 Placement compares fresh CPU and requested RAM and system volume space with
 recent headroom. --min-coverage requires 0–100% observation time for each.
 Top lists sampled leaders only. No query initiates a connection or starts MacRes.
-Open MacRes → Settings → History to configure recording.
+Run macres settings --help to configure the dashboard, sampling and history.
 
 Viewer controls use the running app. Run macres viewer --help.";
 

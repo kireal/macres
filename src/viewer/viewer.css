@@ -20,11 +20,11 @@ p { line-height: 1.55; margin: .65rem 0 0; }
 label { width: 100%; }
 input { flex: 1; min-width: 7rem; }
 #connect { color: #51eeb4; border-color: #32745f; }
-img { margin: auto; flex: none; max-width: 100%; max-height: 100%; user-select: none; }
-img.full { max-width: none; max-height: none; }
+#image { margin: auto; flex: none; max-width: 100%; max-height: 100%; user-select: none; }
+#image.full { max-width: none; max-height: none; }
 #hint { display: none; }
 @media (max-width: 540px) {
-  header { gap: .65rem; padding: .35rem .65rem; }
+  header { gap: .45rem; padding: .35rem .65rem; }
   output span { display: none; }
   small { white-space: nowrap; }
   button { min-height: 2.8rem; }
@@ -32,8 +32,8 @@ img.full { max-width: none; max-height: none; }
 }
 @media (max-width: 540px) and (orientation: portrait) {
   main { flex-direction: column; }
-  img:not(.full) { margin-bottom: 0; max-height: calc(100% - 4rem); }
-  img:not([hidden]):not(.full) + #hint {
+  #image:not(.full) { margin-bottom: 0; max-height: calc(100% - 4rem); }
+  #image:not([hidden]):not(.full) + #hint {
     display: block; flex: none; font-size: .93rem; text-align: center;
     margin: .9rem auto auto; padding: 0 .75rem;
   }

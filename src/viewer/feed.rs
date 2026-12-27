@@ -1,6 +1,8 @@
-//! A single requested GPU readback and one shared, short-lived PNG.
-//! No wait or encoding work runs on the UI thread.
+//! One demand-driven cache per representation. The GPU mirror and the
+//! interactive dashboard have independent clients and sampling deadlines.
+//! No socket waits or PNG encoding run on the UI thread.
 use super::*;
+use std::{io::Write, sync::OnceLock};
 
 const WAIT: Duration = Duration::from_secs(2);
 // A missing frame may recover before the next sample. Limit retries even
@@ -26,19 +28,45 @@ struct State {
     serial: u64,
     started: Option<Instant>,
     pending: bool,
-    image: Option<Arc<Vec<u8>>>,
+    body: Option<Arc<Body>>,
+}
+
+// An authenticated HTTP worker can compress JSON once for all browsers.
+// The GUI and clients that only request the PNG never pay this cost.
+pub(super) struct Body {
+    pub raw: Vec<u8>,
+    encoded: OnceLock<Option<Vec<u8>>>,
+}
+
+impl Body {
+    pub fn gzip(&self) -> Option<&[u8]> {
+        if self.raw.len() < 4096 {
+            return None;
+        }
+        self.encoded
+            .get_or_init(|| {
+                let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+                gz.write_all(&self.raw).ok()?;
+                gz.finish().ok().filter(|v| v.len() < self.raw.len())
+            })
+            .as_deref()
+    }
 }
 
 pub(super) enum Reply {
     Private,
     Waiting,
-    Png(u64, Arc<Vec<u8>>, Duration),
+    Bytes(u64, Arc<Body>, Duration),
 }
 
 impl Feed {
     pub fn watching(&self) -> bool {
-        let s = self.state.lock().unwrap();
-        s.allowed && s.started.is_some_and(|t| t.elapsed() < s.interval + WAIT)
+        let mut s = self.state.lock().unwrap();
+        let active = s.allowed && s.started.is_some_and(|t| t.elapsed() < s.interval + WAIT);
+        if !active {
+            s.body = None;
+        }
+        active
     }
 
     pub fn configure(&self, allowed: bool, interval: Duration) {
@@ -52,7 +80,7 @@ impl Feed {
             s.serial += 1;
             s.started = None;
             s.pending = false;
-            s.image = None;
+            s.body = None;
             self.ready.notify_all();
         }
     }
@@ -62,8 +90,8 @@ impl Feed {
         s.allowed && s.permission == permission
     }
 
-    // Called only from an authenticated HTTP worker. Share a single image
-    // and its sampling deadline among all the browsers viewing this window.
+    // Called only from an authenticated HTTP worker. Share one response
+    // and its sampling deadline among all browsers in this mode.
     pub fn request(&self, ctx: &Context) -> Reply {
         let mut s = self.state.lock().unwrap();
         if !s.allowed || self.stopped.load(Ordering::Acquire) {
@@ -75,7 +103,7 @@ impl Feed {
                 s.pending = false;
                 self.ready.notify_all();
             }
-            let reuse = if s.image.is_some() { s.interval } else { RETRY };
+            let reuse = if s.body.is_some() { s.interval } else { RETRY };
             if !s.pending && age < reuse {
                 return Self::latest(&s);
             }
@@ -85,7 +113,7 @@ impl Feed {
             s.serial += 1;
             s.started = Some(Instant::now());
             s.pending = true;
-            s.image = None;
+            s.body = None;
             self.requested.store(s.serial, Ordering::Release);
         }
         let (serial, permission) = (s.serial, s.permission);
@@ -112,13 +140,22 @@ impl Feed {
     }
 
     fn latest(s: &State) -> Reply {
-        match (&s.image, s.started) {
-            (Some(png), Some(t)) => Reply::Png(
+        match (&s.body, s.started) {
+            (Some(body), Some(t)) => Reply::Bytes(
                 s.permission,
-                png.clone(),
+                body.clone(),
                 s.interval.saturating_sub(t.elapsed()),
             ),
             _ => Reply::Waiting,
+        }
+    }
+
+    // The interactive dashboard is a bounded copy of already measured
+    // values. No work on idle frames, and no GPU readback when inspecting.
+    pub fn provide(&self, build: impl FnOnce() -> Option<Vec<u8>>) {
+        let serial = self.requested.swap(0, Ordering::AcqRel);
+        if serial != 0 && self.in_flight(serial) {
+            self.finish(serial, build());
         }
     }
 
@@ -152,7 +189,12 @@ impl Feed {
     fn finish(&self, serial: u64, data: Option<Vec<u8>>) {
         let mut s = self.state.lock().unwrap();
         if s.serial == serial {
-            s.image = data.map(Arc::new);
+            s.body = data.map(|raw| {
+                Arc::new(Body {
+                    raw,
+                    encoded: OnceLock::new(),
+                })
+            });
             s.pending = false;
             self.ready.notify_all();
         }
@@ -170,7 +212,7 @@ impl Feed {
             job = match jobs.recv_timeout(Duration::from_secs(6)) {
                 Ok(next) => Some(next),
                 Err(mpsc::RecvTimeoutError::Timeout) => {
-                    self.state.lock().unwrap().image = None;
+                    self.state.lock().unwrap().body = None;
                     jobs.recv().ok()
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => None,
@@ -211,6 +253,6 @@ mod tests {
         let third = request();
         wait_for(4);
         feed.finish(4, Some(vec![1, 2, 3]));
-        assert!(matches!(third.join().unwrap(), Reply::Png(..)));
+        assert!(matches!(third.join().unwrap(), Reply::Bytes(..)));
     }
 }

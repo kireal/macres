@@ -7,6 +7,7 @@ struct Request {
     action: &'static str,
     target: Option<Host>,
     source: Option<Source>,
+    containers: Option<bool>,
     dry_run: bool,
     private: bool,
     json: bool,
@@ -19,17 +20,22 @@ impl Request {
             Some("hosts") => "hosts",
             Some("add") => "add",
             Some("remove") => "remove",
+            Some("containers") => "containers",
             _ => return Err("Unknown host command."),
         };
         let mut address = None;
         let mut label = None;
         let mut source = None;
+        let mut containers = None;
         let (mut private, mut json, mut dry_run) = (false, false, false);
         while let Some(flag) = args.next() {
             match flag {
                 "--private" => private = true,
                 "--json" => json = true,
                 "--dry-run" if action != "hosts" => dry_run = true,
+                "--state" if action == "containers" && containers.is_none() => {
+                    containers = Some(crate::control::settings::toggle(args.next())?);
+                }
                 "--label" if action == "add" && label.is_none() => {
                     label = Some(
                         args.next()
@@ -50,6 +56,11 @@ impl Request {
                 _ => return Err("Unexpected argument. Run macres swarm --help."),
             }
         }
+        if action == "containers" && containers.is_none() {
+            return Err(
+                "Choose --state on or off. Use macres swarm hosts to check existing settings.",
+            );
+        }
         let target = if action == "hosts" {
             None
         } else {
@@ -64,6 +75,7 @@ impl Request {
             action,
             target,
             source,
+            containers,
             dry_run,
             private,
             json,
@@ -76,8 +88,8 @@ impl Request {
         };
         if self.action == "add" {
             if let Some(existing) = hosts.iter().find(|h| h.duplicate_of(target)) {
-                if existing == target
-                    || (target.label().is_empty() && existing.address() == target.address())
+                if existing.address() == target.address()
+                    && (target.label().is_empty() || target.label() == existing.label())
                 {
                     return Ok(());
                 }
@@ -98,7 +110,10 @@ impl Request {
                     "That address has two sources. Choose --source auto or --source windows-wsl.",
                 );
             }
-            if let Some(i) = first {
+            if let Some(on) = self.containers {
+                let i = first.ok_or("Choose a saved SSH address. Check macres swarm hosts.")?;
+                hosts[i].containers = on;
+            } else if let Some(i) = first {
                 hosts.remove(i);
             }
         }
@@ -131,7 +146,8 @@ impl Request {
                 h.name().to_string()
             };
             if self.json {
-                let mut item = json!({"name":name,"source":source,"nested":nested});
+                let mut item =
+                    json!({"name":name,"source":source,"nested":nested,"containers":h.containers});
                 if !self.private {
                     item["address"] = json!(h.address());
                     item["label"] = json!(h.label());
@@ -140,7 +156,11 @@ impl Request {
             } else {
                 let address = if self.private { "" } else { h.address() };
                 let scope = if nested { " (nested)" } else { "" };
-                let _ = writeln!(plain, "{name}\t{address}\t{source}{scope}");
+                let detail = if h.containers { "on" } else { "off" };
+                let _ = writeln!(
+                    plain,
+                    "{name}\t{address}\t{source}{scope}\tcontainers {detail}"
+                );
             }
         }
         if self.json {
@@ -171,8 +191,10 @@ fn run(args: &[String], path: Option<&Path>) -> Result<String, (i32, &'static st
 }
 
 pub fn command(args: &[String]) -> Option<(i32, String)> {
-    if !matches!(args.first()?.as_str(), "hosts" | "add" | "remove")
-        || args.iter().any(|a| matches!(a.as_str(), "--help" | "-h"))
+    if !matches!(
+        args.first()?.as_str(),
+        "hosts" | "add" | "remove" | "containers"
+    ) || args.iter().any(|a| matches!(a.as_str(), "--help" | "-h"))
     {
         return None;
     }
@@ -217,6 +239,9 @@ mod tests {
             2
         );
         assert!(change("remove dev@work").is_err());
+        assert!(change("containers dev@work --state on").is_err());
+        let updated = change("containers dev@work --state on --source windows-wsl").unwrap();
+        assert!(updated[1].containers && !updated[0].containers);
         let retained = change("remove dev@work --source auto").unwrap();
         assert_eq!(retained.len(), 1);
         assert_eq!(retained[0].source, Source::WindowsWsl);
@@ -227,6 +252,11 @@ mod tests {
     fn malformed_edits_never_become_queries_or_another_operation() {
         for s in [
             "hosts --source auto",
+            "containers",
+            "containers desk",
+            "containers desk --state yes",
+            "containers desk --state off --state on",
+            "remove desk --state on",
             "add",
             "remove",
             "remove desk extra",
@@ -273,6 +303,16 @@ mod tests {
         assert_eq!(applied["hosts"], preview["hosts"]);
         let hidden = query("hosts --private").to_string();
         assert!(!hidden.contains("Lab") && !hidden.contains("guest"));
+        assert_eq!(query("hosts")["hosts"][0]["containers"], false);
+        assert_eq!(
+            query("containers guest@orb --state on --dry-run")["would_change"],
+            true
+        );
+        assert_eq!(query("hosts")["hosts"][0]["containers"], false);
+        assert_eq!(query("containers guest@orb --state on")["changed"], true);
+        assert_eq!(query("hosts")["hosts"][0]["containers"], true);
+        assert_eq!(query("containers guest@orb --state on")["changed"], false);
+        assert!(run(&args("containers other --state on"), Some(&file)).is_err());
         let before = fs::read(&file).unwrap();
         assert_eq!(query("add guest@orb --label Lab")["changed"], false);
         assert_eq!(query("remove guest@orb --dry-run")["would_change"], true);

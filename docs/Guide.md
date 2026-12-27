@@ -115,6 +115,8 @@ Keep the view open and try `Container CPU`, `OrbStack RAM` or `Docker disk write
 
 Select **Swarm** at the top of the window to see combined CPU, memory, disk I/O and network activity. The five busiest processes show their host, PID, share of Swarm CPU and memory. Select a process to inspect its host. Select **This Mac** to return to the local dashboard.
 
+Byte switches to the combined readings with the dashboard. Try **Headroom**, **Changes** or a question about network, CPU or memory. Byte checks reporting coverage, spare CPU capacity and sampled process leaders. It waits for comparable readings before describing changes. Switching back restores the conversation for This Mac.
+
 ![Combined readings and five top processes above the host list](SwarmOverview.png)
 
 *The Swarm screenshots use simulated machines and readings.*
@@ -146,7 +148,11 @@ A guest already included in a monitored host could inflate CPU and memory totals
 
 Click a row for its CPU, memory, disk and network charts, free space on its system volume and up to five CPU leaders. Here the CPU percentages refer to that **machine**. In the combined view they refer to **all contributing hosts**. The first process scan can take two intervals. Missing permissions, short-lived processes and sleeping machines can leave gaps. See [how readings work](Measurements.md#swarm).
 
-![A single host with four charts and its top five processes](SwarmMachine.png)
+![A single host with four charts, five top processes and the optional Containers panel](SwarmMachine.png)
+
+The **Containers** switch in the machine header is off by default and saved independently for each machine. Turn it on to show running containers beside the top processes. Names, CPU and memory stay in the open panel. A container using one CPU core reads 100%. Closing the panel or pausing sampling stops the extra requests. The switch is separate from the local Containers tab. The [CLI](CLI.md#configure-the-running-app) can manage both local and remote detail preferences.
+
+A remote panel uses a separate SSH session and may prompt for approval. It requires the Docker CLI and permission to read a local Docker engine on that host. It asks for [one Docker stats snapshot](https://docs.docker.com/reference/cli/docker/container/stats/) at a time, at most every five seconds. No Docker port needs to be opened. **Windows via WSL** shows the engine available in the WSL distribution, such as an integrated Docker Desktop engine. The host graphs and top processes still describe Windows. The switch grants no container controls, and the history database stores no container list.
 
 Choose **Disconnect** to stop monitoring a host for the session or **Connect** to resume. **Edit** opens the saved list. To forget a host, choose **Remove**, then **Remove Host**. Removing an address leaves its recorded sessions available for reports. Press `Space` to pause all sampling and close SSH connections. Resuming or reopening Swarm may prompt your SSH agent again.
 
@@ -227,7 +233,7 @@ MacRes saves preferences on normal exit in `~/Library/Application Support/MacRes
 
 ## View on a phone or computer
 
-Open **Settings → Viewer** and choose **Enable**, then **Copy link**. Close Settings to share the dashboard. The viewer mirrors the MacRes window, including visible names, searches and Byte messages. The browser can zoom and pan. Only the Mac can control the app.
+Open **Settings → Viewer** and choose **Enable**, then **Copy link**. Close Settings to share the dashboard. The browser opens in **Explore**. Choose This Mac or Swarm, inspect a host, expand a chart and slide along it to ask Byte about a reading. Browser navigation stays on that device. **Mirror** shows the rendered Mac window, including visible names, searches and Byte messages. App settings and machine controls stay on the Mac.
 
 The viewer binds to this Mac only, starts off every launch and issues a fresh private link each time it starts. To read it on another device, use a private connection. See [Viewer](Viewer.md) for SSH, Tailscale Serve, a private HTTPS proxy and local CLI controls.
 

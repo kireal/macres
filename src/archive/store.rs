@@ -296,9 +296,20 @@ impl Machine {
     }
 }
 
+// A child being spawned can briefly hold another descriptor for the same
+// open file. Unlock explicitly so a finished run stops appearing live and
+// a replacement writer can start without waiting for the child to exec.
+struct WriterLock(File);
+
+impl Drop for WriterLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 struct Writer {
     db: Connection,
-    _lock: File,
+    _lock: WriterLock,
     run: i64,
     machines: HashMap<String, Machine>,
     last_cleanup: i64,
@@ -320,7 +331,7 @@ impl Writer {
         let _ = db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)");
     }
 
-    fn acquire(path: &Path) -> Result<(Connection, File), Fault> {
+    fn acquire(path: &Path) -> Result<(Connection, WriterLock), Fault> {
         let dir = path.parent().ok_or(Fault::Storage)?;
         if dir.parent().is_some_and(Path::is_symlink) {
             return Err(Fault::Storage);
@@ -335,6 +346,7 @@ impl Writer {
             fs::TryLockError::WouldBlock => Fault::Locked,
             _ => Fault::Storage,
         })?;
+        let lock = WriterLock(lock);
         file(path)?;
         Ok((connection(path, true)?, lock))
     }
