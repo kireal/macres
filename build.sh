@@ -25,17 +25,21 @@ for arg in "$@"; do
     *) echo "Usage: ./build.sh [--check] [--dmg]" >&2; exit 2 ;;
   esac
 done
+mkdir -p target/package
+stage="$(mktemp -d "$PWD/target/package/build.XXXXXX")"
+trap 'rm -rf "$stage"' EXIT
 if (( check )); then
   cargo fmt --check
   rustfmt --edition 2024 --check scripts/icon.rs
+  xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework WebKit \
+    scripts/check-viewer.m -o "$stage/check-viewer"
+  "$stage/check-viewer"
   cargo clippy --release --locked --all-targets -- -D warnings
   cargo test --release --locked
   cargo test --release --locked -p macmon --lib
 fi
 cargo build --release --locked
-mkdir -p dist target/package
-stage="$(mktemp -d "$PWD/target/package/build.XXXXXX")"
-trap 'rm -rf "$stage"' EXIT
+mkdir -p dist
 app="$stage/MacRes.app"
 resources="$app/Contents/Resources"
 mkdir -p "$resources" "$app/Contents/MacOS"

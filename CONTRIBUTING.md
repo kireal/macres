@@ -20,6 +20,8 @@ cargo run --release --locked
 
 Close the app before running the next command. The build script checks formatting, runs Clippy and the MacRes and macmon test suites, then creates `dist/MacRes.app`, the portable ZIP and checksums. Add `--dmg` to create a disk image using [uv](https://docs.astral.sh/uv/) and the pinned packages in [package_dmg.py](scripts/package_dmg.py). Without uv, install those packages in a Python 3.11 or newer environment first.
 
+`--check` also runs the [WebKit viewer tests](scripts/viewer-cases.js) offscreen at widths of 320, 390, 1024 and 1440 pixels. They use synthetic readings and exercise host selection, touch, keyboard navigation, missing samples and clearing the dashboard. They open no listener and need no account.
+
 The smoke test verifies the archives, deployment target, linked libraries and code signatures. It checks the headless CLI, previews and applies host and container choices in a throwaway profile, verifies that settings and viewer commands cannot start the app and opens Byte, CPU, Groups, both Swarm views, History and Viewer in short-lived windows using a temporary home directory. Use `./scripts/smoke.sh --package-only` on a build machine without a Metal display. Keep [the collector protocol](docs/SwarmProtocol.md), [CLI contract](docs/CLI.md), [agent skill](.agents/skills/macres/SKILL.md) and [viewer behavior](docs/Viewer.md) in sync with their parsers and tests. The [technical notes](docs/Sources.md#testing-and-benchmarks) cover the opt-in hardware tests and benchmarks.
 
 ## Send a change
@@ -31,6 +33,8 @@ The smoke test verifies the archives, deployment target, linked libraries and co
 5. Open a pull request against `main`. Include your test results and a privacy-reviewed screenshot when appropriate. [macOS CI](https://github.com/kireal/macres/actions/workflows/macos.yml) uploads a disk image for testing.
 
 ## Releases
+
+On pull requests, download the **release-files** artifact from the macOS CI run to test the proposed release. Unpack it and run `shasum -a 256 -c SHA256SUMS.txt` in that folder. It contains the DMG, portable ZIP and source ZIP for the tested commit. CI checks the source file list, contents and executable bits against Git and runs the packaged CLI through a temporary symlink. Only a release tag publishes these files to GitHub Releases.
 
 Keep the versions in `Cargo.toml`, `Cargo.lock` and `native/Info.plist` in sync. Increment the bundle build number for each release. Test a local build with `./build.sh --check --dmg` and `./scripts/smoke.sh` on a physical Mac.
 

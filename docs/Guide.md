@@ -10,6 +10,12 @@ MacRes runs on Apple silicon Macs with macOS 13 or later. It uses Metal to draw 
 
 For a portable copy, expand the **[Apple silicon ZIP](https://github.com/kireal/macres/releases/latest/download/MacRes-apple-silicon.zip)** in Finder and open the app in a writable folder. Both packages contain the same app.
 
+### Upgrading to 0.4
+
+Quit MacRes before replacing the app. Your saved preferences stay in your Library. The first launch of 0.4 starts recording local load. Earlier versions cannot supply past readings. Open **Settings → History** to change recording, opt into sampled process names or keep remote hosts connected in the background. Browser sharing starts off.
+
+Swarm, the CLI and the browser viewer need 0.4.0 or later. Check the app version with Finder’s **Get Info**. For a manual installation, follow the [CLI setup instructions](CLI.md#get-started). If you have more than one copy, use `command -v macres` and `macres --version` to check which command runs.
+
 ### Homebrew
 
 Install from the project’s [public tap](https://github.com/kireal/homebrew-tap). Homebrew checks the disk image against the SHA-256 pinned in the [cask](https://github.com/kireal/homebrew-tap/blob/main/Casks/macres.rb).
@@ -17,8 +23,9 @@ Install from the project’s [public tap](https://github.com/kireal/homebrew-tap
 ```sh
 brew install --cask kireal/tap/macres
 open -a MacRes
-macres --version
 ```
+
+The 0.4 cask also installs the `macres` command. Use `macres --version` to confirm the CLI version after installation or upgrade.
 
 If you already installed manually, quit MacRes and move any existing copy in the destination folder aside first. Keep the copy you intend to use. A second installation in your own Applications directory can make it difficult to tell which version opened.
 
