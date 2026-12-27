@@ -1,0 +1,127 @@
+name: macOS CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Test and build for Apple silicon
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '3'
+      RUSTUP_TOOLCHAIN: stable
+      UV_PYTHON: '3.12'
+    steps:
+      - name: Check out MacRes
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Prepare Rust and disk image tools
+        run: |
+          test "$(uname -m)" = arm64
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
+          rustc --version
+          python3 -m venv "$RUNNER_TEMP/packaging"
+          "$RUNNER_TEMP/packaging/bin/python" -m pip install --disable-pip-version-check uv==0.13.9
+          echo "$RUNNER_TEMP/packaging/bin" >> "$GITHUB_PATH"
+
+      - name: Check app and release versions
+        run: |
+          version="$(cargo metadata --no-deps --locked --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' native/Info.plist)" = "$version"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            git merge-base --is-ancestor HEAD refs/remotes/origin/main
+            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$GITHUB_REF_NAME" == "v$version" ]]
+          fi
+
+      - name: Check formatting, lint, test and package
+        run: ./build.sh --check --dmg
+
+      - name: Verify notices and signed packages
+        run: |
+          python3 scripts/notices.py
+          git diff --exit-code -- THIRD-PARTY.txt
+          git archive --format=zip --prefix=MacRes/ -o dist/MacRes-source.zip HEAD
+          unzip -tq dist/MacRes-source.zip
+          (cd dist && shasum -a 256 MacRes-source.zip >> SHA256SUMS.txt)
+          ./scripts/smoke.sh --package-only
+
+      - name: Upload Apple silicon disk image
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: dist/MacRes-apple-silicon.dmg
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Stage verified release files
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: |
+            dist/MacRes-apple-silicon.dmg
+            dist/MacRes-apple-silicon.zip
+            dist/MacRes-source.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Publish GitHub release
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Fetch verified files from this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+
+      - name: Check hashes and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha256sum --check --strict SHA256SUMS.txt
+          cat > notes.md <<'NOTES'
+          **Apple silicon · macOS 13 or later**
+
+          Download **MacRes-apple-silicon.dmg**, open it and drag **MacRes** to **Applications**. The portable ZIP contains the same app. MacRes uses Metal and includes its hardware sampler. No separate monitoring tools or administrator access are required to run it.
+
+          - Click any of the six panels for details. Use **Command-F** to filter processes.
+          - Press **Command-B** to ask Byte what happened. History stays in memory for up to one hour.
+          - Use **Command-comma** to adjust sampling and motion. Sensor availability depends on your Mac. Per-process watts are estimates.
+
+          This build is ad hoc signed and has no Apple notarization. macOS may show a warning. [Check your download](https://github.com/kireal/macres/blob/main/docs/Guide.md#check-your-download) and confirm you trust the source before opening it.
+
+          **SHA256SUMS.txt** covers the disk image, portable ZIP and **MacRes-source.zip**.
+          NOTES
+          gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "MacRes ${GITHUB_REF_NAME#v}" --notes-file notes.md \
+            MacRes-apple-silicon.dmg MacRes-apple-silicon.zip MacRes-source.zip SHA256SUMS.txt

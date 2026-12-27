@@ -1,0 +1,77 @@
+#!/bin/bash
+# Test the portable archive independently of the build and working tree.
+set -euo pipefail
+case "$#:${1:-}" in
+  0:) package_only=0 ;;
+  1:--package-only) package_only=1 ;;
+  *) echo 'Usage: ./scripts/smoke.sh [--package-only]' >&2; exit 2 ;;
+esac
+cd "$(dirname "$0")/../dist"
+shasum -a 256 -c SHA256SUMS.txt
+tmp="$(mktemp -d)"
+volume="$tmp/volume"
+mounted=0
+cleanup() {
+  if (( mounted )); then hdiutil detach -quiet "$volume" || return 1; fi
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+ditto -x -k MacRes-apple-silicon.zip "$tmp"
+diff -qr MacRes.app "$tmp/MacRes.app"
+if [[ -e MacRes-apple-silicon.dmg ]]; then
+  hdiutil verify -quiet MacRes-apple-silicon.dmg
+  mkdir "$volume"
+  hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$volume" MacRes-apple-silicon.dmg
+  mounted=1
+  test "$(readlink "$volume/Applications")" = /Applications
+  test -s "$volume/.background.tiff"
+  test -s "$volume/.DS_Store"
+  codesign --verify --deep --strict "$volume/MacRes.app"
+  diff -qr "$volume/MacRes.app" "$tmp/MacRes.app"
+  hdiutil detach -quiet "$volume"
+  mounted=0
+  echo "ZIP and disk image contain the same signed app."
+fi
+cd "$tmp"
+app=MacRes.app
+bin="$app/Contents/MacOS/MacRes"
+codesign --verify --strict --deep --verbose=2 "$app"
+plutil -lint "$app/Contents/Info.plist"
+test "$(lipo -archs "$bin")" = arm64
+minimum="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Contents/Info.plist")"
+test "$minimum" = 13.0
+test "$(xcrun vtool -show-build "$bin" | awk '$1 == "minos" {print $2}')" = "$minimum"
+otool -L "$bin" | awk 'NR > 1 && $1 !~ /^\/(usr\/lib|System\/Library)\// {print; bad=1} END {exit bad}'
+# Optional hardware interfaces must not become launch-time dependencies.
+nm -u "$bin" | awk '/_IOReport|_IOHIDEvent|_IOHIDService/ {print; bad=1} END {exit bad}'
+# A hosted macOS VM can verify the complete package without a Metal device.
+if (( package_only )); then
+  echo "Package verified for arm64 macOS $minimum. Skipped the interactive Metal launches."
+  exit 0
+fi
+mkdir home
+# Hide Homebrew, Rust, and the developer's home. Allow a bounded time for
+# Metal to create its pipeline during a cold start.
+test_view() {
+  local view="$1"
+  shift
+  env -i HOME="$tmp/home" PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="$tmp" \
+    "$bin" --view "$view" --snapshot "$tmp/$view.png" --private --after 3 "$@" 2>"$view.log" &
+  local pid=$!
+  for n in {1..60}; do
+    if ! kill -0 "$pid" 2>/dev/null; then break; fi
+    sleep .5
+  done
+  if kill -0 "$pid" 2>/dev/null; then
+    echo "Timeout waiting for $view" >&2
+    kill "$pid"
+    return 1
+  fi
+  wait "$pid" || { cat "$view.log" >&2; return 1; }
+  grep 'MacRes • Metal' "$view.log"
+  test -s "$view.png"
+  sips -g pixelWidth -g pixelHeight "$view.png"
+}
+test_view byte --size 1440x810
+test_view cpu --size 920x610 --counters-only --still
+test ! -e "home/Library/Application Support/MacRes/preferences.ini"

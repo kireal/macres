@@ -1,0 +1,37 @@
+# Contributing to MacRes
+
+Bug reports, Mac compatibility notes and pull requests are welcome.
+
+## Report a problem
+
+Open an [issue](https://github.com/kireal/macres/issues) with your chip, macOS and MacRes versions, what you did, what you expected and what you saw. For a missing reading, include the panel, sample interval, meter label and whether Apple silicon sensors were enabled. For a layout problem, include the window size and display scaling.
+
+Review screenshots before posting. The [private snapshot option](docs/Guide.md#launch-options) replaces process names, PIDs and selected device labels. Hardware details, capacities, uptime and activity may remain visible.
+
+## Build and test
+
+Use an Apple silicon Mac with macOS 13 or later, a native arm64 shell, the Xcode Command Line Tools, Python 3 and stable Rust 1.95 or later with rustfmt and Clippy. In the repository root, run the following.
+
+```sh
+cargo run --release --locked
+./build.sh --check
+./scripts/smoke.sh
+```
+
+Close the app before running the next command. The build script checks formatting, runs Clippy and the MacRes and macmon test suites, then creates `dist/MacRes.app`, the portable ZIP and checksums. Add `--dmg` to create a disk image using [uv](https://docs.astral.sh/uv/) and the pinned packages in [package_dmg.py](scripts/package_dmg.py). Without uv, install those packages in a Python 3.11 or newer environment first.
+
+The smoke test verifies the archives, deployment target, linked libraries and code signatures. It opens two short-lived windows using a temporary home directory. Use `./scripts/smoke.sh --package-only` on a build machine without a Metal display. The [technical notes](docs/Sources.md#testing-and-benchmarks) cover the opt-in hardware tests and benchmarks.
+
+## Send a change
+
+1. Fork the repository and make a branch for one change.
+2. Keep device queries off the UI thread. Treat missing readings as unavailable and reset baselines when device or process identity changes. Add tests for changes to counter math or behavior.
+3. For interface work, test compact and large layouts. Check both reduced motion and animated updates. Keep Byte local and base its answers on recorded observations.
+4. Update `Cargo.lock` when dependencies change. After building, run `python3 scripts/notices.py` and review any changes to `THIRD-PARTY.txt`. The [macmon notes](vendor/macmon/README.md) describe the local patches.
+5. Open a pull request against `main`. Include your test results and a privacy-reviewed screenshot when appropriate. [macOS CI](https://github.com/kireal/macres/actions/workflows/macos.yml) uploads a disk image for testing.
+
+## Releases
+
+Keep the versions in `Cargo.toml`, `Cargo.lock` and `native/Info.plist` in sync. Increment the bundle build number for each release. Test a local build with `./build.sh --check --dmg` and `./scripts/smoke.sh` on a physical Mac.
+
+Push a stable tag matching the package version, such as `v0.1.0`, from a reviewed commit on `main`. The tagged workflow verifies the release files and publishes the disk image, portable ZIP, source ZIP and SHA-256 checksums. Only the tag publication job has write access. A local build can use a signing certificate by setting `SIGN_IDENTITY`. Notarization is a separate step.

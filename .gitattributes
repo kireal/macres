@@ -1,0 +1,8 @@
+* text=auto eol=lf
+*.png binary
+*.ttf binary
+*.icns binary
+*.dmg binary
+*.zip binary
+THIRD-PARTY.txt text eol=lf linguist-generated=true
+vendor/macmon/** linguist-vendored=true

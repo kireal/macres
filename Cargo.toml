@@ -1,0 +1,23 @@
+[package]
+name = "macres"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+description = "A pixel-art resource monitor for Apple silicon"
+license = "MIT"
+publish = false
+
+[dependencies]
+eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "wgpu_no_default_features", "clipboard"] }
+wgpu = { version = "30", default-features = false, features = ["std", "metal", "wgsl"] }
+png = "0.18"
+macmon = { path = "vendor/macmon" }
+libc = "0.2"
+
+[build-dependencies]
+cc = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = "debuginfo"
