@@ -1,6 +1,7 @@
 //! A host sampler coordinates separate owners for optional device handles.
 //! The UI receives immutable samples, never waits for a device and cannot
 //! create an unbounded queue when the window is obscured.
+mod application;
 pub mod gpu;
 pub mod host;
 mod io;

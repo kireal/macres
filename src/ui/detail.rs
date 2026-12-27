@@ -91,9 +91,13 @@ impl App {
             ),
             Dialog::Swarm => (vec2(700., 530.).min(dims), "SWARM", Glyph::Swarm, VIOLET),
             Dialog::Licenses => (vec2(830., 620.).min(dims), "LICENSES", Glyph::List, MINT),
-            Dialog::Process(_) => (
+            Dialog::Process(id) => (
                 vec2(710.0, 478.0).min(dims),
-                "PROCESS DETAILS",
+                if matches!(id, Identity::Group(_)) {
+                    "GROUP DETAILS"
+                } else {
+                    "PROCESS DETAILS"
+                },
                 Glyph::Task,
                 MINT,
             ),
@@ -387,7 +391,7 @@ impl App {
             ("1–6", "Open a panel"),
             ("B", "Show or hide Byte"),
             ("Cmd F", "Filter list"),
-            ("G", "Group by name"),
+            ("G", "Group by app"),
             ("F", "Full list"),
             ("S / R", "Sort / reverse"),
             ("C / M", "Containers / Swarm"),
@@ -410,12 +414,17 @@ impl App {
     fn process_detail(&mut self, ui: &Ui, r: Rect, key: &Identity) {
         let painter = ui.painter().clone();
         let p = &painter;
+        let grouped = matches!(key, Identity::Group(_));
         let Some(row) = self.table.find(key) else {
             center(
                 p,
                 r.center().x,
                 r.center().y,
-                "This process has ended.",
+                if grouped {
+                    "No processes remain in this group."
+                } else {
+                    "This process has ended."
+                },
                 sans(16.0),
                 MUTED,
             );
@@ -424,7 +433,7 @@ impl App {
         let x = r.left();
         let y = r.top() + 27.0;
         let id = if row.count > 1 {
-            format!("{} instances", row.count)
+            format!("{} processes", row.count)
         } else {
             format!("PID {}", row.pid)
         };
@@ -447,10 +456,25 @@ impl App {
             BRIGHT,
             false,
         );
-        let summary = if row.count > 1 {
+        let summary = if grouped {
+            let mut names: Vec<_> = row
+                .members
+                .iter()
+                .map(|&i| self.table.rows[i].name.as_str())
+                .collect();
+            names.sort_unstable();
+            names.dedup();
+            let more = names.len().saturating_sub(4);
+            names.truncate(4);
+            let suffix = if more == 0 {
+                String::new()
+            } else {
+                format!(" +{more} more")
+            };
             format!(
-                "{} threads across all matching executables",
-                cell_text(row, Column::Threads)
+                "{} threads     •     {}{suffix}",
+                cell_text(row, Column::Threads),
+                names.join(", ")
             )
         } else {
             let created = (row.started != 0)
@@ -569,8 +593,11 @@ impl App {
         }
         hline(p, x, r.bottom() - 50.0, r.width(), LINE);
         let b = rect(r.right() - 154.0, r.bottom() - 35.0, 154.0, 34.0);
-        let search = action(ui, b, "Filter by name", Glyph::Search);
-        let name = row.name.clone();
+        let search = if grouped {
+            action(ui, b, "Show processes", Glyph::List)
+        } else {
+            action(ui, b, "Filter by name", Glyph::Search)
+        };
         if row.count == 1
             && action(
                 ui,
@@ -582,6 +609,11 @@ impl App {
             ui.ctx().copy_text(row.pid.to_string());
         }
         if search {
+            let name = if grouped {
+                crate::process::Query::for_app(&row.name)
+            } else {
+                row.name.clone()
+            };
             self.table.grouped = false;
             self.table.search(name);
             ui.close();

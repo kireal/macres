@@ -11,10 +11,14 @@ pub(super) fn fixture() -> (egui::Context, App) {
     fixture_with_still(true)
 }
 fn fixture_with_still(still: bool) -> (egui::Context, App) {
+    launch_fixture(still, "")
+}
+
+fn launch_fixture(still: bool, view: &str) -> (egui::Context, App) {
     let ctx = egui::Context::default();
     let opts = Launch {
         size: [1760., 930.],
-        view: String::new(),
+        view: view.into(),
         snapshot: Some("unused".into()),
         after: Duration::from_secs(30),
         still,
@@ -352,6 +356,75 @@ fn all_instrument_headers_settings_and_footer_accept_half_hour_and_hour_clicks()
 }
 
 #[test]
+fn grouped_launch_selects_the_dashboard_and_leaves_byte_closed() {
+    let (_, app) = launch_fixture(false, "groups");
+    assert!(app.table.grouped && !app.table.expanded);
+    assert!(app.table.pane == Pane::Processes);
+    assert!(!app.byte.enabled && app.preferences.is_none());
+}
+
+#[test]
+fn grouped_detail_opens_live_members_including_child_commands() {
+    for size in [vec2(960., 630.), vec2(1760., 930.)] {
+        let (ctx, mut app) = fixture();
+        let mut sample = Sample::default();
+        sample.host.processes_valid = true;
+        for (pid, name, owned) in [
+            (110, "codex", true),
+            (111, "Codex (Aperitif Renderer)", true),
+            (112, "zsh", true),
+            (113, "zsh", false),
+        ] {
+            sample.host.processes.push(ProcessSample {
+                pid,
+                name: name.into(),
+                application: owned.then(|| "Codex".into()),
+                memory: 1024,
+                ..Default::default()
+            });
+        }
+        app.table.update(&mut sample.clone(), false);
+        let _ = render(&ctx, &mut app, size, vec![key(Key::G)]);
+        assert!(app.table.grouped);
+        app.dialog = Some(Dialog::Process(Identity::Group("codex".into())));
+        for _ in 0..3 {
+            let _ = render(&ctx, &mut app, size, vec![]);
+        }
+        let frame = render(&ctx, &mut app, size, vec![]);
+        assert!(labels(&frame).any(|(s, _)| s == "3 processes"));
+        let pos = labels(&frame)
+            .find(|(s, _)| *s == "Show processes")
+            .unwrap()
+            .1
+            .center();
+        for pressed in [true, false] {
+            let _ = render(
+                &ctx,
+                &mut app,
+                size,
+                vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        assert!(!app.table.grouped && app.dialog.is_none());
+        assert_eq!(app.table.filter, "app:Codex");
+        // A newly launched command appears under the live app filter.
+        sample.host.processes[2].name = "cargo".into();
+        app.table.update(&mut sample, false);
+        let frame = render(&ctx, &mut app, size, vec![]);
+        assert!(labels(&frame).any(|(s, _)| s == "cargo"));
+        assert!(!labels(&frame).any(|(s, _)| s == "zsh"));
+    }
+}
+
+#[test]
 fn all_dialogs_and_empty_frames_generate_finite_geometry() {
     let (ctx, mut app) = fixture();
     for size in [vec2(960., 630.), vec2(1350., 790.), vec2(1760., 930.)] {
@@ -391,6 +464,8 @@ fn privacy_mask_preserves_gpu_and_power_totals() {
     let (_, app) = fixture();
     let mut sample = app.sample;
     sample.host.processes[0].pid = 7722;
+    sample.host.processes[0].application = Some("Private app".into());
+    sample.host.processes[1].application = Some("Private App".into());
     let reading = crate::telemetry::gpu::ProcessGpu {
         usage_pct: Some(8.0),
         ..Default::default()
@@ -404,6 +479,17 @@ fn privacy_mask_preserves_gpu_and_power_totals() {
     assert_eq!(before[0].cpu_watts, after[0].cpu_watts);
     assert_eq!(before[0].gpu_watts, after[0].gpu_watts);
     assert_ne!(before[0].name, after[0].name);
+    assert_eq!(after[0].app_name(), "App 001");
+    assert_eq!(after[0].app_name(), after[1].app_name());
+    assert_ne!(after[0].app_name(), after[2].app_name());
+    let before_groups = crate::process::group(&before, &sample.gpu.engines);
+    let after_groups = crate::process::group(&after, &sample.gpu.engines);
+    assert_eq!(before_groups.len(), after_groups.len());
+    for (original, masked) in before_groups.iter().zip(after_groups) {
+        assert_ne!(original.name, masked.name);
+        assert_eq!(original.members, masked.members);
+        assert_eq!(original.memory, masked.memory);
+    }
     assert_ne!(before[0].pid, after[0].pid);
 }
 

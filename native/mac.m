@@ -339,7 +339,7 @@ void mr_menu(void (*dispatch)(uint32_t)) {
         [view addItem:action(@"Ask Byte…", @"b", 9)];
         [view addItem:NSMenuItem.separatorItem];
         [view addItem:action(@"Pause or Resume Sampling", @"p", 11)];
-        [view addItem:action(@"Group by Name", @"g", 12)];
+        [view addItem:action(@"Group by Application", @"g", 12)];
         NSMenu *window = submenu(@"Window");
         [window addItemWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
         [window addItemWithTitle:@"Zoom" action:@selector(performZoom:) keyEquivalent:@""];

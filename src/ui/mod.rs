@@ -142,7 +142,7 @@ impl App {
             _ => Pane::Processes,
         };
         table.sort = prefs.sort;
-        table.grouped = prefs.grouped;
+        table.grouped = options.view == "groups" || prefs.grouped;
         let dialog = match options.view.as_str() {
             "settings" => Some(Dialog::Settings),
             "swarm-settings" => Some(Dialog::Swarm),
@@ -164,7 +164,7 @@ impl App {
         let mut byte = byte::Byte::new(
             ctx,
             matches!(options.view.as_str(), "byte" | "patterns")
-                || (options.view != "dashboard" && prefs.byte),
+                || (!matches!(options.view.as_str(), "dashboard" | "groups") && prefs.byte),
             prefs.lookback,
         );
         if options.view == "patterns" {
@@ -179,7 +179,10 @@ impl App {
             preferences: preferences.filter(|_| {
                 !options.counters_only
                     && !options.still
-                    && !matches!(options.view.as_str(), "byte" | "patterns" | "dashboard")
+                    && !matches!(
+                        options.view.as_str(),
+                        "byte" | "patterns" | "dashboard" | "groups"
+                    )
             }),
             motion_override: if options.still {
                 Some(false)
@@ -965,7 +968,22 @@ fn anonymize(data: &mut Sample) {
     }
     rekey(&mut data.gpu.processes, &aliases);
     rekey(&mut data.gpu.engines, &aliases);
+    // Use one anonymous label per group so a private grouped capture
+    // preserves the member counts and sums of the original snapshot.
+    let mut applications = std::collections::HashMap::new();
     for (i, item) in data.host.processes.iter_mut().enumerate() {
+        let label = item
+            .application
+            .as_deref()
+            .unwrap_or(&item.name)
+            .to_lowercase();
+        let next = applications.len() + 1;
+        item.application = Some(
+            applications
+                .entry(label)
+                .or_insert_with(|| std::sync::Arc::<str>::from(format!("App {next:03}")))
+                .clone(),
+        );
         item.name = format!("Process {:03}", i + 1);
         item.pid = i as u32 + 100;
         item.parent_pid = 0;

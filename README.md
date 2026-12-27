@@ -24,7 +24,7 @@ Requires an M-series Mac with macOS 13 or later. Tested on an M4 running macOS 1
 
 - **Inspect a chart.** Hover to read a sample in a fixed spot. Click a panel to compare that sample with the current, minimum, average and peak readings. Choose a range from 30 seconds to one hour.
 - **Check individual cores.** Hover over a meter above Power for one core’s load. Press `1` to compare CPU load with temperature and see clocks for each core. Press `2` for GPU activity and unified memory.
-- **Find a process.** Press `⌘F`, type `cpu>2 ram>1g` and click a heading to sort. Press `G` to group by name or `W` to compare CPU, GPU and combined power estimates.
+- **Find a process.** Press `⌘F`, type `cpu>2 ram>1g` and click a heading to sort. Press `G` to group apps with their helpers. Open a group and choose **Show processes** to inspect its members. Press `W` to compare CPU, GPU and combined power estimates.
 - **Inspect containers.** Press `C` for a read-only view of [local Docker engines](docs/Guide.md#containers), including OrbStack, Docker Desktop and Colima. Filter by name, image, engine or ID.
 - **Compare Macs.** Press `⌘K` for [Swarm](docs/Guide.md#swarm). Choose **Add Mac** and enter an SSH alias, name or IP. Compare CPU, memory, disk activity and network traffic without installing anything on the other Mac.
 - **Ask Byte.** Press `⌘B` and try “What happened in the last 30 minutes?” or “Which apps are growing?” Open [App Patterns](docs/Guide.md#app-patterns) with `⌘9` for rising RAM use, repeated bursts and sustained load. Try `CPU for Final Cut Pro` or `PID 1234`. History stays in memory for up to one hour.

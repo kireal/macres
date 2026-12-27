@@ -78,7 +78,11 @@ Use `⌘F` or `/`. Search by name or PID, or combine conditions with spaces. Eve
 | `write>1m threads>=4` | Over 1 MiB/s written and at least four threads |
 | `gpu>5 gpuw>0.1` | GPU queue use above 5% and estimated GPU power above 0.1 W |
 
-Press `G` to group executables with the same name. Press `W` to cycle the estimated power column. CPU percentages use total machine capacity. On a ten-core Mac, one completely busy core accounts for 10%. GPU clients can overlap, and process percentages can differ from the device total. macOS may restrict counters for protected tasks.
+Press `G` to group each app with its helpers. The **Codex** row includes its renderers, CLI, code host and commands launched by Codex. Other Terminal sessions and the main ChatGPT process stay separate. Click a group and choose **Show processes** to follow the individual processes as they start and stop. Clear the filter with **Esc**. Press `G` again to switch grouping.
+
+Use `app:Codex` to match the exact group. For names with spaces, put the app first and quote it, as in `app:"Visual Studio Code" ram>100m`. You can also search by helper name or PID in the grouped view. Resource conditions apply to the totals in the displayed row.
+
+Press `W` to cycle the estimated power column. CPU percentages use total machine capacity. On a ten-core Mac, one completely busy core accounts for 10%. GPU clients can overlap, and process percentages can differ from the device total. macOS may restrict counters for protected tasks.
 
 ## Containers
 
@@ -165,7 +169,7 @@ Byte checks about every ten seconds. Some findings can appear after 15–30 seco
 | M / Command-K | Toggle Swarm / open Swarm |
 | Command-9 | Open App Patterns |
 | B / Command-B | Toggle Byte / ask a question |
-| F / G | Toggle full list / group by name |
+| F / G | Toggle full list / group by application |
 | S / R | Cycle sort key / reverse order |
 | W | Cycle estimated CPU, GPU and combined watts |
 | Up, Down, Return | Select a process, container or Mac and inspect it |
@@ -194,8 +198,9 @@ app=/Applications/MacRes.app/Contents/MacOS/MacRes
 
 Adjust the path if you installed the app in your own Applications folder. For a local build, set `app=dist/MacRes.app/Contents/MacOS/MacRes`.
 
-- `--view` accepts `dashboard`, `byte`, `patterns`, `processes`, `containers`, `swarm`, `swarm-settings`, `cpu`, `gpu`, `memory`, `power`, `network`, `disk`, `settings` and `licenses`.
+- `--view` accepts `dashboard`, `byte`, `patterns`, `processes`, `groups`, `containers`, `swarm`, `swarm-settings`, `cpu`, `gpu`, `memory`, `power`, `network`, `disk`, `settings` and `licenses`.
+- `--view groups` opens the dashboard with application grouping on and leaves saved preferences untouched.
 - `--size WIDTHxHEIGHT` uses logical points. PNGs use the display’s backing resolution.
 - `--still` starts with chart motion and Byte reactions off. `--counters-only` skips optional Apple silicon sensors for that session.
 - `--snapshot PATH` saves a PNG and closes the window. Snapshots always skip saved Swarm hosts and SSH connections, even without `--private`. `--after` accepts 1–900 seconds and defaults to 10. Choose an existing folder you can write to. If macOS asks for access to an external drive, you can save the snapshot in your home folder instead.
-- `--private` masks process names, PIDs, container and engine identifiers, image names, status messages and selected hardware labels in snapshots. It omits App Patterns. Inspect the image before sharing. Capacities, uptime, CPU layout and activity can still be visible.
+- `--private` masks app and process names, PIDs, container and engine identifiers, image names, status messages and selected hardware labels in snapshots. It preserves group counts and totals and omits App Patterns. Inspect the image before sharing. Capacities, uptime, CPU layout and activity can still be visible.

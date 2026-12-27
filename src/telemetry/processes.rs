@@ -1,6 +1,6 @@
 //! libproc for accessible tasks and a slower ps pass for protected tasks,
 //! following macmon's split. No command arguments or environment are read.
-use super::host::ProcessSample;
+use super::{application, host::ProcessSample};
 use std::{
     collections::HashMap,
     ffi::{CStr, c_char},
@@ -46,6 +46,7 @@ struct Last {
     raw: Raw,
     at: Instant,
     name: String,
+    application: application::Label,
     cpu: Option<f32>,
 }
 
@@ -156,6 +157,7 @@ impl Processes {
         };
         let mut next = HashMap::with_capacity(rows.len());
         let mut procs = Vec::with_capacity(rows.len());
+        let mut tools = HashMap::new();
         for mut raw in rows {
             let pid = raw.pid;
             let prev = self.last.get(&pid).filter(|v| {
@@ -177,31 +179,38 @@ impl Processes {
                     continue;
                 }
             }
-            let name = prev.map(|v| v.name.clone()).unwrap_or_else(|| {
-                process_path(pid, raw.start)
-                    .and_then(|s| {
-                        s.rsplit('/')
-                            .next()
-                            .filter(|n| !n.is_empty())
-                            .map(str::to_owned)
-                    })
+            let (name, application) = if let Some(v) = prev {
+                (v.name.clone(), v.application.clone())
+            } else {
+                let path = process_path(pid, raw.start);
+                let name = path
+                    .as_deref()
+                    .and_then(|s| s.rsplit('/').next())
+                    .filter(|n| !n.is_empty())
+                    .map(str::to_owned)
                     .unwrap_or_else(|| {
                         // SAFETY: the last byte is zeroed by mr_processes.
                         unsafe { CStr::from_ptr(raw.name.as_ptr()) }
                             .to_string_lossy()
                             .into_owned()
-                    })
-            });
+                    });
+                let app = application::label(path.as_deref(), &name);
+                (name, app)
+            };
             let (cpu, disk) = if !raw.task && !due {
                 (prev.and_then(|v| v.cpu), None)
             } else {
                 rates(raw, prev, now, cores)
             };
             let [read_bps, write_bps] = disk.unwrap_or_default();
+            if let Some(bundle) = &application.tool_of {
+                tools.insert(pid, bundle.clone());
+            }
             procs.push(ProcessSample {
                 pid,
                 parent_pid: raw.parent,
                 name: name.clone(),
+                application: application.owner.clone(),
                 started: raw.start,
                 cpu_pct: cpu.unwrap_or_default(),
                 rates_valid: cpu.is_some(),
@@ -213,8 +222,18 @@ impl Processes {
                 disk_specific: disk.is_some(),
                 network_bps: None,
             });
-            next.insert(pid, Last { raw, at, name, cpu });
+            next.insert(
+                pid,
+                Last {
+                    raw,
+                    at,
+                    name,
+                    application,
+                    cpu,
+                },
+            );
         }
+        application::assign_commands(&mut procs, &tools);
         let ready = self.primed && !procs.is_empty();
         self.primed = !procs.is_empty();
         self.last = next;
@@ -245,6 +264,7 @@ mod tests {
             raw,
             at,
             name: String::new(),
+            application: application::Label::default(),
             cpu: None,
         };
         let mut row = Raw {

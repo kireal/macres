@@ -139,6 +139,8 @@ pub struct ProcessSample {
     pub pid: u32,
     pub parent_pid: u32,
     pub name: String,
+    /// Owning app, when known. The executable name stays available separately.
+    pub application: Option<std::sync::Arc<str>>,
     /// CPU and I/O deltas belong to the same process instance. New or
     /// recycled PIDs have instantaneous memory information but no rate yet.
     pub rates_valid: bool,

@@ -31,6 +31,8 @@ MacRes reads process IDs, start times and short names from the kernel. It uses l
 - **Read** and **Write** report per-task disk I/O. Caches and background writes can separate a task's request from activity at the drive.
 - **Network** uses a one-second sample from `nettop`. It can update at a different time from the charts. If the helper stops reporting, old values expire after three seconds.
 
+**Application groups** use the outer app bundle when macOS supplies an executable path. MacRes recognizes the Codex components embedded in ChatGPT separately. It follows their current child processes by parent PID and start time. A command that detaches or loses its parent can appear separately. An external launcher such as the npm CLI’s parent Node process stays independent. A tool shipped inside an app stays with that app when it launches the tool. When launched by Codex, the tool belongs to Codex. In a separate terminal it keeps its executable name. If ownership is unknown, MacRes groups by executable name. It does not read command arguments. The group GPU column uses the busiest combined engine and retains any higher measured process peak. Byte continues to track individual process instances.
+
 See the [process filters and examples](Guide.md#find-a-process) to combine name, PID, memory, CPU time and throughput conditions.
 
 ## Containers

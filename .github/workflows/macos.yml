@@ -22,7 +22,7 @@ defaults:
 jobs:
   build:
     name: Test and build for Apple silicon
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 40
     env:
       CARGO_TERM_COLOR: always
@@ -118,6 +118,7 @@ jobs:
           - Press **Command-K** or **M** for Swarm. Compare this Mac with up to 12 other Macs by CPU, memory, disk I/O and network activity. Select a row for its four charts.
           - Open **Settings → Swarm** to add a trusted SSH alias, hostname or IP. The remote Mac needs Remote Login and key-based SSH access. No installation is required on that Mac.
           - Pause or leave Swarm to close SSH sessions. Remote readings stay in memory. Dashboard panels, processes and Byte remain local.
+          - Press **G** to group apps with their helpers. Codex combines its renderers, CLI and running commands in one row. Click the row and choose **Show processes** to inspect individual members.
           - Charts connect measured points across pauses. Hover still reports **No sample** for missing data. Paused time stays out of averages.
           - Control **Byte reactions** separately from **Smooth updates**. Set either to **System** to follow Reduce Motion in macOS.
           - Install from the [Homebrew tap](https://github.com/kireal/homebrew-tap) with `brew install --cask kireal/tap/macres`.
