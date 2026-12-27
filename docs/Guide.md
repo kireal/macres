@@ -17,6 +17,7 @@ Install from the project’s [public tap](https://github.com/kireal/homebrew-tap
 ```sh
 brew install --cask kireal/tap/macres
 open -a MacRes
+macres --version
 ```
 
 If you already installed manually, quit MacRes and move any existing copy in the destination folder aside first. Keep the copy you intend to use. A second installation in your own Applications directory can make it difficult to tell which version opened.
@@ -28,7 +29,7 @@ brew update
 brew upgrade --cask kireal/tap/macres
 ```
 
-To remove it, run `brew uninstall --cask kireal/tap/macres`. Your preferences and saved Mac addresses stay in your Library.
+To remove it, run `brew uninstall --cask kireal/tap/macres`. The cask unlinks the `macres` CLI. Your preferences, saved hosts and recorded history stay in your Library. To remove sessions from the MacRes archive, use **Settings → History → Clear history** before uninstalling. This does not erase exports or backups or guarantee physical erasure from disk.
 
 ## Check your download
 
@@ -66,7 +67,17 @@ When sampling pauses, the graph holds its position until a fresh reading arrives
 
 If temperatures or watts are missing, open **Settings** and check **Apple silicon sensors**. Some Mac and macOS combinations expose fewer sensors. A dash means a reading is unavailable, and zero means the counter reported no activity at the displayed precision. The [measurement notes](Measurements.md) explain how MacRes chooses a meter and what it can still display with sensors disabled.
 
+### Inspect a burst
+
+On a mostly quiet CPU, GPU, network or disk graph, MacRes marks one exceptional reading. Hover over the square or its label. Byte shows how far it rose above the quiet level. A local observation can include a busy process sampled at that moment. A transfer can show the estimated bytes in the interval. On a remote or combined chart, Byte sticks to that chart’s measurements. Move away to return to your conversation.
+
+![Four labeled peaks with Byte explaining the CPU reading](Bursts.png)
+
+*In this simulated example, CPU reached 83% while Prism was busy. Other processes also contribute to the total.*
+
 ## Find a process
+
+The **Processes**, **Containers** and **Swarm** tabs stay in the same order. Select one to change lists. The top **This Mac / Swarm** switch changes which machines the charts cover.
 
 Use `⌘F` or `/`. Search by name or PID, or combine conditions with spaces. Every condition must match. Click a heading to sort, then click again to reverse. A row opens its details. The arrow keys and Return work too.
 
@@ -102,34 +113,63 @@ Keep the view open and try `Container CPU`, `OrbStack RAM` or `Docker disk write
 
 ## Swarm
 
-Press `⌘K` or `M` to compare **This Mac** with up to 12 other Macs. Click **Add Mac** or open **Settings → Swarm**. Only the Mac showing the dashboard needs MacRes.
+Select **Swarm** at the top of the window to see combined CPU, memory, disk I/O and network activity. The five busiest processes show their host, PID, share of Swarm CPU and memory. Select a process to inspect its host. Select **This Mac** to return to the local dashboard.
 
-1. On the other Mac, check [Remote Login](https://support.apple.com/guide/mac-help/allow-a-remote-computer-to-access-your-mac-mchlp1066/mac) under **System Settings → General → Sharing**. Limit access to the intended account. Ordinary read access is enough.
-2. From this Mac, check that you can log in from Terminal using a trusted SSH key or agent. For example, use `ssh alex@studio.local`. Verify the host fingerprint independently before trusting a new key, then type `exit` to end that session.
-3. Enter the same destination in MacRes, such as `alex@studio.local`, `studio` or `192.0.2.10`. An IPv6 address also works. Use an alias in `~/.ssh/config` for a custom port or identity. A display name is optional.
-4. Click **Add & connect**. Approve your SSH agent if prompted. When monitoring a nearby Mac, macOS may ask you to allow [local network access](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy). Check **System Settings → Privacy &amp; Security → Local Network** if you previously declined. The first sample sets a baseline. New readings arrive about every two seconds.
+![Combined readings and five top processes above the host list](SwarmOverview.png)
 
-![Swarm comparing This Mac with three other Macs](Swarm.png)
+*The Swarm screenshots use simulated machines and readings.*
 
-*The machine names and readings in this example are simulated.*
+To compare machines while keeping the local charts, press `⌘K` or `M` from Processes. The **Swarm** button beside **Containers** opens the same list. The first row always shows This Mac. Use `⌘F` to filter remote rows, click a heading to sort or press `F` for a larger list. The list shows the processor under each name once the sampler identifies it. Hover for status and freshness.
 
-The local row stays visible while you scroll. Filter remote rows by address or display name with `⌘F`. Click a heading to sort and a row to inspect its four charts. Hover over a graph to read an earlier sample. Press `F` for a larger list. The six dashboard panels, processes and Byte continue to describe this Mac.
+![List of hosts with per-machine CPU, memory, disk and network activity](Swarm.png)
 
-Choose **Disconnect** in a Mac’s detail view to stop that connection for the session. Use **Connect** to resume. **Edit** opens the list of saved Macs. To forget one, choose **Remove**, then **Remove Mac**. Pausing the app freezes the display and closes SSH connections. Leaving Swarm closes them and clears remote history. The next time you open Swarm, saved Macs can reconnect. Your SSH agent may request approval again. While Swarm is selected, monitoring continues in the background, including when MacRes is hidden.
+### Add a host
 
-### If a Mac has no readings
+The [CLI](CLI.md#manage-saved-hosts) also lets local agents list, add or remove saved SSH hosts. It supports a dry run before changing the list. The running app picks up edits automatically.
+
+MacRes can follow up to 12 saved destinations over SSH. Use a machine you control or have permission to monitor. Choose **Add Host** in the list or **Settings → Swarm**.
+
+1. Check access in Terminal using a trusted key or SSH agent. For example, run `ssh alex@studio.local`. Confirm the host fingerprint independently before trusting a new key, then type `exit`. A password-only account will not work.
+2. Choose **Mac or Linux** or **Windows via WSL**. Enter the same SSH destination, such as `alex@studio.local`, `studio`, an IPv4 or an IPv6 address. Use a trusted [SSH configuration](https://man.openbsd.org/ssh_config) alias for a custom port or identity. A display name makes reports easier to read.
+3. Click **Add & connect**. Approve the key request if your SSH agent asks. For a nearby machine, macOS may also ask for [local network access](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy). Check **System Settings → Privacy & Security → Local Network** if necessary.
+4. Wait for a baseline and a second measurement. Set **0.5, 1, 2 or 5 seconds** at the top of the window to change the interval for this Mac and every connected host. The top process list refreshes less often to reduce work.
+
+| Source | What runs on the other machine |
+| --- | --- |
+| Mac or Linux · macOS | Enable [Remote Login](https://support.apple.com/guide/mac-help/allow-a-remote-computer-to-access-your-mac-mchlp1066/mac) only for the intended account. On macOS 13 or later, SSH transfers a signed sampler to a private temporary folder, checks its digest and signature, runs it as that user and removes it on normal exit. No background service is installed. |
+| Mac or Linux · Linux | The SSH session runs `awk` against Linux counters. It needs `/proc`, `awk`, `dd` and `timeout`. Storage and network readings depend on the visible filesystems and devices. For a local OrbStack machine use its existing `machine@orb` SSH destination. |
+| Windows via WSL | Use an SSH login to a WSL distribution with [Windows executable support](https://learn.microsoft.com/en-us/windows/wsl/filesystems#run-windows-tools-from-linux), the standard `/mnt/c/Windows/System32` mount, Windows PowerShell and English performance counter names. The session reads the Windows host. Windows SSH and WinRes can stay off. Choosing **Mac or Linux** for the same destination reads the Linux guest. |
+
+A guest already included in a monitored host could inflate CPU and memory totals. MacRes keeps recognized OrbStack guests and a Linux guest paired with the same Windows destination in the list, outside the combined totals. It cannot identify every alias, virtual machine or shared disk. Avoid registering the same host twice.
+
+### Inspect one machine
+
+Click a row for its CPU, memory, disk and network charts, free space on its system volume and up to five CPU leaders. Here the CPU percentages refer to that **machine**. In the combined view they refer to **all contributing hosts**. The first process scan can take two intervals. Missing permissions, short-lived processes and sleeping machines can leave gaps. See [how readings work](Measurements.md#swarm).
+
+![A single host with four charts and its top five processes](SwarmMachine.png)
+
+Choose **Disconnect** to stop monitoring a host for the session or **Connect** to resume. **Edit** opens the saved list. To forget a host, choose **Remove**, then **Remove Host**. Removing an address leaves its recorded sessions available for reports. Press `Space` to pause all sampling and close SSH connections. Resuming or reopening Swarm may prompt your SSH agent again.
+
+### Connections and recording
+
+**Settings → History** has two independent controls.
+
+- **Monitor saved hosts** defaults to **Only in Swarm**. Closing the Swarm view ends its connections. Choose **While MacRes is open** to start SSH automatically and continue in other views, including when the app is hidden. The Mac must stay awake.
+- **Record on this Mac** defaults to **Load only**. Choose **Load + processes** to save sampled top process names for seven days. **Off** stops new recording. Existing records remain until their retention period expires or you choose **Clear history → Delete all**. The [CLI guide](CLI.md) explains what is stored and how to query it.
+
+Destinations and labels are in `~/Library/Application Support/MacRes/swarm.json`. The app does not save passwords or SSH keys. Give hosts neutral labels if you plan to share output. The archive can include hostnames or IP addresses when labels are blank. Snapshots skip saved hosts, SSH and recording.
+
+### If a host has no readings
 
 | Status | What to do |
 | --- | --- |
 | Connecting or Sampling | Allow time for your agent and the first two readings. |
-| Delayed or Offline | Check sleep, DNS, network or VPN, and Local Network permission for MacRes. Temporary connection failures retry with increasing delays, up to one minute. |
-| Slow link | Several intervals were missed in a row. Check the network or VPN and choose **Retry** when the connection stabilizes. |
-| SSH refused or No address | Check Remote Login and the SSH name from Terminal. |
-| Verify key or Key changed | Confirm the Mac’s identity with its owner before updating trust in Terminal. |
-| Key locked, Login failed or No response | Check the account and SSH agent, then choose **Retry**. MacRes cannot answer password prompts. |
-| Unsupported or Unreadable | Check that SSH can run the standard macOS shell and tools. See [Swarm measurements](Measurements.md#swarm). |
-
-MacRes uses the system SSH client and your existing [SSH configuration](https://man.openbsd.org/ssh_config). Use only trusted destinations and configurations. There is no network scan or broadcast. The other Mac runs a temporary read-only sampler. It returns aggregate counters without process names or arguments. MacRes saves addresses and labels in `~/Library/Application Support/MacRes/swarm.json`. Passwords, keys and remote readings are never saved by MacRes. If the file cannot be read, check it and reopen MacRes. The app leaves unreadable files untouched.
+| Delayed or Offline | Check sleep, DNS, network or VPN, and Local Network permission. Temporary connection failures retry with increasing delays, up to one minute. |
+| Slow link | Several intervals were missed in a row. Check the connection and choose **Retry**. |
+| SSH refused or No address | Check the SSH service and destination in Terminal. |
+| Verify key or Key changed | Confirm the host’s identity with its owner before updating trust in Terminal. |
+| Key locked, Login failed or No response | Check the account and SSH agent, then choose **Retry**. |
+| Unsupported or Unreadable | Check the source choice and requirements above. A restricted shell or a policy blocking temporary executables may prevent collection. |
 
 ## Ask Byte
 
@@ -137,7 +177,7 @@ Press `⌘B` to ask a question. Try “What happened in the last 30 minutes?”,
 
 Byte uses the selected **15 minutes**, **30 minutes** or **1 hour** of local activity. The coverage line shows the observed duration. History begins when you open MacRes. Averages, traffic and energy use elapsed time and exclude pauses and long gaps. **Top apps** counts how long a process led the CPU or GPU readings. That can differ from its total CPU time. A process leading during a spike is a useful place to investigate.
 
-Byte uses local rules without an account or network service. History and questions stay in memory and disappear on exit. A disk leader’s total counts only the intervals it led. An asterisk marks incomplete coverage.
+Byte uses local rules without an account or network service. Byte’s journal and questions stay in memory and disappear on exit. The [CLI archive](CLI.md) is separate. A disk leader’s total counts only the intervals it led. An asterisk marks incomplete coverage.
 
 Move the pointer across Byte’s desk, hover over the mug or plant, or click Byte to say hello. A selected answer stays on its topic when Byte waves. Click the bubble to return to automatic observations. Set smooth updates to Off if you prefer a still desk.
 
@@ -172,7 +212,7 @@ Byte checks about every ten seconds. Some findings can appear after 15–30 seco
 | F / G | Toggle full list / group by application |
 | S / R | Cycle sort key / reverse order |
 | W | Cycle estimated CPU, GPU and combined watts |
-| Up, Down, Return | Select a process, container or Mac and inspect it |
+| Up, Down, Return | Select a process, container or host and inspect it |
 | / or Command-F | Filter the active list |
 | P / Control-Command-F | Always on top / full screen |
 | Command-comma or F1 | Settings, shortcuts and license notices |
@@ -181,9 +221,15 @@ Byte checks about every ten seconds. Some findings can appear after 15–30 seco
 
 ## Settings
 
-Choose a sample interval of 0.5, 1, 2 or 5 seconds. **Smooth updates** animates charts and meters. **Byte reactions** controls the portrait separately. Both follow the Mac’s Reduce Motion preference when set to **System**. Turn smooth updates off and leave reactions on to keep Byte responsive between readings, even at five-second intervals. MacRes keeps sampling in the background while the computer is awake. Pause to stop sampling, the network helper and any Swarm connections. On resume, a fresh pair of samples supplies the first rates.
+Choose a sample interval of 0.5, 1, 2 or 5 seconds for all hosts. **Smooth updates** animates charts and meters. **Byte reactions** controls the portrait separately. Both follow the Mac’s Reduce Motion preference when set to **System**. Turn smooth updates off and leave reactions on to keep Byte responsive between readings, even at five-second intervals. MacRes keeps sampling in the background while the computer is awake. Pause to stop sampling, the network helper and any Swarm connections. On resume, a fresh pair of samples supplies the first rates.
 
-MacRes saves preferences on normal exit in `~/Library/Application Support/MacRes/preferences.ini`. The file holds only display and sampling choices.
+MacRes saves preferences on normal exit in `~/Library/Application Support/MacRes/preferences.ini`. Recording, background SSH choices and the viewer’s port and hostname save immediately when applied. The [History controls](#connections-and-recording) apply independently of the visible graph window.
+
+## View on a phone or computer
+
+Open **Settings → Viewer** and choose **Enable**, then **Copy link**. Close Settings to share the dashboard. The viewer mirrors the MacRes window, including visible names, searches and Byte messages. The browser can zoom and pan. Only the Mac can control the app.
+
+The viewer binds to this Mac only, starts off every launch and issues a fresh private link each time it starts. To read it on another device, use a private connection. See [Viewer](Viewer.md) for SSH, Tailscale Serve, a private HTTPS proxy and local CLI controls.
 
 ## Launch options
 
@@ -198,9 +244,9 @@ app=/Applications/MacRes.app/Contents/MacOS/MacRes
 
 Adjust the path if you installed the app in your own Applications folder. For a local build, set `app=dist/MacRes.app/Contents/MacOS/MacRes`.
 
-- `--view` accepts `dashboard`, `byte`, `patterns`, `processes`, `groups`, `containers`, `swarm`, `swarm-settings`, `cpu`, `gpu`, `memory`, `power`, `network`, `disk`, `settings` and `licenses`.
-- `--view groups` opens the dashboard with application grouping on and leaves saved preferences untouched.
+- `--view` accepts `dashboard`, `byte`, `patterns`, `processes`, `groups`, `containers`, `swarm`, `swarm-overview`, `swarm-settings`, `history`, `cpu`, `gpu`, `memory`, `power`, `network`, `disk`, `settings` and `licenses`.
+- `--view groups` opens the dashboard with application grouping on for this launch.
 - `--size WIDTHxHEIGHT` uses logical points. PNGs use the display’s backing resolution.
 - `--still` starts with chart motion and Byte reactions off. `--counters-only` skips optional Apple silicon sensors for that session.
-- `--snapshot PATH` saves a PNG and closes the window. Snapshots always skip saved Swarm hosts and SSH connections, even without `--private`. `--after` accepts 1–900 seconds and defaults to 10. Choose an existing folder you can write to. If macOS asks for access to an external drive, you can save the snapshot in your home folder instead.
+- `--snapshot PATH` saves a PNG and closes the window. Snapshots always skip history recording, saved Swarm hosts and SSH connections, even without `--private`. `--after` accepts 1–900 seconds and defaults to 10. Choose an existing folder you can write to. If macOS asks for access to an external drive, you can save the snapshot in your home folder instead.
 - `--private` masks app and process names, PIDs, container and engine identifiers, image names, status messages and selected hardware labels in snapshots. It preserves group counts and totals and omits App Patterns. Inspect the image before sharing. Capacities, uptime, CPU layout and activity can still be visible.

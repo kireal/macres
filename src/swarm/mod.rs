@@ -1,6 +1,9 @@
-//! On-demand Mac-to-Mac monitoring. Processes, arguments, hostnames,
-//! usernames and hardware identifiers are absent from the measurement type.
+//! Host measurements, optional visible rankings and sparse, explicitly
+//! enabled process history share the same paced SSH connection.
+pub mod aggregate;
 pub mod config;
+#[cfg(test)]
+mod linux_tests;
 mod protocol;
 mod ssh;
 
@@ -10,15 +13,98 @@ use eframe::egui;
 use ssh::Session;
 use std::{
     collections::VecDeque,
-    sync::{Arc, Mutex, OnceLock, mpsc},
+    sync::{Arc, Mutex, mpsc},
     thread,
     time::{Duration, Instant},
 };
 
-/// Whole-machine utilization, physical RAM (used, total), disk (read, write)
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Platform {
+    #[default]
+    Mac,
+    Linux,
+    LinuxGroup,
+    Windows,
+}
+
+impl Platform {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Mac => "macOS",
+            Self::Linux | Self::LinuxGroup => "Linux",
+            Self::Windows => "Windows",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TopProcess {
+    pub pid: u32,
+    pub name: String,
+    pub cpu: f32,
+    pub rss: u64,
+}
+
+impl TopProcess {
+    pub fn local(host: &HostSample) -> Vec<Self> {
+        // Reuse the local process sample. Only clone the five names that
+        // could appear in the ranking, even on a machine with many tasks.
+        let mut tasks: Vec<_> = host
+            .processes
+            .iter()
+            .filter(|p| p.rates_valid && p.cpu_pct.is_finite())
+            .collect();
+        let by_load = |a: &&crate::telemetry::host::ProcessSample,
+                       b: &&crate::telemetry::host::ProcessSample| {
+            b.cpu_pct
+                .total_cmp(&a.cpu_pct)
+                .then_with(|| b.memory.cmp(&a.memory))
+                .then_with(|| a.pid.cmp(&b.pid))
+        };
+        if tasks.len() > 5 {
+            tasks.select_nth_unstable_by(5, by_load);
+            tasks.truncate(5);
+        }
+        tasks
+            .into_iter()
+            .map(|p| TopProcess {
+                pid: p.pid,
+                name: p.name.clone(),
+                cpu: p.cpu_pct,
+                rss: p.memory,
+            })
+            .collect()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Query {
+    period: Duration,
+    detail: Option<u64>,
+    archive: bool,
+}
+
+impl Default for Query {
+    fn default() -> Self {
+        Self {
+            period: Duration::from_secs(2),
+            detail: None,
+            archive: false,
+        }
+    }
+}
+
+type Ranking = (u64, Arc<[TopProcess]>);
+
+/// Host or scoped utilization, RAM (used, total), disk (read, write)
 /// and network (in, out). Sizes in bytes and rates in bytes per second.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Reading {
+    pub platform: Platform,
+    /// Logical CPU capacity, including fractional container quotas.
+    pub capacity: Option<f32>,
+    /// Available and total bytes on the host's system volume.
+    pub system_space: Option<[u64; 2]>,
     pub cpu: Option<f32>,
     pub memory: Option<[u64; 2]>,
     pub disk: Option<[u64; 2]>,
@@ -28,6 +114,11 @@ pub struct Reading {
 impl From<&HostSample> for Reading {
     fn from(h: &HostSample) -> Self {
         Self {
+            platform: Platform::Mac,
+            system_space: h.system_space,
+            capacity: (!h.cores.is_empty())
+                .then_some(h.cores.len() as f32)
+                .or_else(|| (h.physical_cores > 0).then_some(h.physical_cores as f32)),
             cpu: h.cpu_valid.then_some(h.cpu_pct),
             memory: (h.memory.total > 0).then_some([h.memory.used, h.memory.total]),
             disk: h.disk.valid.then_some([h.disk.read_bps, h.disk.write_bps]),
@@ -51,6 +142,8 @@ pub enum Failure {
     Offline,
     Refused,
     Resolve,
+    Sampler,
+    Windows,
     Slow,
     Timeout,
     Unsupported,
@@ -68,6 +161,8 @@ impl Failure {
             Self::Offline => "Offline",
             Self::Refused => "SSH refused",
             Self::Resolve => "No address",
+            Self::Sampler => "Sampler failed",
+            Self::Windows => "WSL unavailable",
             Self::Slow => "Slow link",
             Self::Timeout => "No response",
             Self::Unsupported => "Unsupported",
@@ -77,23 +172,27 @@ impl Failure {
         match self {
             Self::Agent => "The SSH agent declined. Unlock or approve the key, then retry.",
             Self::ChangedKey => {
-                "The host key changed. Verify the Mac’s identity before reconnecting."
+                "The host key changed. Verify the machine’s identity before reconnecting."
             }
-            Self::CheckKey => "Verify the Mac’s SSH fingerprint in Terminal first, then retry.",
+            Self::CheckKey => "Verify the host’s SSH fingerprint in Terminal first, then retry.",
             Self::Client => "Could not start or communicate with the system SSH client.",
             Self::Config => "Check the SSH configuration and its permissions in Terminal.",
-            Self::Format => "Unexpected sampler output. Check that SSH opens a standard Mac shell.",
-            Self::Login => "Check the login name, SSH key and Remote Login permissions.",
+            Self::Format => "Unexpected sampler output. Check that SSH opens a standard shell.",
+            Self::Login => "Check the login name, SSH key and SSH server permissions.",
             Self::Offline => {
                 "Check sleep, network or VPN, and Local Network permission for MacRes."
             }
-            Self::Refused => "Check Remote Login in System Settings → General → Sharing.",
+            Self::Refused => "Check Remote Login on macOS or the SSH service on Linux.",
             Self::Resolve => "Check the SSH alias, DNS name or VPN connection.",
-            Self::Slow => "No consecutive readings. Check the network or VPN, then retry.",
-            Self::Timeout => "The Mac did not start sampling. Check the SSH agent and try again.",
-            Self::Unsupported => {
-                "This host needs macOS with the standard zsh, top and vm_stat tools."
+            Self::Windows => {
+                "Check the WSL SSH alias, Windows interop, /mnt/c and Windows performance counters."
             }
+            Self::Sampler => {
+                "The Mac could not verify or run the temporary sampler. Check the host’s execution policy."
+            }
+            Self::Slow => "No consecutive readings. Check the network or VPN, then retry.",
+            Self::Timeout => "The host did not start sampling. Check the SSH agent and try again.",
+            Self::Unsupported => "Use macOS 13 or later, or Linux with /proc, awk, timeout and dd.",
         }
     }
     fn automatic(self) -> bool {
@@ -113,8 +212,7 @@ pub enum Status {
 /// One origin for the Swarm worker and all its UI events. Like the local
 /// history, the timestamp includes sleep even when Instant stops advancing.
 pub(crate) fn history_time() -> Instant {
-    static ORIGIN: OnceLock<Clock> = OnceLock::new();
-    let origin = *ORIGIN.get_or_init(Clock::now);
+    let origin = Clock::origin();
     Clock::now().stamp(origin)
 }
 
@@ -122,6 +220,11 @@ pub(crate) fn history_time() -> Instant {
 struct Inbox {
     latest: Status,
     pending: VecDeque<(Instant, Status)>,
+    query: Query,
+    generation: u64,
+    repaint: bool,
+    processes: Option<Arc<[TopProcess]>>,
+    model: Option<Arc<str>>,
 }
 
 impl Inbox {
@@ -133,7 +236,7 @@ impl Inbox {
         // A covered window can go without UI frames for minutes. Keep at
         // most an hour and cap state transitions as well as the history.
         const SPAN: Duration = Duration::from_secs(crate::history::MAX_SECONDS);
-        const MAX_EVENTS: usize = crate::history::MAX_SECONDS as usize + 2;
+        const MAX_EVENTS: usize = crate::history::MAX_SECONDS as usize * 2 + 2;
         while self
             .pending
             .front()
@@ -150,13 +253,17 @@ impl Inbox {
 #[derive(Clone)]
 pub struct Watch {
     pub host: Host,
+    pub nested: bool,
     state: Arc<Mutex<Inbox>>,
+    pub sink: crate::archive::Sink,
 }
 impl Watch {
     pub fn new(host: Host) -> Self {
         Self {
             host,
+            nested: false,
             state: Arc::default(),
+            sink: crate::archive::Sink::default(),
         }
     }
     fn inbox(&self) -> std::sync::MutexGuard<'_, Inbox> {
@@ -165,11 +272,45 @@ impl Watch {
     fn status(&self) -> Status {
         self.inbox().latest
     }
+    pub fn configure(&self, millis: u64, repaint: bool, inspect: bool) -> bool {
+        let mut inbox = self.inbox();
+        // This Mac drains buffered readings on its own cadence. Only a
+        // visible Swarm needs a new frame for each remote update.
+        inbox.repaint = repaint;
+        let previous = inbox.query;
+        inbox.query.period = Duration::from_millis(millis.clamp(500, 5000));
+        if inspect != previous.detail.is_some() {
+            inbox.generation = inbox.generation.wrapping_add(1);
+            inbox.query.detail = inspect.then_some(inbox.generation);
+            inbox.processes = None;
+        }
+        inbox.query != previous
+    }
+    pub fn processes(&self) -> Option<Arc<[TopProcess]>> {
+        self.inbox().processes.clone()
+    }
+    pub fn model(&self) -> Option<Arc<str>> {
+        self.inbox().model.clone()
+    }
     pub(crate) fn take(&self) -> VecDeque<(Instant, Status)> {
         std::mem::take(&mut self.inbox().pending)
     }
     fn publish(&self, status: Status, ctx: &egui::Context) {
-        let changed = self.inbox().push(history_time(), status);
+        self.publish_frame(status, None, ctx);
+    }
+    fn publish_frame(&self, status: Status, ranking: Option<Ranking>, ctx: &egui::Context) {
+        let mut inbox = self.inbox();
+        // Drop a late response even if the same host was just reopened.
+        if !matches!(status, Status::Live(..)) || inbox.query.detail.is_none() {
+            inbox.processes = None;
+        } else if let Some((id, list)) = ranking
+            && inbox.query.detail == Some(id)
+        {
+            // Keep the most recent visible scan across cheap summary ticks.
+            inbox.processes = Some(list);
+        }
+        let changed = inbox.push(history_time(), status) && inbox.repaint;
+        drop(inbox);
         if changed {
             ctx.request_repaint();
         }
@@ -177,6 +318,15 @@ impl Watch {
     #[cfg(test)]
     pub(crate) fn send_test_status(&self, status: Status) {
         self.publish(status, &egui::Context::default());
+    }
+    #[cfg(test)]
+    pub(crate) fn send_test_ranking(&self, status: Status, row: TopProcess) {
+        let generation = self.inbox().query.detail.unwrap();
+        self.publish_frame(
+            status,
+            Some((generation, vec![row].into())),
+            &egui::Context::default(),
+        );
     }
     fn same(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.state, &other.state)
@@ -191,10 +341,12 @@ struct Slot {
     watch: Watch,
     session: Option<Session>,
     retries: u8,
+    track: crate::archive::Track,
 }
 impl Slot {
     fn new(watch: Watch) -> Self {
         Self {
+            track: watch.sink.remote(&watch.host, watch.nested),
             watch,
             session: None,
             retries: 0,
@@ -202,6 +354,7 @@ impl Slot {
     }
     fn fail(&mut self, now: Instant, failure: Failure, ctx: &egui::Context) {
         self.session = None;
+        self.track.pause(failure.title());
         let next = failure
             .automatic()
             .then(|| now + reconnect_delay(self.retries));
@@ -225,14 +378,31 @@ impl Slot {
             }
         }
         let session = self.session.as_mut().unwrap();
+        let mut query = self.watch.inbox().query;
+        query.archive = self.track.processes();
+        session.configure(query);
         let last_frame = session.last_frame();
         match session.poll(now) {
             Err(e) => self.fail(now, e, ctx),
             Ok(Some(sample)) => {
                 self.retries = 0;
-                self.watch.publish(Status::Live(now, sample), ctx);
+                self.track.record(
+                    sample,
+                    query.period.as_millis() as u64,
+                    session.take_digest(),
+                );
+                self.watch
+                    .publish_frame(Status::Live(now, sample), session.take_ranking(), ctx);
             }
             Ok(None) if last_frame != session.last_frame() => {
+                if last_frame.is_none() {
+                    let model = session.take_model();
+                    self.track.model(model.clone());
+                    self.watch.inbox().model = model;
+                } else {
+                    self.track.pause("delayed");
+                }
+                self.track.baseline();
                 self.watch.publish(Status::Measuring, ctx)
             }
             _ => (),
@@ -243,20 +413,36 @@ impl Slot {
 fn sync_slots(slots: &mut Vec<Slot>, desired: Vec<Watch>) {
     slots.retain(|s| desired.iter().any(|w| w.same(&s.watch)));
     for w in desired {
-        if !slots.iter().any(|s| s.watch.same(&w)) {
+        if let Some(slot) = slots.iter_mut().find(|s| s.watch.same(&w)) {
+            if slot.watch.nested != w.nested {
+                slot.track.pause("scope changed");
+                slot.track = w.sink.remote(&w.host, w.nested);
+                slot.track.model(w.model());
+                slot.watch.nested = w.nested;
+            }
+            if slot.watch.host != w.host {
+                slot.track.rename(w.host.name());
+                slot.watch.host = w.host;
+            }
+        } else {
             slots.push(Slot::new(w));
         }
     }
 }
 
 fn run(rx: mpsc::Receiver<Vec<Watch>>, ctx: egui::Context) {
-    let mut slots = Vec::new();
+    let mut slots: Vec<Slot> = Vec::new();
     let mut clock = Clock::now();
     loop {
         let msg = if slots.is_empty() {
             rx.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected)
         } else {
-            rx.recv_timeout(Duration::from_millis(120))
+            let now = Instant::now();
+            let wait = slots
+                .iter()
+                .filter_map(|s| s.session.as_ref().map(|session| session.wake_in(now)))
+                .fold(Duration::from_secs(1), Duration::min);
+            rx.recv_timeout(wait)
         };
         match msg {
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -274,6 +460,7 @@ fn run(rx: mpsc::Receiver<Vec<Watch>>, ctx: egui::Context) {
         clock = checked;
         for slot in &mut slots {
             if slept && slot.session.take().is_some() {
+                slot.track.pause("asleep");
                 slot.watch.publish(Status::Connecting, &ctx);
             }
             slot.poll(Instant::now(), &ctx);
@@ -289,9 +476,18 @@ pub struct Monitor {
 }
 
 impl Monitor {
+    pub fn wake(&self) {
+        if let Some(tx) = &self.tx {
+            let _ = tx.send(self.current.clone());
+        }
+    }
     pub fn set(&mut self, ctx: &egui::Context, watches: Vec<Watch>) {
         if self.current.len() == watches.len()
-            && self.current.iter().zip(&watches).all(|(a, b)| a.same(b))
+            && self
+                .current
+                .iter()
+                .zip(&watches)
+                .all(|(a, b)| a.same(b) && a.host == b.host && a.nested == b.nested)
             && self.worker.as_ref().is_none_or(|w| !w.is_finished())
         {
             return;
@@ -388,7 +584,10 @@ mod tests {
             assert!(inbox.push(at, status));
             assert!(!inbox.push(at, status));
         }
-        assert!(inbox.pending.len() <= crate::history::MAX_SECONDS as usize + 2);
+        assert_eq!(
+            inbox.pending.len(),
+            crate::history::MAX_SECONDS as usize * 2 + 2
+        );
         inbox.push(start + Duration::from_secs(3700), Status::Connecting);
         assert_eq!(inbox.pending.len(), 1);
     }
@@ -401,5 +600,56 @@ mod tests {
         h.network.valid = true;
         assert_eq!(Reading::from(&h).network, Some([0, 0]));
         assert_eq!(Reading::from(&h).cpu, Some(0.));
+    }
+}
+
+#[cfg(test)]
+mod rankings {
+    use super::*;
+    #[test]
+    fn background_samples_are_buffered_without_requesting_an_extra_frame() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let ctx = egui::Context::default();
+        let count = Arc::new(AtomicUsize::new(0));
+        let n = count.clone();
+        ctx.set_request_repaint_callback(move |_| {
+            n.fetch_add(1, Ordering::Relaxed);
+        });
+        let watch = Watch::new(Host::new("test", "").unwrap());
+        watch.configure(500, false, false);
+        for _ in 0..12 {
+            watch.publish(Status::Live(Instant::now(), Reading::default()), &ctx);
+        }
+        assert_eq!(count.load(Ordering::Relaxed), 0);
+        assert_eq!(watch.take().len(), 12);
+        watch.configure(500, true, false);
+        watch.publish(Status::Measuring, &ctx);
+        assert!(count.load(Ordering::Relaxed) > 0);
+    }
+
+    #[test]
+    fn late_process_reply_cannot_cross_view_generations() {
+        let ctx = egui::Context::default();
+        let watch = Watch::new(Host::new("office", "Office").unwrap());
+        watch.configure(500, true, true);
+        let old = watch.inbox().query.detail.unwrap();
+        let tasks: Arc<[TopProcess]> = vec![TopProcess {
+            pid: 4,
+            name: "worker".into(),
+            cpu: 12.,
+            rss: 256,
+        }]
+        .into();
+        let live = Status::Live(Instant::now(), Reading::default());
+        watch.publish_frame(live, Some((old, tasks.clone())), &ctx);
+        assert!(watch.processes().is_some());
+        watch.publish_frame(live, None, &ctx);
+        assert!(watch.processes().is_some());
+        watch.configure(500, true, false);
+        assert!(watch.processes().is_none());
+        watch.configure(5000, true, true);
+        assert_eq!(watch.inbox().query.period, Duration::from_secs(5));
+        watch.publish_frame(live, Some((old, tasks)), &ctx);
+        assert!(watch.processes().is_none());
     }
 }

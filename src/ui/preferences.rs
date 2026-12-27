@@ -4,13 +4,47 @@ use super::{CADENCES, WINDOWS};
 use crate::process::{Column, Sort};
 use std::{
     env, fs, io,
+    io::Write,
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+type Monitoring = (crate::archive::Mode, bool);
+
+#[derive(Default)]
+pub(super) struct MonitoringSave {
+    failed: Option<(Monitoring, &'static str)>,
+}
+impl MonitoringSave {
+    // Retry only on an explicit click. Keep the original pair across failures
+    // so a second change also saves any outstanding edit to the other field.
+    pub fn apply(
+        &mut self,
+        previous: Monitoring,
+        selected: Monitoring,
+        save: impl FnOnce(Monitoring) -> Result<(), &'static str>,
+    ) {
+        let baseline = self.failed.take().map_or(previous, |(before, _)| before);
+        if baseline != selected
+            && let Err(error) = save(baseline)
+        {
+            self.failed = Some((baseline, error));
+        }
+    }
+
+    pub fn error(&self) -> Option<&'static str> {
+        self.failed.map(|(_, error)| error)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Preferences {
     pub millis: u64,
     pub history: u64,
+    pub recording: crate::archive::Mode,
+    pub background_swarm: bool,
+    pub viewer_port: u16,
+    pub viewer_host: String,
     pub sensors: bool,
     /// None follows the Mac's Reduce Motion setting across launches.
     pub motion: Option<bool>,
@@ -33,6 +67,10 @@ impl Default for Preferences {
         Self {
             millis: 1000,
             history: 60,
+            recording: crate::archive::Mode::default(),
+            background_swarm: false,
+            viewer_port: 8787,
+            viewer_host: String::new(),
             sensors: true,
             motion: None,
             byte_reactions: None,
@@ -67,6 +105,18 @@ impl Preferences {
                         .filter(|v| CADENCES.contains(v))
                         .unwrap_or(p.millis)
                 }
+                "background_swarm" => p.background_swarm = val.parse().unwrap_or(false),
+                "viewer_port" => {
+                    p.viewer_port = val
+                        .parse::<u16>()
+                        .ok()
+                        .filter(|n| *n >= 1024)
+                        .unwrap_or(p.viewer_port)
+                }
+                "viewer_host" if crate::viewer::valid_host(val) => p.viewer_host = val.into(),
+                "recording" => {
+                    p.recording = crate::archive::Mode::parse(val).unwrap_or(p.recording)
+                }
                 "history_s" => {
                     p.history = val
                         .parse()
@@ -100,14 +150,23 @@ impl Preferences {
     }
     pub fn load() -> Self {
         location()
-            .and_then(|p| fs::read_to_string(p).ok())
-            .map_or_else(Self::default, |text| Self::parse(&text))
+            .and_then(|path| Self::read(&path).ok())
+            .unwrap_or_default()
     }
-    fn encode(self) -> String {
+    fn read(path: &Path) -> io::Result<Self> {
+        // A damaged line should not invalidate other settings.
+        let bytes = fs::read(path)?;
+        Ok(Self::parse(&String::from_utf8_lossy(&bytes)))
+    }
+    fn encode(&self) -> String {
         format!(
-            "interval_ms={}\nhistory_s={}\ngpu_sensors={}\nmotion={}\nbyte_reactions={}\nbyte={}\nlookback_s={}\ngroup={}\npin={}\nsort={}\ndescending={}\n",
+            "interval_ms={}\nhistory_s={}\nrecording={}\nbackground_swarm={}\nviewer_port={}\nviewer_host={}\ngpu_sensors={}\nmotion={}\nbyte_reactions={}\nbyte={}\nlookback_s={}\ngroup={}\npin={}\nsort={}\ndescending={}\n",
             self.millis,
             self.history,
+            self.recording.label(),
+            self.background_swarm,
+            self.viewer_port,
+            self.viewer_host,
             self.sensors,
             self.motion
                 .map_or("system", |on| if on { "true" } else { "false" }),
@@ -125,19 +184,121 @@ impl Preferences {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-        fs::write(&tmp, self.encode())?;
-        if let Err(err) = fs::rename(&tmp, path) {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let tmp = path.with_extension(format!("{}.{stamp}.tmp", std::process::id()));
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        if let Err(err) = f
+            .write_all(self.encode().as_bytes())
+            .and_then(|_| fs::rename(&tmp, path))
+        {
             let _ = fs::remove_file(&tmp);
             return Err(err);
         }
         Ok(())
     }
-    pub fn save(self) {
-        if let Some(path) = location()
-            && let Err(err) = self.save_to(&path)
+    // An atomic rename protects readers. The directory lock also covers
+    // reading and merging, so concurrent app windows keep disjoint edits.
+    fn update_at(path: &Path, edit: impl FnOnce(&mut Self)) -> io::Result<()> {
+        let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        fs::create_dir_all(parent)?;
+        let _guard = crate::config_lock::ConfigLock::acquire(parent)?;
+        let mut current = match Self::read(path) {
+            Ok(prefs) => prefs,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Self::default(),
+            Err(err) => return Err(err),
+        };
+        let before = current.clone();
+        edit(&mut current);
+        if current != before {
+            current.save_to(path)?;
+        }
+        Ok(())
+    }
+
+    fn update(edit: impl FnOnce(&mut Self)) -> Result<(), &'static str> {
+        let path = location().ok_or("Cannot find MacRes settings.")?;
+        Self::update_at(&path, edit).map_err(|err| match err.kind() {
+            io::ErrorKind::WouldBlock => "Another MacRes change is in progress. Retry.",
+            io::ErrorKind::PermissionDenied => {
+                "Cannot save settings. Check the folder permissions."
+            }
+            _ => "Could not save settings. Check the MacRes folder and available space.",
+        })
+    }
+
+    pub fn save_monitoring(
+        previous: (crate::archive::Mode, bool),
+        mode: crate::archive::Mode,
+        background: bool,
+    ) -> Result<(), &'static str> {
+        Self::update(|p| {
+            if previous.0 != mode {
+                p.recording = mode;
+            }
+            if previous.1 != background {
+                p.background_swarm = background;
+            }
+        })
+    }
+
+    pub fn save_viewer(port: u16, host: &str) -> Result<(), &'static str> {
+        Self::update(|p| {
+            p.viewer_port = port;
+            p.viewer_host = host.to_owned();
+        })
+    }
+
+    fn merge_display(&mut self, initial: &Self, closing: &Self) {
+        // Only fields actually changed in this window are saved at exit.
+        // Monitoring and viewer choices are already saved when applied.
+        macro_rules! merge {
+            ($($key:ident),+) => {
+                $(if initial.$key != closing.$key { self.$key = closing.$key; })+
+            };
+        }
+        merge!(
+            millis,
+            history,
+            sensors,
+            motion,
+            byte_reactions,
+            byte,
+            lookback,
+            grouped,
+            topmost,
+            sort
+        );
+    }
+
+    fn save_display_at(&self, path: &Path, initial: &Self) -> io::Result<()> {
+        // At quit a simultaneous CLI edit might still be syncing its file.
+        // Allow more time than an interactive edit, but still bound shutdown.
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(250);
+        loop {
+            match Self::update_at(path, |p| p.merge_display(initial, self)) {
+                Err(e)
+                    if e.kind() == io::ErrorKind::WouldBlock
+                        && std::time::Instant::now() < until =>
+                {
+                    continue;
+                }
+                other => return other,
+            }
+        }
+    }
+    pub fn save_display(self, initial: &Self) {
+        if self != *initial
+            && let Some(path) = location()
+            && let Err(e) = self.save_display_at(&path, initial)
         {
-            eprintln!("Could not save MacRes preferences: {err}");
+            eprintln!("Could not save MacRes display preferences: {e}");
         }
     }
 }
@@ -145,6 +306,28 @@ impl Preferences {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn failed_history_edit_can_be_retried_combined_or_undone() {
+        use crate::archive::Mode;
+        let mut pending = MonitoringSave::default();
+        let initial = (Mode::Processes, true);
+        let off = (Mode::Off, true);
+        for target in [off, (Mode::Off, false)] {
+            pending.apply(initial, off, |_| Err("busy"));
+            assert_eq!(pending.error(), Some("busy"));
+            let mut attempted = None;
+            pending.apply(off, target, |baseline| {
+                attempted = Some(baseline);
+                Ok(())
+            });
+            assert_eq!(attempted, Some(initial));
+            assert_eq!(pending.error(), None);
+        }
+        pending.apply(initial, off, |_| Err("busy"));
+        pending.apply(off, initial, |_| panic!("undo should not write"));
+        assert_eq!(pending.error(), None);
+    }
+
     #[test]
     fn unrecognized_settings_do_not_change_defaults() {
         assert_eq!(
@@ -182,6 +365,8 @@ mod tests {
         assert_eq!(prefs.motion, Some(false));
         assert_eq!(prefs.byte_reactions, None);
         assert!(prefs.byte);
+        assert!(!prefs.background_swarm);
+        assert_eq!(prefs.recording, crate::archive::Mode::Load);
         assert_eq!((prefs.millis, prefs.history), (5000, 3600));
         for choice in [None, Some(true), Some(false)] {
             prefs.byte_reactions = choice;
@@ -189,9 +374,92 @@ mod tests {
         }
     }
     #[test]
+    fn two_windows_merge_independent_edits_and_a_busy_lock_fails_closed() {
+        let dir = std::env::temp_dir().join(format!("macres-edit-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("preferences.ini");
+        let original = Preferences::default();
+        original.save_to(&path).unwrap();
+        let closing = Preferences {
+            millis: 5000,
+            grouped: true,
+            ..original.clone()
+        };
+        let guard = crate::config_lock::ConfigLock::acquire(&dir).unwrap();
+        let busy = Preferences::update_at(&path, |_| panic!("edit without a lock"));
+        assert_eq!(busy.unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        drop(guard);
+        let edits: [fn(&mut Preferences); 3] = [
+            |p| p.background_swarm = true,
+            |p| p.viewer_port = 9777,
+            |p| p.history = 900,
+        ];
+        let begin = std::sync::Barrier::new(edits.len());
+        std::thread::scope(|threads| {
+            for edit in edits {
+                let path = &path;
+                let begin = &begin;
+                threads.spawn(move || {
+                    begin.wait();
+                    for _ in 0..10 {
+                        match Preferences::update_at(path, edit) {
+                            Ok(()) => return,
+                            Err(e) if e.kind() == io::ErrorKind::WouldBlock => continue,
+                            Err(e) => panic!("{e}"),
+                        }
+                    }
+                    panic!("settings never became available");
+                });
+            }
+        });
+        let lock = crate::config_lock::ConfigLock::acquire(&dir).unwrap();
+        std::thread::scope(|threads| {
+            threads.spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(35));
+                drop(lock);
+            });
+            closing.save_display_at(&path, &original).unwrap();
+        });
+        let result = Preferences::parse(&fs::read_to_string(&path).unwrap());
+        assert_eq!(
+            result,
+            Preferences {
+                background_swarm: true,
+                viewer_port: 9777,
+                history: 900,
+                ..closing
+            }
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn invalid_text_preserves_valid_preferences_on_edit() {
+        let dir = env::temp_dir().join(format!("macres-pref-damage-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let file = dir.join("preferences.ini");
+        fs::write(
+            &file,
+            b"history_s=900\nviewer_host=\xff\ninterval_ms=5000\n",
+        )
+        .unwrap();
+        Preferences::update_at(&file, |p| p.viewer_port = 9000).unwrap();
+        let after = Preferences::read(&file).unwrap();
+        assert_eq!(
+            (after.history, after.millis, after.viewer_port),
+            (900, 5000, 9000)
+        );
+        assert!(after.viewer_host.is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
     fn local_settings_round_trip_even_with_sensor_opt_out() {
         let mut settings = Preferences {
             history: 900,
+            recording: crate::archive::Mode::Processes,
+            viewer_port: 9800,
+            viewer_host: "monitor.example.org".into(),
+            background_swarm: true,
             sensors: false,
             motion: Some(false),
             millis: 500,

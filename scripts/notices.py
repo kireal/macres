@@ -28,6 +28,8 @@ lines = [
     "macmon includes power fallback logic from mactop (MIT),",
     "Copyright (c) 2024-2026 Carsen Klock. " + reference(licenses / "macmon-MIT.txt"),
     "",
+    "SQLite is bundled through libsqlite3-sys. Public domain, https://sqlite.org/copyright.html",
+    "",
     "APPLICATION FONTS",
 ]
 for font in sorted((root / "assets/fonts").glob("*.ttf")):

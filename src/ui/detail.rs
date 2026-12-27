@@ -78,18 +78,25 @@ impl App {
                 (vec2(876.0, 646.0).min(dims), name, g, c)
             }
             Dialog::Settings => (
-                vec2(650.0, 583.0).min(dims),
+                vec2(722.0, 583.0).min(dims),
                 "SETTINGS",
                 Glyph::Settings,
                 MINT,
             ),
-            Dialog::Mac(_) => (
-                vec2(900., 645.).min(dims),
+            Dialog::Mac(idx) => (
+                vec2(900., if *idx == 0 { 645. } else { 765. }).min(dims),
                 "MACHINE",
                 Glyph::Computer,
                 VIOLET,
             ),
             Dialog::Swarm => (vec2(700., 530.).min(dims), "SWARM", Glyph::Swarm, VIOLET),
+            Dialog::Recording => (vec2(688., 538.).min(dims), "HISTORY", Glyph::Time, MINT),
+            Dialog::Viewer => (
+                vec2(676., 478.).min(dims),
+                "WEB VIEWER",
+                Glyph::Network,
+                CYAN,
+            ),
             Dialog::Licenses => (vec2(830., 620.).min(dims), "LICENSES", Glyph::List, MINT),
             Dialog::Process(id) => (
                 vec2(710.0, 478.0).min(dims),
@@ -165,6 +172,8 @@ impl App {
                             ui.close();
                         }
                     }
+                    Dialog::Recording => self.recording(ui, content),
+                    Dialog::Viewer => self.viewer.settings(ui, content),
                     Dialog::Settings => {
                         if action(
                             ui,
@@ -177,20 +186,30 @@ impl App {
                         }
                         if action(
                             ui,
-                            rect(title.right() + 130., y - 14., 112., 29.),
+                            rect(title.right() + 130., y - 14., 106., 29.),
+                            "History",
+                            Glyph::Time,
+                        ) {
+                            self.confirm_clear = false;
+                            self.recorder.dismiss_clear_status();
+                            self.dialog = Some(Dialog::Recording);
+                        }
+                        if action(
+                            ui,
+                            rect(title.right() + 244., y - 14., 105., 29.),
+                            "Viewer",
+                            Glyph::Network,
+                        ) {
+                            self.dialog = Some(Dialog::Viewer);
+                        }
+                        if action(
+                            ui,
+                            rect(title.right() + 357., y - 14., 112., 29.),
                             "Licenses",
                             Glyph::List,
                         ) {
                             self.dialog = Some(Dialog::Licenses);
                         }
-                        right(
-                            &p,
-                            inner.right() - 46.0,
-                            y,
-                            format!("MacRes   v{}", env!("CARGO_PKG_VERSION")),
-                            mono(12.5),
-                            MUTED,
-                        );
                         self.settings(ui, content);
                     }
                     Dialog::Process(key) => self.process_detail(ui, content, key),
@@ -281,7 +300,194 @@ impl App {
                 }
             });
         if modal.should_close() {
-            self.dialog = (dialog == Dialog::Licenses).then_some(Dialog::Settings);
+            self.dialog = matches!(
+                dialog,
+                Dialog::Licenses | Dialog::Recording | Dialog::Viewer
+            )
+            .then_some(Dialog::Settings);
+        }
+    }
+
+    fn recording(&mut self, ui: &Ui, r: Rect) {
+        use crate::archive::Mode;
+        let p = ui.painter();
+        let x = r.left();
+        let y = r.top() + 22.;
+        let previous = (self.recorder.mode, self.swarm.background);
+        let mut picked = false;
+        left(p, x, y, "Record on this Mac", sans(16.), BRIGHT);
+        for (start, width, label, mode) in [
+            (245., 63., "Off", Mode::Off),
+            (315., 113., "Load only", Mode::Load),
+            (435., 185., "Load + processes", Mode::Processes),
+        ] {
+            if choice(
+                ui,
+                rect(x + start, y - 15., width, 30.),
+                "recording-mode",
+                label,
+                self.recorder.mode == mode,
+            ) {
+                picked = true;
+                self.recorder.set(mode);
+                self.confirm_clear = false;
+            }
+        }
+        let detail = match self.recorder.mode {
+            Mode::Off => {
+                "Recording is off. Saved sessions remain available until you clear history."
+            }
+            Mode::Load => "Keep resource measurements without adding process names to history.",
+            Mode::Processes => {
+                "Sample the five busiest processes per host about every five seconds."
+            }
+        };
+        left(p, x, y + 38., detail, sans(14.), INK);
+        left(p, x, y + 73., "Monitor saved hosts", sans(15.), BRIGHT);
+        for (start, width, label, always) in [
+            (245., 166., "Only in Swarm", false),
+            (418., 202., "While MacRes is open", true),
+        ] {
+            if choice(
+                ui,
+                rect(x + start, y + 58., width, 30.),
+                "monitor-hosts",
+                label,
+                self.swarm.background == always,
+            ) {
+                picked = true;
+                self.swarm.background = always;
+            }
+        }
+        if picked {
+            let mode = self.recorder.mode;
+            self.monitoring_save
+                .apply(previous, (mode, self.swarm.background), |baseline| {
+                    self.swarm.save_monitoring(baseline, mode)
+                });
+        }
+        left(
+            p,
+            x,
+            y + 105.,
+            if self.swarm.background {
+                "SSH starts when MacRes opens and stays active in all views. Pause stops all sampling."
+            } else {
+                "SSH starts in Swarm and stops when you leave. Pause stops all sampling."
+            },
+            sans(12.5),
+            MUTED,
+        );
+        hline(p, x, y + 125., r.width(), LINE);
+        let y = y + 39.;
+        left(p, x, y + 115., "LOCAL SQLITE HISTORY", pixel(21.), BRIGHT);
+        for (i, (name, value)) in [
+            (
+                "CPU, RAM, disk and network",
+                "Minute totals for 30 days, then hourly",
+            ),
+            ("Busiest processes", "Top five names per minute for 7 days"),
+            ("Storage", "~/Library/Application Support/MacRes/History"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let y = y + 146. + i as f32 * 27.;
+            left(p, x, y, name, sans(13.5), MUTED);
+            right(
+                p,
+                r.right(),
+                y,
+                value,
+                if i == 2 { mono(12.) } else { sans(13.5) },
+                INK,
+            );
+        }
+        left(
+            p,
+            x,
+            y + 228.,
+            "Apps running as your user can read the database. Command lines and SSH keys are excluded.",
+            sans(12.5),
+            MUTED,
+        );
+        hline(p, x, y + 251., r.width(), LINE);
+        left(p, x, y + 278., "AGENT CLI", pixel(21.), BRIGHT);
+        let cmd = "macres swarm load --since 15m --json";
+        let bar = rect(x, y + 300., r.width() - 118., 34.);
+        field(p, bar, EDGE, INSET);
+        left(p, x + 10., bar.center().y, cmd, mono(13.), MINT);
+        if action(
+            ui,
+            rect(r.right() - 108., y + 300., 108., 34.),
+            "Copy",
+            Glyph::Check,
+        ) {
+            ui.ctx().copy_text(cmd.into());
+        }
+        if let Some(message) = self.monitoring_save.error() {
+            left(p, x, y + 356., message, sans(13.), CORAL);
+        } else if let Some(status) = self.recorder.clear_status() {
+            use crate::archive::ClearStatus;
+            let (message, color) = match status {
+                ClearStatus::Clearing => {
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(150));
+                    ("Clearing saved history…", MINT)
+                }
+                ClearStatus::Cleared => ("Saved history cleared.", MINT),
+                ClearStatus::Failed => (
+                    "Could not confirm deletion. Check the history folder or other open windows.",
+                    CORAL,
+                ),
+            };
+            left(p, x, y + 356., message, sans(13.), color);
+        } else if let Some(problem) = self.recorder.problem() {
+            left(p, x, y + 356., problem, sans(13.), CORAL);
+        } else {
+            left(
+                p,
+                x,
+                y + 356.,
+                "Reads saved measurements without opening SSH connections.",
+                sans(13.),
+                MUTED,
+            );
+        }
+        let bottom = r.bottom() - 19.;
+        if self.confirm_clear {
+            left(
+                p,
+                x,
+                bottom,
+                "Delete all saved sessions for every host?",
+                sans(13.5),
+                CORAL,
+            );
+            if action(
+                ui,
+                rect(r.right() - 246., bottom - 15., 102., 30.),
+                "Cancel",
+                Glyph::Close,
+            ) {
+                self.confirm_clear = false;
+            }
+            if action(
+                ui,
+                rect(r.right() - 134., bottom - 15., 134., 30.),
+                "Delete all",
+                Glyph::Check,
+            ) {
+                self.recorder.clear();
+                self.confirm_clear = false;
+            }
+        } else if action(
+            ui,
+            rect(r.right() - 161., bottom - 15., 161., 30.),
+            "Clear history",
+            Glyph::Close,
+        ) {
+            self.confirm_clear = true;
         }
     }
 
@@ -293,7 +499,7 @@ impl App {
         let row = |name: &str, line: f32| {
             left(p, x, line, name, sans(15.0), INK);
         };
-        row("Refresh interval", y);
+        row("Refresh all hosts", y);
         row("History window", y + 45.0);
         for (i, ms) in CADENCES.into_iter().enumerate() {
             let item = rect(r.right() - 288.0 + i as f32 * 73.0, y - 15.0, 68.0, 30.0);
@@ -386,6 +592,14 @@ impl App {
         );
         hline(p, x, y + 240., r.width(), LINE);
         left(p, x, y + 262., "SHORTCUTS", pixel(21.), BRIGHT);
+        right(
+            p,
+            r.right(),
+            y + 262.,
+            format!("MacRes   v{}", env!("CARGO_PKG_VERSION")),
+            mono(12.5),
+            MUTED,
+        );
         for (i, (key, action)) in [
             ("Space", "Pause or resume"),
             ("1–6", "Open a panel"),
@@ -621,7 +835,7 @@ impl App {
     }
 }
 
-fn action(ui: &Ui, r: Rect, name: &str, glyph: Glyph) -> bool {
+pub(super) fn action(ui: &Ui, r: Rect, name: &str, glyph: Glyph) -> bool {
     let response = click(ui, r, name);
     let hot = response.hovered() || response.has_focus();
     let painter = ui.painter().clone();

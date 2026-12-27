@@ -17,6 +17,8 @@ pub struct HostSample {
     pub memory: MemorySample,
     pub network: NetworkSample,
     pub disk: DiskSample,
+    /// Available and total bytes on the startup data volume.
+    pub system_space: Option<[u64; 2]>,
     /// The process list has a complete interval for calculating rates.
     /// Names, PIDs, memory and thread counts are available even at baseline.
     pub processes_valid: bool,

@@ -44,12 +44,53 @@ test "$(xcrun vtool -show-build "$bin" | awk '$1 == "minos" {print $2}')" = "$mi
 otool -L "$bin" | awk 'NR > 1 && $1 !~ /^\/(usr\/lib|System\/Library)\// {print; bad=1} END {exit bad}'
 # Optional hardware interfaces must not become launch-time dependencies.
 nm -u "$bin" | awk '/_IOReport|_IOHIDEvent|_IOHIDService/ {print; bad=1} END {exit bad}'
+# The CLI must work without Metal, a recorded database or an SSH login.
+mkdir home
+cli_home=home
+cli() {
+  env -i HOME="$tmp/$cli_home" PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="$tmp" "$bin" "$@"
+}
+version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
+test "$(cli --version)" = "MacRes $version"
+cli swarm --help > help.txt
+grep -q 'macres swarm report' help.txt
+rc=0
+cli swarm load --since 1m --json > empty.json || rc=$?
+test "$rc" = 3
+python3 -c 'import json; assert json.load(open("empty.json"))["exit_code"] == 3'
+test ! -e "home/Library/Application Support/MacRes/History"
+cli viewer --help > viewer.txt
+grep -q 'macres viewer configure' viewer.txt
+rc=0
+cli http status --json --private > status.json || rc=$?
+test "$rc" = 3
+python3 -c 'import json; assert json.load(open("status.json"))["exit_code"] == 3'
+test ! -e "home/Library/Application Support/MacRes/IPC"
+# Exercise writes in a separate profile that is never opened by the GUI.
+mkdir edits
+cli_home=edits
+cli swarm add example.invalid --label Example --dry-run --json > preview.json
+test ! -e "edits/Library/Application Support/MacRes/swarm.json"
+cli swarm add example.invalid --label Example --json > added.json
+cli swarm hosts --private --json > saved.json
+cli swarm remove example.invalid --json > removed.json
+python3 - <<'PY'
+import json
+def load(name):
+    with open(name + ".json") as f:
+        return json.load(f)
+assert load("preview")["would_change"] and not load("preview")["changed"]
+assert load("added")["changed"] and len(load("saved")["hosts"]) == 1
+assert "example.invalid" not in json.dumps(load("saved"))
+assert load("removed")["changed"] and not load("removed")["hosts"]
+PY
+cli_home=home
+echo "CLI $version can run headlessly, manage a saved host and leave no history."
 # A hosted macOS VM can verify the complete package without a Metal device.
 if (( package_only )); then
   echo "Package verified for arm64 macOS $minimum. Skipped the interactive Metal launches."
   exit 0
 fi
-mkdir home
 # Hide Homebrew, Rust, and the developer's home. Allow a bounded time for
 # Metal to create its pipeline during a cold start.
 test_view() {
@@ -76,5 +117,10 @@ test_view byte --size 1440x810
 test_view cpu --size 920x610 --counters-only --still
 test_view groups --size 1120x716 --still
 test_view swarm --size 1100x768 --still
+test_view swarm-overview --size 740x480 --still
+test_view history --size 1080x720 --still
+test_view viewer --size 1080x720 --still
+test ! -e "home/Library/Application Support/MacRes/IPC"
+test ! -e "home/Library/Application Support/MacRes/History"
 test ! -e "home/Library/Application Support/MacRes/preferences.ini"
 test ! -e "home/Library/Application Support/MacRes/swarm.json"

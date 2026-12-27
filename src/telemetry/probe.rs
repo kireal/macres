@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 unsafe extern "C" {
     fn mr_ticks(out: *mut u32, capacity: u32) -> u32;
     fn mr_uptime() -> u64;
+    fn mr_system_space(out: *mut u64) -> bool;
     fn mr_begin_sampling() -> *mut libc::c_void;
     fn mr_end_sampling(activity: *mut libc::c_void);
 }
@@ -284,6 +285,9 @@ impl Sampler {
         }
         gpu.vram_total = host.memory.total;
         (host.network, host.disk) = self.devices.sample();
+        let mut space = [0u64; 2];
+        // SAFETY: the function synchronously writes two u64 values on success.
+        host.system_space = unsafe { mr_system_space(space.as_mut_ptr()) }.then_some(space);
         (host.processes, host.processes_valid) = self.procs.sample(host.physical_cores);
         if let Some(net) = &self.net {
             net.fill(&mut host.processes)

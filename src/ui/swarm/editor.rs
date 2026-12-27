@@ -4,10 +4,28 @@ use super::*;
 pub(super) struct Form {
     address: String,
     label: String,
+    source: config::Source,
     editing: Option<usize>,
     removing: Option<usize>,
     notice: Option<&'static str>,
     focus: bool,
+}
+
+impl Form {
+    pub(super) fn reconcile(&mut self, old: &[Host], saved: &[Host]) {
+        self.removing = None;
+        if let Some(index) = self.editing {
+            self.editing = old
+                .get(index)
+                .and_then(|host| saved.iter().position(|h| h == host));
+            if self.editing.is_none() {
+                *self = Self {
+                    notice: Some("This host was changed elsewhere. Review the updated list."),
+                    ..Self::default()
+                };
+            }
+        }
+    }
 }
 
 fn input(ui: &mut Ui, area: Rect, id: Id, value: &mut String, hint: &str, focus: bool) -> Response {
@@ -79,12 +97,14 @@ impl View {
         {
             self.form.address = peer.watch.host.address().to_owned();
             self.form.label = peer.watch.host.label().to_owned();
+            self.form.source = peer.watch.host.source;
             self.form.editing = Some(idx);
         }
     }
 
     pub(super) fn commit(&mut self) -> Result<(), &'static str> {
-        let next = Host::new(&self.form.address, &self.form.label)?;
+        let mut next = Host::new(&self.form.address, &self.form.label)?;
+        next.source = self.form.source;
         let mut hosts = self.hosts();
         let editing = self.form.editing;
         if hosts
@@ -92,22 +112,23 @@ impl View {
             .enumerate()
             .any(|(i, h)| Some(i) != editing && h.duplicate_of(&next))
         {
-            return Err("That SSH address is already in Swarm.");
+            return Err("That SSH address and source are already in Swarm.");
         }
         if let Some(i) = editing {
             hosts[i] = next.clone();
         } else {
             if hosts.len() >= config::MAX_HOSTS {
-                return Err(
-                    "Swarm holds up to 12 remote Macs. Remove a Mac before adding another.",
-                );
+                return Err("Swarm holds up to 12 remote hosts. Remove one before adding another.");
             }
             hosts.push(next.clone());
         }
         self.save(&hosts)?;
         if let Some(i) = editing {
             let peer = &mut self.peers[i];
-            if peer.watch.host.address() == next.address() && !peer.held {
+            if peer.watch.host.address() == next.address()
+                && peer.watch.host.source == next.source
+                && !peer.held
+            {
                 peer.watch.host = next;
                 if matches!(peer.status, Status::Trouble(..)) {
                     peer.restart();
@@ -118,6 +139,7 @@ impl View {
         } else {
             self.peers.push(Peer::new(next));
         }
+        self.board.reset_sources();
         self.changed = true;
         self.filter.clear();
         self.selected = Some(editing.unwrap_or(self.peers.len() - 1) + 1);
@@ -133,6 +155,7 @@ impl View {
         self.peers.remove(i);
         self.form = Form::default();
         self.selected = None;
+        self.board.reset_sources();
         self.changed = true;
         Ok(())
     }
@@ -147,11 +170,7 @@ impl View {
             &p,
             x,
             y + 20.,
-            if editing {
-                "Edit this Mac"
-            } else {
-                "Add a Mac over SSH"
-            },
+            if editing { "Edit host" } else { "Add host" },
             sans(16.5),
             BRIGHT,
         );
@@ -166,11 +185,45 @@ impl View {
         {
             self.edit(None);
         }
+        for (left, width, title, mode) in [
+            (114., 126., "Mac or Linux", config::Source::Auto),
+            (248., 158., "Windows via WSL", config::Source::WindowsWsl),
+        ] {
+            let area = rect(x + left, y + 5., width, 29.);
+            if command(
+                ui,
+                area,
+                title,
+                if self.form.source == mode {
+                    VIOLET
+                } else {
+                    MUTED
+                },
+                title,
+            ) {
+                self.form.source = mode;
+                self.form.notice = None;
+                self.form.removing = None;
+                self.form.focus = true;
+            }
+            if self.form.source == mode {
+                fill(
+                    &p,
+                    rect(area.left() + 9., area.center().y - 2.5, 5., 5.),
+                    VIOLET,
+                );
+            }
+        }
+        let windows = self.form.source == config::Source::WindowsWsl;
         left(
             &p,
             x,
-            y + 46.,
-            "Use a trusted SSH connection with Remote Login enabled on the other Mac.",
+            y + 49.,
+            if windows {
+                "Use a trusted WSL login. PowerShell reads the Windows host’s performance counters."
+            } else {
+                "Use a trusted SSH login. Macs run a verified temporary helper. Linux uses awk."
+            },
             sans(13.5),
             MUTED,
         );
@@ -189,7 +242,11 @@ impl View {
             address,
             address_id(),
             &mut self.form.address,
-            "studio.local or user@host",
+            if windows {
+                "WSL alias or user@host"
+            } else {
+                "studio.local or user@host"
+            },
             std::mem::take(&mut self.form.focus),
         );
         let b = input(
@@ -207,7 +264,7 @@ impl View {
         let submit_label = match (editing, paused) {
             (true, true) => "Save",
             (true, false) => "Save & connect",
-            (false, true) => "Add Mac",
+            (false, true) => "Add Host",
             (false, false) => "Add & connect",
         };
         if command(ui, submit, submit_label, VIOLET, "commit")
@@ -220,7 +277,9 @@ impl View {
         }
         let notice = self.error.or(self.form.notice);
         let hint = if paused {
-            "Monitoring is paused. SSH will start when you resume Swarm."
+            "Monitoring is paused. Resume sampling to start SSH."
+        } else if self.background {
+            "SSH stays active across views. Pause to disconnect, or change this in Settings → History."
         } else {
             "SSH stays active in the background while Swarm is selected. Pause to disconnect."
         };
@@ -234,7 +293,7 @@ impl View {
         );
 
         hline(&p, x, y + 176., r.width(), LINE);
-        left(&p, x, y + 199., "SAVED MACS", pixel(21.), BRIGHT);
+        left(&p, x, y + 199., "SAVED HOSTS", pixel(21.), BRIGHT);
         right(
             &p,
             r.right(),
@@ -259,7 +318,7 @@ impl View {
                 &p,
                 area.center().x,
                 area.center().y + 33.,
-                "Add a second Mac to compare live readings.",
+                "Add an SSH host to compare live readings.",
                 sans(13.),
                 MUTED,
             );
@@ -294,7 +353,15 @@ impl View {
                         fit(
                             p,
                             text.translate(vec2(0., 20.)),
-                            h.address(),
+                            &format!(
+                                "{}  ·  {}",
+                                if h.source == config::Source::WindowsWsl {
+                                    "Windows via WSL"
+                                } else {
+                                    "SSH"
+                                },
+                                h.address()
+                            ),
                             mono(12.),
                             MUTED,
                             false,
@@ -312,7 +379,7 @@ impl View {
                             if command(
                                 ui,
                                 rect(end - 111., cy - 14., 111., 28.),
-                                "Remove Mac",
+                                "Remove Host",
                                 CORAL,
                                 ("confirm", i),
                             ) {
@@ -351,7 +418,7 @@ impl View {
             &p,
             x,
             r.bottom() - 12.,
-            "Only aggregate readings travel over SSH. MacRes saves no passwords.",
+            "Manage local load and process recording in Settings → History.",
             sans(12.8),
             MUTED,
         );

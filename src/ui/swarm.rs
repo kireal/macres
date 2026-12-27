@@ -1,8 +1,9 @@
-//! Swarm stays below the local dashboard. Only this pane owns remote history.
-//! Nothing from an SSH connection can feed the process list or Byte.
+//! Swarm owns remote readings. Background sampling is a separate opt-in.
+//! Remote processes never enter the local process table or Byte’s journal.
 mod detail;
 mod editor;
 mod list;
+mod overview;
 #[cfg(test)]
 mod tests;
 
@@ -10,7 +11,7 @@ use super::{Pane, chart, format as fmt, glyph::Glyph, style::*};
 use crate::{
     history::{History, Metric, percent},
     swarm::{
-        Failure, Monitor, Reading, Status, Watch,
+        Failure, Monitor, Platform, Reading, Status, Watch, aggregate,
         config::{self, Host},
         history_time,
     },
@@ -75,17 +76,6 @@ fn pill(ui: &Ui, r: Rect, label: &str, glyph: Glyph, color: Color32, hint: &str)
     res.on_hover_text(hint).clicked()
 }
 
-pub(super) fn tab(ui: &Ui, r: Rect) -> bool {
-    pill(
-        ui,
-        r,
-        "Swarm",
-        Glyph::Swarm,
-        VIOLET,
-        "Compare this Mac with your saved SSH hosts  [M or ⌘K]",
-    )
-}
-
 fn sample(data: Reading) -> Sample {
     let mut out = Sample::default();
     let host = &mut out.host;
@@ -115,6 +105,9 @@ struct Peer {
     status: Status,
     history: History,
     held: bool,
+    stream: aggregate::Stream,
+    model: Option<std::sync::Arc<str>>,
+    stale_after: Duration,
 }
 impl Peer {
     fn new(host: Host) -> Self {
@@ -123,9 +116,13 @@ impl Peer {
             status: Status::Connecting,
             history: History::default(),
             held: false,
+            stream: aggregate::Stream::default(),
+            model: None,
+            stale_after: STALE,
         }
     }
     fn restart(&mut self) {
+        self.stream.clear();
         self.watch = Watch::new(self.watch.host.clone());
         self.status = Status::Connecting;
         self.held = false;
@@ -142,6 +139,9 @@ impl Peer {
     }
     fn receive(&mut self) {
         for (stamp, status) in self.watch.take() {
+            if let Some(model) = self.watch.model() {
+                self.model = Some(model);
+            }
             self.record(stamp, status);
         }
     }
@@ -150,23 +150,30 @@ impl Peer {
             return;
         }
         match incoming {
-            Status::Live(_, reading) => self.history.push(stamp, &sample(reading)),
+            Status::Live(_, reading) => {
+                self.stream.push(stamp, reading);
+                self.history.push(stamp, &sample(reading));
+            }
             _ if matches!(self.status, Status::Live(..)) => {
                 self.history.push(stamp, &Sample::default());
                 if matches!(incoming, Status::Measuring) {
-                    // A single late acknowledgement is a hole in the chart.
+                    self.stream.interrupt();
+                    // A late response is a hole in the chart.
                     // Keep the timestamped row in place until its stale limit.
                     return;
                 }
             }
             _ => (),
         }
+        if !matches!(incoming, Status::Live(..)) {
+            self.stream.clear();
+        }
         self.status = incoming;
     }
     fn data(&self, now: Instant, paused: bool) -> Option<Reading> {
         if let Status::Live(at, data) = self.status
             && !self.held
-            && (paused || now.saturating_duration_since(at) < STALE)
+            && (paused || now.saturating_duration_since(at) < self.stale_after)
         {
             Some(data)
         } else {
@@ -183,7 +190,9 @@ impl Peer {
         match self.status {
             Status::Connecting => ("Connecting", MUTED),
             Status::Measuring => ("Sampling", CYAN),
-            Status::Live(at, _) if now.saturating_duration_since(at) >= STALE => ("Delayed", GOLD),
+            Status::Live(at, _) if now.saturating_duration_since(at) >= self.stale_after => {
+                ("Delayed", GOLD)
+            }
             Status::Live(..) => ("Live", MINT),
             Status::Trouble(e, _) => (
                 e.title(),
@@ -214,10 +223,25 @@ impl Peer {
         match self.status {
             Status::Connecting => "Waiting for SSH. Your key manager may ask for approval.".into(),
             Status::Measuring => "Waiting for two consecutive readings.".into(),
-            Status::Live(at, _) => format!(
-                "Last sample {}s ago. Disk and network rates are approximate.",
-                at.elapsed().as_secs()
-            ),
+            Status::Live(at, data) => {
+                let source = match data.platform {
+                    Platform::Mac => "macOS · System counters over SSH.",
+                    Platform::Windows => "Windows · Host performance counters via WSL.",
+                    Platform::Linux => "Linux · Host counters from /proc and /sys.",
+                    Platform::LinuxGroup => {
+                        "Linux · CPU, memory and disk use the visible cgroup v2 counters."
+                    }
+                };
+                let context = if self.watch.nested {
+                    " Guest excluded from Swarm totals."
+                } else {
+                    ""
+                };
+                format!(
+                    "{source}{context} Last sample {}s ago.",
+                    at.elapsed().as_secs()
+                )
+            }
             Status::Trouble(e, Some(next)) => format!(
                 "{} Retrying in {}s.",
                 e.advice(),
@@ -229,7 +253,13 @@ impl Peer {
 }
 
 pub(super) struct View {
+    pub sink: crate::archive::Sink,
     persist: bool,
+    revision: Option<config::Revision>,
+    last_check: Instant,
+    pub background: bool,
+    pub mirrored: bool,
+    pub sharing: bool,
     monitor: Monitor,
     peers: Vec<Peer>,
     local: Reading,
@@ -246,13 +276,20 @@ pub(super) struct View {
     active: bool,
     paused: bool,
     visible: bool,
+    enabled: bool,
     changed: bool,
+    board: overview::Board,
 }
 
 impl View {
     pub fn new(interactive: bool) -> Self {
         // Captures and in-memory fixtures never load names, save changes or
         // start SSH. This includes exports that omit the --private flag.
+        let revision = if interactive {
+            config::revision()
+        } else {
+            None
+        };
         let result = if interactive {
             config::load()
         } else {
@@ -265,7 +302,13 @@ impl View {
             .map(Peer::new)
             .collect();
         Self {
+            sink: crate::archive::Sink::default(),
             persist: interactive,
+            revision,
+            last_check: Instant::now(),
+            background: false,
+            mirrored: false,
+            sharing: false,
             monitor: Monitor::default(),
             peers,
             local: Reading::default(),
@@ -282,16 +325,90 @@ impl View {
             active: false,
             paused: false,
             visible: false,
-            changed: false,
+            enabled: false,
+            // Classify nested guests on first sync, even when paused.
+            changed: true,
+            board: overview::Board::default(),
         }
     }
 
+    pub fn monitoring_in_background(&self) -> bool {
+        self.background && self.active && !self.visible && self.peers.iter().any(|p| !p.held)
+    }
+
+    /// Pick up CLI edits on normal app wakes, including while covered.
+    /// Avoid a timer just for settings and keep hit targets still mid-click.
+    pub fn reload_if_changed(&mut self, ctx: &Context) -> bool {
+        if !self.persist
+            || self.last_check.elapsed() < Duration::from_secs(1)
+            || ctx.input(|i| i.pointer.any_down() || i.pointer.any_released())
+        {
+            return false;
+        }
+        self.last_check = Instant::now();
+        let revision = config::revision();
+        if revision == self.revision {
+            return false;
+        }
+        self.revision = revision;
+        let saved = config::load();
+        self.error = saved.as_ref().err().copied();
+        self.replace_hosts(saved.unwrap_or_default())
+    }
+
+    fn replace_hosts(&mut self, saved: Vec<Host>) -> bool {
+        let old = self.hosts();
+        if old == saved {
+            return false;
+        }
+        self.form.reconcile(&old, &saved);
+        let mut previous = std::mem::take(&mut self.peers);
+        for host in saved {
+            // Keep existing graphs, declined prompts, disconnected state
+            // and active SSH sessions when another row changes.
+            let peer = if let Some(i) = previous.iter().position(|p| {
+                p.watch.host.address() == host.address() && p.watch.host.source == host.source
+            }) {
+                let mut peer = previous.swap_remove(i);
+                peer.watch.host = host;
+                peer
+            } else {
+                Peer::new(host)
+            };
+            self.peers.push(peer);
+        }
+        self.selected = None;
+        self.order.clear();
+        self.scroll_to = false;
+        self.board.reset_sources();
+        self.changed = true;
+        true
+    }
+    pub fn save_monitoring(
+        &self,
+        previous: (crate::archive::Mode, bool),
+        mode: crate::archive::Mode,
+    ) -> Result<(), &'static str> {
+        if self.persist {
+            super::Preferences::save_monitoring(previous, mode, self.background)?;
+        }
+        Ok(())
+    }
     pub fn stop(&mut self) {
         self.monitor.stop();
     }
 
+    pub fn record_intervals(
+        &mut self,
+        batch: std::collections::VecDeque<(Instant, Option<Reading>)>,
+    ) {
+        for (at, row) in batch {
+            self.board.consume(at, row);
+        }
+    }
     pub fn record_local(&mut self, host: &HostSample, ready: bool) {
         self.local = Reading::from(host);
+        self.board.record(host, ready);
         if !ready {
             self.local.cpu = None;
             self.local.disk = None;
@@ -306,13 +423,26 @@ impl View {
         matches!(status, "LIVE" | "PAUSED").then_some(self.local)
     }
 
-    pub fn sync(&mut self, ctx: &Context, visible: bool, paused: bool) {
+    pub fn sync(
+        &mut self,
+        ctx: &Context,
+        visible: bool,
+        paused: bool,
+        millis: u64,
+        detail: Option<usize>,
+    ) {
         // The selected pane continues monitoring while the window is covered,
         // just like the dashboard. Use the same sleep-inclusive history clock.
-        let active = visible && !paused;
-        if !visible && self.visible {
+        let enabled = visible || self.background;
+        let active = enabled && !paused;
+        if !visible && self.visible && self.combined() {
+            self.leave_combined();
+        }
+        if !enabled && self.enabled {
+            self.board = overview::Board::default();
             for peer in &mut self.peers {
                 peer.history = History::default();
+                peer.stream.clear();
                 if !matches!(peer.status, Status::Trouble(_, None)) {
                     peer.watch = Watch::new(peer.watch.host.clone());
                     peer.status = Status::Connecting;
@@ -324,10 +454,11 @@ impl View {
                 for peer in &mut self.peers {
                     peer.activate(history_time());
                 }
-            } else if visible {
+            } else if enabled {
                 // Pausing cannot resurrect readings already marked delayed.
                 for peer in &mut self.peers {
-                    if matches!(peer.status, Status::Live(at, _) if at.elapsed() >= STALE) {
+                    if matches!(peer.status, Status::Live(at, _) if at.elapsed() >= peer.stale_after)
+                    {
                         peer.history.push(history_time(), &Sample::default());
                         peer.status = Status::Measuring;
                     }
@@ -337,18 +468,47 @@ impl View {
             self.changed = true;
         }
         self.visible = visible;
+        self.enabled = enabled;
         self.paused = paused;
+        if self.changed {
+            for i in 0..self.peers.len() {
+                self.peers[i].watch.nested = self.peers[i]
+                    .watch
+                    .host
+                    .nested_in(self.peers.iter().map(|p| &p.watch.host));
+            }
+        }
+        let mut changed_query = false;
+        let period = Duration::from_millis(millis);
+        let repaint = visible && active && ctx.input(|i| i.viewport().visible() != Some(false));
+        for (i, peer) in self.peers.iter_mut().enumerate() {
+            peer.stale_after = aggregate::freshness(period);
+            changed_query |= peer.watch.configure(
+                millis,
+                repaint,
+                (repaint || (self.mirrored && visible && active))
+                    && !peer.held
+                    && (detail == Some(i) || (self.board.ranking_enabled && !peer.watch.nested)),
+            );
+        }
         if std::mem::take(&mut self.changed) && self.persist {
             let desired = if active {
                 self.peers
                     .iter()
                     .filter(|p| !p.held)
-                    .map(|p| p.watch.clone())
+                    .map(|p| {
+                        let mut watch = p.watch.clone();
+                        watch.sink = self.sink.clone();
+                        watch
+                    })
                     .collect()
             } else {
                 Vec::new()
             };
             self.monitor.set(ctx, desired);
+        }
+        if changed_query && active && self.persist {
+            self.monitor.wake();
         }
         if active && !self.peers.is_empty() {
             for peer in &mut self.peers {
@@ -356,7 +516,21 @@ impl View {
                     peer.receive();
                 }
             }
-            ctx.request_repaint_after(Duration::from_secs(1));
+            if repaint {
+                ctx.request_repaint_after(Duration::from_secs(1));
+            }
+        }
+        if active {
+            if let Some(delay) = self.board.advance(&self.peers, period)
+                && repaint
+            {
+                ctx.request_repaint_after(delay);
+            }
+        } else {
+            self.board.suspend();
+            if paused {
+                self.board.consume(history_time(), None);
+            }
         }
     }
 

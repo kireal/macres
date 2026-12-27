@@ -1,0 +1,4 @@
+interface:
+  display_name: "MacRes Swarm"
+  short_description: "Check capacity and manage Swarm hosts and the viewer"
+  default_prompt: "Use $macres to compare recent CPU, memory, and free disk space and recommend a host for this workload."

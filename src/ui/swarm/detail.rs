@@ -3,7 +3,7 @@ use chart::{Trace, draw_graph};
 
 // Use the same timestamped reading as the row. A chart gap must not
 // blank a still-fresh value, or borrow a missing counter from an older one.
-fn readout(data: Reading, metric: Metric) -> Option<f32> {
+pub(super) fn readout(data: Reading, metric: Metric) -> Option<f32> {
     match metric {
         Metric::Cpu => data.cpu,
         Metric::Memory => data.memory.and_then(|[used, total]| percent(used, total)),
@@ -71,6 +71,107 @@ fn card(ui: &Ui, area: Rect, icon: Glyph, name: &str, traces: &[Trace], current:
     }
 }
 
+// The live table is separate from optional process digests. A closed or paused session
+// must not redisplay any previous process names.
+fn processes(ui: &Ui, area: Rect, peer: &Peer, now: Instant, paused: bool) {
+    let p = ui.painter();
+    panel(p, area, EDGE, INSET);
+    let r = area.shrink2(vec2(15., 7.));
+    let y = r.top() + 12.;
+    let l = r.left();
+    let pid = l + r.width() * 0.47;
+    let cpu = r.right() - 151.;
+    let mem = r.right();
+    Glyph::Task.paint(p, pos2(l + 9., y), 18., VIOLET);
+    let title = left(p, l + 27., y, "TOP PROCESSES", pixel(21.), BRIGHT);
+    right(p, pid, y, "PID", sans(12.), MUTED);
+    let grouped = peer
+        .data(now, paused)
+        .is_some_and(|r| r.platform == Platform::LinuxGroup);
+    right(
+        p,
+        cpu,
+        y,
+        if grouped {
+            "CPU · quota"
+        } else {
+            "CPU · host"
+        },
+        sans(12.),
+        MUTED,
+    );
+    right(p, mem, y, "Resident RAM", sans(12.), MUTED);
+    hline(p, l, y + 16., r.width(), LINE);
+    let list = peer.watch.processes();
+    let tasks = list.as_deref().unwrap_or_default();
+    let current = peer.data(now, paused);
+    let message = if paused {
+        Some("Resume sampling to see processes.")
+    } else if peer.held {
+        Some("Connect to see processes.")
+    } else if current.is_none() {
+        Some(if matches!(peer.status, Status::Trouble(..)) {
+            "Process readings are unavailable while this host is offline."
+        } else {
+            "Waiting for a fresh host reading…"
+        })
+    } else if list.is_none() {
+        Some("Waiting for the next sample…")
+    } else if tasks.is_empty() {
+        Some("Waiting for CPU deltas or visible processes…")
+    } else {
+        None
+    };
+    if let Some(message) = message {
+        center(
+            p,
+            r.center().x,
+            r.center().y + 14.,
+            message,
+            sans(13.5),
+            MUTED,
+        );
+        return;
+    }
+    let hint = "Share of host CPU between process scans, about every 2–5 seconds. RAM shows resident size.";
+    ui.interact(title, ui.scope_id().with("remote-tasks"), Sense::hover())
+        .on_hover_text(hint);
+    let dy = (r.height() - 29.) / 5.;
+    let bar_x = pid + 33.;
+    let bar_width = (cpu - 74. - bar_x).max(1.);
+    for (i, task) in tasks.iter().enumerate() {
+        let y = r.top() + 29. + (i as f32 + 0.5) * dy;
+        if i % 2 == 1 {
+            fill(
+                p,
+                rect(l - 6., y - dy * 0.5, r.width() + 12., dy),
+                blend(INSET, RAISED, 0.50),
+            );
+        }
+        right(p, l + 12., y, i + 1, mono(12.), MUTED);
+        fit(
+            p,
+            rect(l + 28., y - dy * 0.5, pid - l - 125., dy),
+            &task.name,
+            sans(13.5),
+            INK,
+            false,
+        );
+        right(p, pid, y, task.pid, mono(12.5), MUTED);
+        let bar = rect(bar_x, y - 2.5, bar_width, 5.);
+        fill(p, bar, EDGE);
+        if task.cpu > 0. {
+            fill(
+                p,
+                bar.with_max_x(bar_x + (bar_width * task.cpu / 100.).max(1.)),
+                MINT,
+            );
+        }
+        right(p, cpu, y, fmt::percent(Some(task.cpu)), mono(13.), MINT);
+        right(p, mem, y, fmt::sized(task.rss), mono(13.), BLUE);
+    }
+}
+
 impl View {
     pub(in crate::ui) fn details(
         &mut self,
@@ -93,6 +194,11 @@ impl View {
         let now = Instant::now();
         let state = peer.map(|p| p.state(now, self.paused));
         let current = peer.map_or_else(|| self.local_data(local.1), |p| p.data(now, self.paused));
+        let hint = if let Some([free, _]) = current.and_then(|r| r.system_space) {
+            format!("{} free · {hint}", fmt::sized(free))
+        } else {
+            hint
+        };
         let color = state.map_or(local.0, |s| s.1);
         fill(p, rect(x, y - 4., 8., 8.), color);
         fit(
@@ -132,7 +238,7 @@ impl View {
                     (
                         "Disconnect",
                         Glyph::Pause,
-                        "Disconnect this Mac until you reconnect or restart MacRes",
+                        "Disconnect this host until you reconnect or restart MacRes",
                     )
                 };
                 if pill(
@@ -153,10 +259,21 @@ impl View {
             }
         }
         let h = peer.map_or(history, |p| &p.history);
-        let area = r.with_min_y(y + 45.);
+        let mut area = r.with_min_y(y + 45.);
+        if let Some(peer) = peer {
+            let table = area.with_min_y(area.bottom() - (area.height() * 0.31).clamp(146., 182.));
+            processes(ui, table, peer, now, self.paused);
+            area = area.with_max_y(table.top() - 12.);
+        }
         let width = (area.width() - 12.) / 2.;
         let height = (area.height() - 12.) / 2.;
-        let trace = |name, metric, color| Trace::new(h, window, name, metric, color, 1.);
+        let trace = |name, metric, color| {
+            Trace::new(h, window, name, metric, color, 1.).scope(if peer.is_some() {
+                chart::marker::Scope::Remote
+            } else {
+                chart::marker::Scope::Local
+            })
+        };
         let cell = |col: f32, row: f32| {
             rect(
                 area.left() + col * (width + 12.),

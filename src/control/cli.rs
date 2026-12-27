@@ -1,0 +1,139 @@
+use super::{Action, Request, Status, directory, exchange};
+use serde_json::json;
+use std::io::{self, Write};
+
+const USAGE: &str = "MacRes · read-only web viewer
+
+  macres viewer status [--json] [--private]
+  macres viewer configure [--port N] [--https-host NAME | --local-only]
+  macres viewer enable [--port N] [--https-host NAME | --local-only]
+  macres viewer disable
+  macres viewer copy-link
+
+Run MacRes first. Controls use a local socket owned by this macOS account.
+All commands accept --json and --private. The key is never printed.
+The viewer binds to 127.0.0.1 only. Choose port 1024–65535 (default 8787).
+--https-host accepts one existing private proxy hostname. --local-only
+clears it. Neither option configures a proxy or opens a network interface.
+Disable before changing an active viewer. Quit or disable revokes the link.
+copy-link replaces this Mac's clipboard with the private viewing link.";
+
+pub(super) fn parse(args: &[String]) -> Result<Request, &'static str> {
+    let mut args = args.iter().map(String::as_str).peekable();
+    let action = match args.peek().copied() {
+        Some("enable") => Action::Enable,
+        Some("disable") => Action::Disable,
+        Some("configure") => Action::Configure,
+        Some("copy-link") => Action::CopyLink,
+        Some("status") | None => Action::Status,
+        Some(s) if s.starts_with('-') => Action::Status,
+        _ => return Err("Unknown viewer command. Run macres viewer --help."),
+    };
+    if args.peek().is_some_and(|s| !s.starts_with('-')) {
+        args.next();
+    }
+    let mut req = Request {
+        action,
+        port: None,
+        https_host: None,
+    };
+    while let Some(flag) = args.next() {
+        match flag {
+            "--json" | "--private" => (),
+            "--port" if req.port.is_none() => {
+                req.port = Some(
+                    args.next()
+                        .and_then(|s| s.parse().ok())
+                        .ok_or("Choose a port from 1024 to 65535.")?,
+                )
+            }
+            "--https-host" if req.https_host.is_none() => {
+                req.https_host = Some(
+                    args.next()
+                        .filter(|s| !s.is_empty())
+                        .ok_or("Specify a private HTTPS hostname.")?
+                        .to_ascii_lowercase(),
+                )
+            }
+            "--local-only" if req.https_host.is_none() => req.https_host = Some(String::new()),
+            _ => return Err("Unexpected viewer option. Run macres viewer --help."),
+        }
+    }
+    req.validate()?;
+    Ok(req)
+}
+
+fn format_status(req: &Request, mut status: Status, json: bool, private: bool) -> String {
+    if private {
+        status.https_host = None;
+    }
+    if json {
+        let mut result = json!(status);
+        result["schema_version"] = json!(1);
+        result["command"] = json!(req.action);
+        return result.to_string();
+    }
+    let state = if !status.enabled {
+        "off"
+    } else if status.private_view {
+        "on · private screen"
+    } else if status.watching {
+        "on · viewing"
+    } else {
+        "on · ready"
+    };
+    let mut line = format!("Viewer {state} · 127.0.0.1:{}", status.port);
+    if let Some(host) = status.https_host {
+        line.push_str(&format!(" · https://{host}"));
+    }
+    if req.action == Action::CopyLink {
+        line.push_str("\nSent the private link to the Mac clipboard.");
+    }
+    line
+}
+
+pub fn command() -> Option<i32> {
+    let mut args = std::env::args_os().skip(1);
+    if !matches!(args.next()?.to_str()?, "viewer" | "http") {
+        return None;
+    }
+    let args = args
+        .map(|v| v.to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    if args
+        .iter()
+        .any(|a| matches!(a.as_str(), "--help" | "-h" | "help"))
+    {
+        println!("{USAGE}");
+        return Some(0);
+    }
+    let json = args.iter().any(|a| a == "--json");
+    let private = args.iter().any(|a| a == "--private");
+    let outcome = parse(&args).map_err(|e| (1, e.to_owned())).and_then(|req| {
+        let unavailable = "Cannot confirm viewer state. Open MacRes on this account and check macres viewer status.";
+        let answer = directory()
+            .and_then(|dir| exchange(&dir, &req))
+            .map_err(|_| (3, unavailable.to_owned()))?;
+        answer.map(|status| format_status(&req, status, json, private))
+            .map_err(|e| (2, e))
+    });
+    let mut out = io::stdout().lock();
+    Some(match outcome {
+        Ok(s) => {
+            let _ = writeln!(out, "{s}");
+            0
+        }
+        Err((code, e)) => {
+            if json {
+                let _ = writeln!(
+                    out,
+                    "{}",
+                    json!({"schema_version":1,"error":e,"exit_code":code})
+                );
+            } else {
+                let _ = writeln!(io::stderr(), "{e}");
+            }
+            code
+        }
+    })
+}

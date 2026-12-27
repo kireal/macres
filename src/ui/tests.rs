@@ -25,7 +25,7 @@ fn launch_fixture(still: bool, view: &str) -> (egui::Context, App) {
         counters_only: true,
         private: false,
     };
-    let mut app = App::initialize(&ctx, opts, |_, _| Ok(Monitor::detached())).unwrap();
+    let mut app = App::initialize(&ctx, opts, |_, _, _| Ok(Monitor::detached())).unwrap();
     app.capture = None;
     app.waiting_since = None;
     app.last_read = Some(Instant::now());
@@ -360,7 +360,9 @@ fn grouped_launch_selects_the_dashboard_and_leaves_byte_closed() {
     let (_, app) = launch_fixture(false, "groups");
     assert!(app.table.grouped && !app.table.expanded);
     assert!(app.table.pane == Pane::Processes);
-    assert!(!app.byte.enabled && app.preferences.is_none());
+    assert!(!app.byte.enabled);
+    assert!(!saves_view_preferences("groups"));
+    assert!(saves_view_preferences(""));
 }
 
 #[test]
@@ -433,6 +435,8 @@ fn all_dialogs_and_empty_frames_generate_finite_geometry() {
             Some(Dialog::Settings),
             Some(Dialog::Guide),
             Some(Dialog::Licenses),
+            Some(Dialog::Recording),
+            Some(Dialog::Viewer),
         ]
         .into_iter()
         .chain(
@@ -1292,5 +1296,74 @@ fn missing_cpu_temperature_removes_the_plot_row_and_instructions() {
             if r.fill == INSET && r.rect.width() > 800. && r.rect.height() > 140.)
         });
         assert_eq!(wide, temperature.is_none());
+    }
+}
+
+#[test]
+fn isolated_peak_speaks_in_dock_and_in_compact_card_without_changing_conversation() {
+    use crate::history::Metric;
+    use chart::marker::{self, Scope};
+    for width in [960., 1760.] {
+        let (ctx, mut app) = fixture();
+        let size = vec2(width, if width > 1000. { 930. } else { 630. });
+        let start = Instant::now();
+        for i in 0..=60 {
+            let sample = &mut app.sample;
+            let peak = i == 41;
+            sample.host.cpu_pct = if peak { 82.7 } else { 4. };
+            sample.host.processes[0].cpu_pct = if peak { 65.3 } else { 0.1 };
+            sample.host.processes[0].name = if peak {
+                "Compile".into()
+            } else {
+                "Other".into()
+            };
+            sample.host.network.down_bps = if i == 30 { 33 << 20 } else { 0 };
+            sample.host.disk.write_bps = if i == 34 { 450 << 20 } else { 0 };
+            sample.gpu.adapters[0].usage_pct = Some(if i == 25 { 92.3 } else { 0. });
+            let at = start + Duration::from_secs(i);
+            app.history.push(at, sample);
+            app.byte.journal.push(at, sample, i > 0);
+        }
+        let _ = render(&ctx, &mut app, size, vec![]);
+        let initial = render(&ctx, &mut app, size, vec![]);
+        let inspect = |s: &str| {
+            labels(&initial)
+                .find(|(t, _)| *t == s)
+                .unwrap_or_else(|| panic!("no {s} label at {width}"))
+                .1
+                .center()
+        };
+        for (label, metric, needle) in [
+            ("82.7%", Metric::Cpu, "Compile led"),
+            ("92.3%", Metric::Gpu((0, 0)), "GPU hit"),
+            ("33.0 MiB/s", Metric::Download, "received"),
+            ("450.0 MiB/s", Metric::Write, "written"),
+        ] {
+            let center = inspect(label);
+            let shown = render(&ctx, &mut app, size, vec![Event::PointerMoved(center)]);
+            let hover = marker::current(&ctx)
+                .unwrap_or_else(|| panic!("no hover at {center:?} for {label}"));
+            assert_eq!(hover.spike.metric, metric);
+            assert!(hover.scope == Scope::Local);
+            assert!(
+                labels(&shown).any(|(s, _)| s.contains(needle)),
+                "no {needle} at {width}"
+            );
+            let description = app.byte.describe(hover);
+            assert!(description.contains("Quiet periods"));
+            assert_eq!(description.contains("Compile"), metric == Metric::Cpu);
+            for scope in [Scope::Swarm, Scope::Remote] {
+                let foreign = app.byte.describe(marker::Highlight { scope, ..hover });
+                assert!(!foreign.contains("Compile"));
+            }
+            if metric == Metric::Cpu {
+                let mut moved = hover;
+                moved.spike.at += Duration::from_millis(1);
+                assert!(!app.byte.describe(moved).contains("Compile"));
+            }
+            let gone = render(&ctx, &mut app, size, vec![Event::PointerGone]);
+            assert!(marker::current(&ctx).is_none());
+            assert!(!labels(&gone).any(|(s, _)| s.contains("Quiet periods")));
+        }
     }
 }

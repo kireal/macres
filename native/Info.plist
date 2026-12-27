@@ -11,12 +11,12 @@
     <key>CFBundleName</key><string>MacRes</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.4.0</string>
-    <key>CFBundleVersion</key><string>5</string>
+    <key>CFBundleVersion</key><string>6</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSHumanReadableCopyright</key><string>© 2026 kireal and WinRes contributors</string>
-    <key>NSLocalNetworkUsageDescription</key><string>Swarm connects over SSH to the Macs you add to display CPU, memory, disk and network activity.</string>
+    <key>NSLocalNetworkUsageDescription</key><string>Swarm reads resource usage over SSH from hosts you add. Overview and host details show busy processes. History can optionally record their names or keep connections open across views.</string>
     <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
 </dict>
 </plist>

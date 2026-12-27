@@ -1,14 +1,19 @@
 #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
 compile_error!("MacRes requires an Apple silicon Mac.");
 
+mod archive;
+mod config_lock;
 mod containers;
+mod control;
 mod history;
 mod icons;
 mod insights;
 mod patterns;
 mod process;
+mod socket;
 mod swarm;
 mod telemetry;
+mod viewer;
 
 mod ui;
 
@@ -71,6 +76,11 @@ impl Launch {
 }
 
 fn main() -> eframe::Result {
+    // Headless commands never initialize AppKit, Metal, SSH or samplers.
+    if let Some(code) = control::command().or_else(archive::cli::command) {
+        std::process::exit(code);
+    }
+
     unsafe extern "C" {
         fn mr_window_frame(frame: *mut f32) -> bool;
         fn mr_startup_error(message: *const libc::c_char);

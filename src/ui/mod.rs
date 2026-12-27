@@ -11,8 +11,10 @@ use preferences::Preferences;
 mod style;
 mod swarm;
 mod table;
+mod tabs;
 #[cfg(test)]
 mod tests;
+mod web;
 
 use crate::{
     Launch,
@@ -48,6 +50,8 @@ pub fn window_icon() -> IconData {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Dialog {
     Swarm,
+    Recording,
+    Viewer,
     Mac(usize),
     Instrument(Instrument),
     Process(Identity),
@@ -56,7 +60,7 @@ enum Dialog {
     Guide,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 enum Pane {
     #[default]
     Processes,
@@ -71,8 +75,17 @@ struct Capture {
     destination: Option<PathBuf>,
 }
 
+fn saves_view_preferences(view: &str) -> bool {
+    !matches!(view, "byte" | "patterns" | "dashboard" | "groups")
+}
+
 pub struct App {
     monitor: Monitor,
+    recorder: crate::archive::Recorder,
+    viewer: web::Viewer,
+    control: Option<crate::control::Control>,
+    confirm_clear: bool,
+    monitoring_save: preferences::MonitoringSave,
     sample: Sample,
     last_read: Option<Instant>,
     waiting_since: Option<Instant>,
@@ -113,7 +126,7 @@ impl App {
     fn initialize(
         ctx: &egui::Context,
         options: Launch,
-        start: impl FnOnce(egui::Context, Schedule) -> std::io::Result<Monitor>,
+        start: impl FnOnce(egui::Context, Schedule, crate::archive::Sink) -> std::io::Result<Monitor>,
     ) -> std::io::Result<Self> {
         configure(ctx);
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
@@ -125,7 +138,7 @@ impl App {
             )
         };
         let preferences = options.snapshot.is_none().then(Preferences::load);
-        let prefs = preferences.unwrap_or_default();
+        let prefs = preferences.clone().unwrap_or_default();
         let schedule = Schedule {
             paused: false,
             millis: prefs.millis,
@@ -138,7 +151,7 @@ impl App {
         table.expanded = options.view == "processes";
         table.pane = match options.view.as_str() {
             "containers" => Pane::Containers,
-            "swarm" | "swarm-settings" => Pane::Swarm,
+            "swarm" | "swarm-settings" | "swarm-overview" => Pane::Swarm,
             _ => Pane::Processes,
         };
         table.sort = prefs.sort;
@@ -147,6 +160,8 @@ impl App {
             "settings" => Some(Dialog::Settings),
             "swarm-settings" => Some(Dialog::Swarm),
             "licenses" => Some(Dialog::Licenses),
+            "history" => Some(Dialog::Recording),
+            "viewer" => Some(Dialog::Viewer),
             "byte" | "patterns" if options.size[0] < 1300.0 => Some(Dialog::Guide),
             name => Instrument::ALL
                 .iter()
@@ -170,19 +185,24 @@ impl App {
         if options.view == "patterns" {
             byte.open_patterns();
         }
+        let recorder = crate::archive::Recorder::new(options.snapshot.is_none(), prefs.recording);
+        let control = options
+            .snapshot
+            .is_none()
+            .then(|| crate::control::Control::start(ctx).ok())
+            .flatten();
         Ok(Self {
-            monitor: start(ctx.clone(), schedule)?,
+            monitor: start(ctx.clone(), schedule, recorder.sink.clone())?,
+            viewer: web::Viewer::new(&prefs, control.is_some()),
+            control,
+            confirm_clear: false,
+            monitoring_save: Default::default(),
             sample: Sample::default(),
             history: History::default(),
             last_read: None,
             waiting_since: Some(Instant::now()),
             preferences: preferences.filter(|_| {
-                !options.counters_only
-                    && !options.still
-                    && !matches!(
-                        options.view.as_str(),
-                        "byte" | "patterns" | "dashboard" | "groups"
-                    )
+                !options.counters_only && !options.still && saves_view_preferences(&options.view)
             }),
             motion_override: if options.still {
                 Some(false)
@@ -209,9 +229,18 @@ impl App {
             selected_adapter: None,
             icons: IconCache::new(ctx),
             table,
-            swarm: swarm::View::new(options.snapshot.is_none()),
+            swarm: {
+                let mut view = swarm::View::new(options.snapshot.is_none());
+                view.sink = recorder.sink.clone();
+                view.background = prefs.background_swarm;
+                if options.view == "swarm-overview" {
+                    view.enter_combined(Pane::Processes);
+                }
+                view
+            },
             containers: containers::View::default(),
             container_feed: crate::containers::Monitor::default(),
+            recorder,
             byte,
             dialog,
             logo: load("MacRes", [96, 96], LOGO),
@@ -409,6 +438,30 @@ impl App {
         }
     }
 
+    fn sync_swarm(&mut self, ctx: &egui::Context) {
+        self.swarm.sharing = self.viewer.enabled();
+        self.swarm.mirrored = self.viewer.watching();
+        let visible = self.swarm.mirrored || ctx.input(|i| i.viewport().visible() != Some(false));
+        let detail = match self.dialog {
+            Some(Dialog::Mac(index)) if visible => index.checked_sub(1),
+            _ => None,
+        };
+        self.swarm.rankings(
+            self.table.pane == Pane::Swarm
+                && !self.table.expanded
+                && !self.schedule.paused
+                && self.dialog.is_none()
+                && visible,
+        );
+        self.swarm.sync(
+            ctx,
+            self.table.pane == Pane::Swarm,
+            self.schedule.paused,
+            self.schedule.millis,
+            detail,
+        );
+    }
+
     fn status(&self, ctx: &egui::Context) -> (Color32, &'static str) {
         if self.monitor.stopped() {
             return (CORAL, "STOPPED");
@@ -455,16 +508,6 @@ impl App {
         let start = r.right() - 316.;
         // Keep the native traffic lights accessible even at the smallest zoom.
         let brand_x = r.left() + (78. / ctx.zoom_factor()).max(74.);
-        let drag = ui.interact(
-            r.with_max_x(start - 3.0),
-            ui.scope_id().with("title-bar"),
-            Sense::click_and_drag(),
-        );
-        if drag.double_clicked() {
-            ctx.send_viewport_cmd(ViewportCommand::Maximized(!maxed));
-        } else if drag.drag_started() {
-            ctx.send_viewport_cmd(ViewportCommand::StartDrag);
-        }
         let size = if big { 52.0 } else { 44.0 };
         p.image(
             self.logo.id(),
@@ -490,10 +533,102 @@ impl App {
         );
         let x = name.right() + 19.0;
         vline(p, x - 1.0, y - 10.0, 20.0, EDGE);
-        let (light, state) = self.status(ctx);
+        let combined = self.table.pane == Pane::Swarm && self.swarm.combined();
+        let (mut light, mut state) = self.status(ctx);
+        if combined && !self.schedule.paused && !matches!(state, "DELAYED" | "STOPPED") {
+            let (live, total) = self.swarm.coverage();
+            (light, state) = if live == 0 {
+                (MUTED, "WAITING")
+            } else if live < total {
+                (GOLD, "PARTIAL")
+            } else {
+                (MINT, "LIVE")
+            };
+        }
         fill(p, rect(x + 15.0, y - 4.0, 8.0, 8.0), light);
         left(p, x + 31.0, y, state, pixel(21.0), light);
 
+        let width = if big { 212. } else { 190. };
+        let toggle = rect((x + 124.).min(start - width - 10.), y - 18., width, 36.);
+        for (i, area) in [
+            r.with_max_x(toggle.left() - 3.),
+            r.with_min_x(toggle.right() + 3.).with_max_x(start - 3.),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if !area.is_positive() {
+                continue;
+            }
+            let drag = ui.interact(
+                area,
+                ui.scope_id().with(("title-bar", i)),
+                Sense::click_and_drag(),
+            );
+            if drag.double_clicked() {
+                ctx.send_viewport_cmd(ViewportCommand::Maximized(!maxed));
+            } else if drag.drag_started() {
+                ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+            }
+        }
+        field(p, toggle, EDGE, INSET);
+        for (i, (label, glyph, color, hint)) in [
+            (
+                "This Mac",
+                Glyph::Computer,
+                MINT,
+                "Show this Mac’s dashboard",
+            ),
+            (
+                "Swarm",
+                Glyph::Swarm,
+                VIOLET,
+                "Combine live hosts and rank their busiest processes over SSH",
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let selected = combined == (i == 1);
+            let half = toggle.width() / 2.;
+            let area = rect(toggle.left() + i as f32 * half, y - 18., half, 36.).shrink(3.);
+            let background = i == 1 && self.swarm.monitoring_in_background();
+            let hint = if background {
+                "Saved hosts are monitored in all views. Change this in Settings → History."
+            } else {
+                hint
+            };
+            let response = click(ui, area, ("scope", i));
+            let hot = response.hovered() || response.has_focus();
+            let tint = if selected {
+                color
+            } else if hot {
+                BRIGHT
+            } else {
+                MUTED
+            };
+            if selected {
+                field(p, area, blend(EDGE, color, 0.4), blend(PANEL, color, 0.14));
+            } else if hot {
+                fill(p, area, RAISED);
+            }
+            let l = area.center().x - if i == 0 { 37. } else { 32. };
+            glyph.paint(p, pos2(l + 8., y), 16., tint);
+            if background {
+                fill(p, rect(area.right() - 9., area.top() + 4., 5., 5.), VIOLET);
+            }
+            left(p, l + 22., y, label, sans(13.), tint);
+            if response.on_hover_text(hint).clicked() && (!selected || self.table.expanded) {
+                if i == 1 {
+                    self.swarm.enter_combined(self.table.pane);
+                    self.table.pane = Pane::Swarm;
+                } else if !selected {
+                    self.table.pane = self.swarm.leave_combined();
+                }
+                self.table.expanded = false;
+                self.transition = 1.;
+            }
+        }
         let origin = r.right() - 51.;
         if button(
             ui,
@@ -501,7 +636,11 @@ impl App {
             "settings",
             Glyph::Settings,
             false,
-            "Settings and shortcuts  [F1]",
+            self.recorder.problem().unwrap_or(if self.viewer.enabled() {
+                "Settings • Viewer enabled  [F1]"
+            } else {
+                "Settings and shortcuts  [F1]"
+            }),
         ) {
             self.dialog = Some(Dialog::Settings);
         }
@@ -553,7 +692,8 @@ impl App {
             INK,
         );
         Glyph::GearDown.paint(p, pos2(speed.right() - 13.0, y), 10.0, MUTED);
-        let speed_button = res.on_hover_text("Choose sampling interval");
+        let speed_button =
+            res.on_hover_text("Set the sampling interval for this Mac and all Swarm hosts");
         Popup::menu(&speed_button).width(80.0).gap(5.0).show(|ui| {
             ui.spacing_mut().item_spacing.y = 3.0;
             for ms in CADENCES {
@@ -595,6 +735,13 @@ impl App {
         {
             self.toggle_byte(ctx);
         }
+        if self.viewer.enabled() {
+            let color = if self.viewer.watching() { MINT } else { CYAN };
+            fill(p, rect(origin + 2., y + 12., 30., 3.), color);
+        }
+        if self.recorder.problem().is_some() {
+            fill(p, rect(origin + 28., y - 16., 6., 6.), GOLD);
+        }
         let gap = Rect::from_min_max(pos2(start, r.top()), pos2(guide.left() - 1.0, r.bottom()));
         if gap.is_positive()
             && ui
@@ -624,7 +771,12 @@ impl App {
             p,
             x + 22.0,
             y,
-            format!("Up {}", format::duration(self.sample.host.uptime_secs)),
+            if self.swarm.combined() {
+                let (live, total) = self.swarm.coverage();
+                format!("{live} of {total} hosts")
+            } else {
+                format!("Up {}", format::duration(self.sample.host.uptime_secs))
+            },
             mono(12.5),
             MUTED,
         )
@@ -637,12 +789,20 @@ impl App {
                 p,
                 x + 17.0,
                 y,
-                format!("Sample {:.1} ms", self.sample.collection_ms),
+                if self.swarm.combined() {
+                    format!("Interval {}", format::refresh(self.schedule.millis))
+                } else {
+                    format!("Sample {:.1} ms", self.sample.collection_ms)
+                },
                 mono(12.0),
                 DIM,
             );
             ui.interact(sampling, ui.scope_id().with("duration"), Sense::hover())
-                .on_hover_text("Elapsed time to collect all counters, including driver calls.");
+                .on_hover_text(if self.swarm.combined() {
+                    "Sampling interval for this Mac and every connected host."
+                } else {
+                    "Elapsed time to collect all counters, including driver calls."
+                });
         }
         let mut labels_end = x;
         if r.width() > 980.0 {
@@ -676,7 +836,11 @@ impl App {
         }
         let x = r.right() - RANGE_WIDTH;
         let room = x - 10. - labels_end;
-        let age = self.history.elapsed_seconds();
+        let age = if self.swarm.combined() {
+            self.swarm.combined_age()
+        } else {
+            self.history.elapsed_seconds()
+        };
         let caption = if age > 0 && age < self.window && room > 114. {
             let description = if room > 205. { "Graph history   " } else { "" };
             format!(
@@ -704,7 +868,12 @@ impl App {
         {
             return 1.0;
         }
-        let Some(last) = self.last_read else {
+        let stamp = if self.swarm.combined() && self.dialog.is_none() {
+            self.swarm.transition_at()
+        } else {
+            self.last_read
+        };
+        let Some(last) = stamp else {
             return 1.0;
         };
         let t = (last.elapsed().as_secs_f32() / 0.215).clamp(0.0, 1.0);
@@ -759,7 +928,13 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
+        self.viewer.stop();
+        self.control = None;
         self.swarm.stop();
+        self.recorder.stop();
+        let Some(old) = self.preferences.take() else {
+            return;
+        };
         let prefs = Preferences {
             millis: self.schedule.millis,
             history: self.window,
@@ -771,21 +946,30 @@ impl eframe::App for App {
             grouped: self.table.grouped,
             topmost: self.topmost,
             sort: self.table.sort,
+            ..old.clone()
         };
-        if self.preferences.is_some_and(|old| old != prefs) {
-            prefs.save();
-        }
+        prefs.save_display(&old);
     }
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // Logic runs even when covered. A pending egui screenshot requests
         // its own paint, so only submit that one command at the deadline.
         self.screenshot(ctx);
+        if let Some(control) = &self.control {
+            let private = !self.can_mirror();
+            control.handle(|request| self.viewer.command(ctx, request, private));
+        }
+        self.mirror(ctx, true);
+        if self.swarm.reload_if_changed(ctx) && matches!(self.dialog, Some(Dialog::Mac(i)) if i > 0)
+        {
+            // Remote detail dialogs are indexed by their saved slot.
+            self.dialog = None;
+        }
         let inbox = self.monitor.take();
-        self.swarm
-            .sync(ctx, self.table.pane == Pane::Swarm, self.schedule.paused);
         let active = self.table.pane == Pane::Containers
             && !self.schedule.paused
-            && (self.capture.is_some() || ctx.input(|i| i.viewport().visible() != Some(false)));
+            && (self.capture.is_some()
+                || self.viewer.watching()
+                || ctx.input(|i| i.viewport().visible() != Some(false)));
         if self.table.pane != Pane::Containers || (!active && !self.schedule.paused) {
             // A pause preserves only a snapshot of the open view. Never
             // present readings from an earlier visit as the current list.
@@ -800,8 +984,10 @@ impl eframe::App for App {
             self.containers.set(engines);
         }
         if self.schedule.paused {
+            self.sync_swarm(ctx);
             return;
         }
+        self.swarm.record_intervals(inbox.swarm);
         self.history.append(inbox.history);
         self.byte.journal.append(inbox.journal, self.private);
         // Private snapshots never receive process identities from the tracker.
@@ -821,6 +1007,9 @@ impl eframe::App for App {
             if self.private {
                 anonymize(&mut update.data);
             }
+            // The table takes ownership of the process vector. Let Swarm
+            // inspect the same redacted observation before it is moved.
+            self.swarm.record_local(&update.data.host, update.ready);
             self.table
                 .update(&mut update.data, ctx.input(|i| i.pointer.primary_down()));
             if update.ready {
@@ -828,13 +1017,15 @@ impl eframe::App for App {
                 self.waiting_since = None;
                 self.prior_cores = std::mem::take(&mut self.sample.host.cores);
             }
-            self.swarm.record_local(&update.data.host, update.ready);
             self.sampled_at = update.time;
             self.sample = update.data;
         }
+        self.sync_swarm(ctx);
     }
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        let shareable = self.can_mirror();
+        chart::marker::reset(&ctx);
         let r = ui.max_rect();
         let zoom = ctx.zoom_factor();
         let target = display_scale(r.size() * zoom);
@@ -860,7 +1051,7 @@ impl eframe::App for App {
             r.width() - margin * 2.0,
             r.height() - header_h - footer_h - gap,
         );
-        if self.byte_docked(&ctx) && self.dialog != Some(Dialog::Guide) {
+        let dock = if self.byte_docked(&ctx) && self.dialog != Some(Dialog::Guide) {
             let width = if body.width() >= 1640. {
                 324.
             } else if body.width() >= 1440. {
@@ -870,18 +1061,30 @@ impl eframe::App for App {
             };
             let side = body.with_min_x(body.right() - width);
             body.set_right(side.left() - gap);
-            if self.draw_byte(ui, side) {
-                self.byte.enabled = false;
-            }
-        }
+            Some(side)
+        } else {
+            None
+        };
         if !self.table.expanded {
             let top_h = (r.height() * 0.268).clamp(190.0, 322.0).round();
             let bottom_h = (r.height() * 0.173).clamp(130.0, 224.0).round();
             let panels = body.with_max_y(body.top() + top_h + bottom_h + gap);
-            if let Some(which) = self.dashboard().show(ui, panels, top_h, gap) {
+            if self.table.pane == Pane::Swarm && self.swarm.combined() {
+                if let Some(idx) =
+                    self.swarm
+                        .overview(ui, panels, gap, self.window, self.transition)
+                {
+                    self.dialog = Some(Dialog::Mac(idx));
+                }
+            } else if let Some(which) = self.dashboard().show(ui, panels, top_h, gap) {
                 self.dialog = Some(Dialog::Instrument(which));
             }
             body.set_top(panels.bottom() + gap);
+        }
+        if let Some(side) = dock
+            && self.draw_byte(ui, side)
+        {
+            self.byte.enabled = false;
         }
         match self.table.pane {
             Pane::Containers => {
@@ -921,11 +1124,17 @@ impl eframe::App for App {
                 footer_h,
             ),
         );
+        let shareable = shareable && self.can_mirror();
         self.dialogs(&ctx);
+        if let Some(mark) = chart::marker::current(&ctx)
+            && (mark.foreground || (dock.is_none() && self.dialog.is_none()))
+        {
+            self.byte.spike_card(&ctx, mark, self.schedule.paused);
+        }
         // Act on a pause, a host edit or a tab switch in the same frame,
         // including the final visible frame before the app is covered.
-        self.swarm
-            .sync(&ctx, self.table.pane == Pane::Swarm, self.schedule.paused);
+        self.sync_swarm(&ctx);
+        self.mirror(&ctx, shareable);
     }
     fn clear_color(&self, _: &Visuals) -> [f32; 4] {
         BASE.to_normalized_gamma_f32()

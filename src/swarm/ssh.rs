@@ -1,7 +1,11 @@
 //! One system OpenSSH child per explicitly selected host. The destination
 //! is a single validated argument after --. No local shell and no user input
-//! in the command sent to the other Mac.
-use super::{Failure, Reading, config::Host, protocol::Decoder};
+//! in the command sent to the remote host.
+use super::{
+    Failure, Query, Ranking, Reading,
+    config::{Host, Source},
+    protocol::{Decoder, split_frame},
+};
 use std::{
     io::{self, Read, Write},
     os::fd::AsRawFd,
@@ -9,12 +13,54 @@ use std::{
     time::{Duration, Instant},
 };
 
-const SCRIPT: &str = include_str!("collect.zsh");
+// Each argument is fixed at compile time. The dispatcher starts only the
+// sampler for the detected OS. User input is never part of this command.
+const REMOTE: &str = concat!(
+    "/bin/sh -c '",
+    include_str!("dispatch.sh"),
+    "' macres '",
+    include_str!(concat!(env!("OUT_DIR"), "/swarm.sha256")),
+    "' '",
+    include_str!(concat!(env!("OUT_DIR"), "/swarm.b64")),
+    "' '",
+    include_str!("collect-linux.awk"),
+    "'"
+);
+// A WSL SSH session normally reports its guest Linux counters. Only
+// opt-in Windows sources run the Windows PowerShell sampler.
+const WINDOWS: &str = concat!(
+    "/bin/sh -c '",
+    include_str!("dispatch-wsl.sh"),
+    "' macres '",
+    include_str!("collect-windows.ps1"),
+    "'"
+);
 const READY_TIMEOUT: Duration = Duration::from_secs(45);
 const SAMPLE_TIMEOUT: Duration = Duration::from_secs(11);
 const MAX_LINE: usize = 1024;
 const MAX_BANNER: usize = 8192;
 const MAX_ERROR: usize = 4096;
+
+// The SSH server hands the command to the account's login shell. A
+// multiline single-quoted script is not portable there (notably in tcsh),
+// and fish can transform paired backslashes before /bin/sh sees them.
+// Quote just those bytes with POSIX printf %b. Only the fixed collectors
+// ever reach this function. Keep stdin untouched for the request bytes.
+fn login_line(script: &'static str) -> String {
+    let mut line = String::with_capacity(script.len() + 2000);
+    line.push_str(r#"/bin/sh -c 'exec /bin/sh -c "$(printf %b "$1")"' macres '"#);
+    for ch in script.chars() {
+        match ch {
+            '\n' => line.push_str(r"\0012"),
+            '\'' => line.push_str(r"\0047"),
+            '!' => line.push_str(r"\0041"),
+            '\\' => line.push_str(r"\0134"),
+            _ => line.push(ch),
+        }
+    }
+    line.push('\'');
+    line
+}
 
 fn command(host: &Host) -> Command {
     let mut cmd = Command::new("/usr/bin/ssh");
@@ -36,13 +82,11 @@ fn command(host: &Host) -> Command {
     ] {
         cmd.args(["-o", option]);
     }
-    // The script is embedded at compile time. Keep it portable across the
-    // common remote login shells by sending a single quoted argument.
-    cmd.args(["--", host.address()]);
-    cmd.arg(format!(
-        "/bin/zsh -df -c '{}'",
-        SCRIPT.replace('\'', "'\\''")
-    ));
+    let remote = match host.source {
+        Source::Auto => REMOTE,
+        Source::WindowsWsl => WINDOWS,
+    };
+    cmd.args(["--", host.address()]).arg(login_line(remote));
     cmd.env("LC_ALL", "C");
     cmd
 }
@@ -76,7 +120,9 @@ fn classify(stderr: &[u8], code: Option<i32>) -> Failure {
     // SSH errors may contain usernames, addresses and identity paths.
     // Return only a fixed local message.
     let text = String::from_utf8_lossy(stderr).to_ascii_lowercase();
-    if text.contains("identification has changed") || text.contains("offending ") {
+    if code == Some(72) {
+        Failure::Sampler
+    } else if text.contains("identification has changed") || text.contains("offending ") {
         Failure::ChangedKey
     } else if text.contains("host key verification failed") || text.contains("host key is known") {
         Failure::CheckKey
@@ -107,18 +153,29 @@ fn classify(stderr: &[u8], code: Option<i32>) -> Failure {
 
 pub(super) struct Session {
     child: Child,
+    source: Source,
     line: Vec<u8>,
     banner: usize,
     errors: Vec<u8>,
     decoder: Decoder,
     received: Option<Instant>,
+    query: Query,
+    anchor: Option<Instant>,
+    outstanding: Option<(Instant, Query)>,
+    ranking: Option<Ranking>,
+    archive: Option<std::sync::Arc<[super::TopProcess]>>,
+    last_digest: Option<Instant>,
+    last_table: Option<Instant>,
+    model: Option<std::sync::Arc<str>>,
     interrupted: u8,
     started: Instant,
 }
 
 impl Session {
     pub fn connect(host: &Host) -> Result<Self, Failure> {
-        Self::start(command(host)).map_err(|_| Failure::Client)
+        let mut session = Self::start(command(host)).map_err(|_| Failure::Client)?;
+        session.source = host.source;
+        Ok(session)
     }
 
     fn start(mut cmd: Command) -> io::Result<Self> {
@@ -129,11 +186,20 @@ impl Session {
             .spawn()?;
         let session = Self {
             child,
+            source: Source::Auto,
             line: vec![],
             banner: 0,
             errors: vec![],
             decoder: Decoder::default(),
             received: None,
+            query: Query::default(),
+            anchor: None,
+            outstanding: None,
+            ranking: None,
+            archive: None,
+            last_digest: None,
+            last_table: None,
+            model: None,
             interrupted: 0,
             started: Instant::now(),
         };
@@ -162,35 +228,151 @@ impl Session {
         self.received
     }
 
+    pub fn configure(&mut self, query: Query) {
+        self.query = query;
+    }
+
+    pub fn take_ranking(&mut self) -> Option<Ranking> {
+        self.ranking.take()
+    }
+    pub fn take_digest(&mut self) -> Option<std::sync::Arc<[super::TopProcess]>> {
+        self.archive.take()
+    }
+    pub fn take_model(&mut self) -> Option<std::sync::Arc<str>> {
+        self.model.take()
+    }
+
+    // Wake when the next request is due. A prompt reply can be collected
+    // quickly without polling every idle connection at the same rate.
+    pub fn wake_in(&self, now: Instant) -> Duration {
+        match (self.anchor, self.outstanding) {
+            (None, _) if now.saturating_duration_since(self.started) >= Duration::from_secs(2) => {
+                Duration::from_millis(250)
+            }
+            (None, _) => Duration::from_millis(80),
+            (_, Some((sent, _)))
+                if now.saturating_duration_since(sent) >= Duration::from_millis(200) =>
+            {
+                Duration::from_millis(100)
+            }
+            (_, Some(_)) => Duration::from_millis(20),
+            (Some(at), None) => (at + self.query.period).saturating_duration_since(now),
+        }
+    }
+
+    fn request_if_due(&mut self, now: Instant) -> Result<(), Failure> {
+        if self.outstanding.is_none() && self.anchor.is_some_and(|at| now >= at + self.query.period)
+        {
+            let mut request = self.query;
+            // At fast chart rates, keep the last visible ranking between
+            // process scans. Use the same scan for the archive if it is due.
+            let visible = request.detail.is_some();
+            let scan_due = self
+                .last_table
+                .is_none_or(|at| now.saturating_duration_since(at) >= Duration::from_millis(1900));
+            if !scan_due {
+                request.detail = None;
+            }
+            request.archive &= (!visible || scan_due)
+                && self.last_digest.is_none_or(|prior| {
+                    now.saturating_duration_since(prior) >= crate::archive::DIGEST
+                });
+            if request.archive {
+                self.last_digest = Some(now);
+            }
+            let byte = if request.detail.is_some() || request.archive {
+                self.last_table = Some(now);
+                // 'h' keeps numeric CPU baselines across light requests.
+                if !visible || self.query.period < Duration::from_secs(2) || self.query.archive {
+                    b'h'
+                } else {
+                    b't'
+                }
+            } else {
+                b's'
+            };
+            self.child
+                .stdin
+                .as_mut()
+                .unwrap()
+                .write_all(&[byte])
+                .map_err(|_| Failure::Offline)?;
+            // Measure from the write, so network latency does not add an
+            // extra round trip to each period. Never queue another request.
+            if let Some(previous) = self.anchor {
+                // A shorter period can be selected halfway through a slow
+                // interval. Accept the actual elapsed span for that one tick.
+                request.period = request
+                    .period
+                    .max(now.saturating_duration_since(previous))
+                    .min(Duration::from_secs(5));
+            }
+            self.outstanding = Some((now, request));
+            self.anchor = Some(now);
+        }
+        Ok(())
+    }
+
     fn handle_line(&mut self, now: Instant) -> Result<Option<Reading>, Failure> {
         let data = std::mem::take(&mut self.line);
-        if self.received.is_none() && !data.starts_with(b"MR1 ") {
+        if self.received.is_none()
+            && !matches!(data.get(..4), Some(b"MR1 " | b"LR1 " | b"LC1 " | b"WR1 "))
+        {
             self.banner += data.len() + 1;
             if self.banner > MAX_BANNER {
                 return Err(Failure::Format);
             }
             return Ok(None);
         }
-        let text = std::str::from_utf8(&data).map_err(|_| Failure::Format)?;
-        let row = self.decoder.parse(text).map_err(|_| Failure::Format)?;
-        // Once a sample arrives, startup diagnostics cannot describe the
-        // cause of a later disconnect. Do not present a delayed frame as live.
+        let request = self.outstanding.take();
+        if data.starts_with(b"WR1 ") != (self.source == Source::WindowsWsl) {
+            return Err(Failure::Format);
+        }
+        if self.received.is_some() != request.is_some() {
+            return Err(Failure::Format);
+        }
+        let query = request.map(|(_, q)| q).unwrap_or_default();
+        let text = std::str::from_utf8(&data)
+            .or_else(|_| {
+                let core = data.split(|&b| b == b'|').next().unwrap_or_default();
+                std::str::from_utf8(core)
+            })
+            .map_err(|_| Failure::Format)?;
+        let text = if self.received.is_none()
+            && let Some((frame, brand)) = text.trim_end_matches('\r').split_once('~')
+        {
+            self.model = super::protocol::model(brand).map_err(|_| Failure::Format)?;
+            frame
+        } else {
+            text
+        };
+        let text = text.trim_end_matches('\r');
+        // The ranking is optional. Bad or unsolicited task data can never
+        // make healthy host measurements disappear.
+        let (aggregate, tasks) = split_frame(text, query.detail.is_some() || query.archive)
+            .unwrap_or_else(|_| (text.split('|').next().unwrap_or_default(), Vec::new()));
+        let row = self
+            .decoder
+            .parse_at(aggregate, query.period)
+            .map_err(|_| Failure::Format)?;
         self.errors.clear();
-        let delayed = self
-            .received
-            .is_some_and(|last| now.saturating_duration_since(last) >= Duration::from_secs(4));
-        // A single empty acknowledgement lets the sender take another sample.
-        self.child
-            .stdin
-            .as_mut()
-            .unwrap()
-            .write_all(b"\n")
-            .map_err(|_| Failure::Offline)?;
+        let delayed = request
+            .is_some_and(|(at, _)| now.saturating_duration_since(at) >= Duration::from_secs(2));
         let prior = self.received.replace(now);
         let row = if delayed { None } else { row };
-        // The remote sampler deliberately sheds readings on a slow link.
-        // If it never catches up, report a useful action instead of waiting
-        // forever in Sampling or cycling an agent approval prompt.
+        if row.is_some() && (query.detail.is_some() || query.archive) {
+            let tasks: std::sync::Arc<[_]> = tasks.into();
+            self.ranking = query.detail.map(|id| (id, tasks.clone()));
+            self.archive = query.archive.then_some(tasks);
+        } else {
+            self.ranking = None;
+            self.archive = None;
+        }
+        // Start a new cadence after a stall. A delayed response cannot
+        // cause an immediate burst of requests to catch up.
+        if row.is_none() {
+            self.anchor = Some(now);
+        }
         if prior.is_some() && row.is_none() {
             self.interrupted += 1;
             if self.interrupted >= 3 {
@@ -206,6 +388,12 @@ impl Session {
         self.read_errors()?;
         if let Some(status) = self.child.try_wait().map_err(|_| Failure::Client)? {
             self.read_errors()?;
+            if self.received.is_none()
+                && self.source == Source::WindowsWsl
+                && matches!(status.code(), Some(71 | 72 | 126 | 127))
+            {
+                return Err(Failure::Windows);
+            }
             if self.received.is_some() {
                 return Err(Failure::Offline);
             }
@@ -237,7 +425,12 @@ impl Session {
             Some(last) if now.saturating_duration_since(last) >= SAMPLE_TIMEOUT => {
                 Err(Failure::Offline)
             }
-            _ => Ok(row),
+            _ => {
+                if row.is_none() {
+                    self.request_if_due(now)?;
+                }
+                Ok(row)
+            }
         }
     }
 }
@@ -255,6 +448,33 @@ impl Drop for Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn login_shells_deliver_the_exact_collector_before_any_sample() {
+        for script in [REMOTE, WINDOWS] {
+            let line = login_line(script);
+            assert!(line.len() < 64 * 1024);
+            assert!(!line.contains(['\n', '!']) && !line.contains(r"\\"));
+            // Compare bytes without running a sampler or contacting a host.
+            let echo = line.replacen("exec /bin/sh -c", "printf %s", 1);
+            for shell in ["/bin/sh", "/bin/bash", "/bin/zsh", "/bin/tcsh"] {
+                if !std::path::Path::new(shell).exists() {
+                    continue;
+                }
+                let result = Command::new(shell)
+                    .env_clear()
+                    .env("PATH", "/usr/bin:/bin")
+                    .args(["-f", "-c", &echo])
+                    .output()
+                    .unwrap();
+                assert!(result.status.success(), "login shell: {shell}");
+                assert!(
+                    result.stdout == script.as_bytes(),
+                    "altered script under {shell}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn destinations_never_change_the_remote_command_or_add_flags() {
@@ -283,8 +503,18 @@ mod tests {
         ] {
             assert!(a.iter().any(|arg| arg == required), "{required}");
         }
-        assert!(a.last().unwrap().starts_with("/bin/zsh -df -c '"));
-        assert!(!SCRIPT.contains('\''));
+        assert_eq!(a.last().unwrap(), &login_line(REMOTE));
+        assert!(REMOTE.starts_with("/bin/sh -c '"));
+        assert_eq!(REMOTE.matches('\'').count(), 8);
+        assert!(REMOTE.len() < 64 * 1024);
+        assert_eq!(WINDOWS.matches('\'').count(), 4);
+        assert!(WINDOWS.len() < 8192);
+        let mut host = Host::new("worker", "").unwrap();
+        host.source = Source::WindowsWsl;
+        assert_eq!(
+            command(&host).get_args().last().unwrap(),
+            std::ffi::OsStr::new(&login_line(WINDOWS))
+        );
     }
 
     #[test]
@@ -310,17 +540,18 @@ mod tests {
             assert_eq!(classify(error.as_bytes(), Some(255)), kind);
         }
         assert_eq!(classify(b"", Some(71)), Failure::Unsupported);
+        assert_eq!(classify(b"permission denied", Some(72)), Failure::Sampler);
     }
 
     #[test]
-    fn real_pipes_accept_a_banner_fragmented_frames_and_empty_acknowledgements() {
+    fn real_pipes_accept_a_banner_fragmented_frames_and_one_byte_requests() {
         let mut cmd = Command::new("/bin/sh");
         cmd.arg("-c").arg(
             r#"printf 'hello\nMR1 0 100 60 10 20 0B 0B 0B 0B\n'
-            read line && test -z "$line" || exit 1
+            test "$(dd bs=1 count=1 2>/dev/null)" = s || exit 1
             printf 'MR1 1 10'
             printf '2 90 10 20 4K 0B 0B 8K\n'
-            read line && test -z "$line" || exit 1
+            test "$(dd bs=1 count=1 2>/dev/null)" = s || exit 1
             read line"#,
         );
         let mut session = Session::start(cmd).unwrap();
@@ -347,7 +578,7 @@ mod tests {
             "-c",
             r#"echo 'permission denied' >&2
             echo 'MR1 0 50 70 10 20 0B 0B 0B 0B'
-            read ack || exit 1
+            test "$(dd bs=1 count=1 2>/dev/null)" = s || exit 1
             echo 'command not found' >&2
             exit 255"#,
         ]);
@@ -373,6 +604,12 @@ mod tests {
         let now = Instant::now();
         for (seq, time) in [(0, 0), (1, 6), (2, 8)] {
             session.line = format!("MR1 {seq} {} 75 10 20 4K 0B 8K 0B", 100 + seq * 2).into_bytes();
+            if seq != 0 {
+                session.outstanding = Some((
+                    now + Duration::from_secs(if seq == 1 { 2 } else { 8 }),
+                    Query::default(),
+                ));
+            }
             let value = session
                 .handle_line(now + Duration::from_secs(time))
                 .unwrap();
@@ -389,6 +626,9 @@ mod tests {
         for n in 0..=3 {
             session.line =
                 format!("MR1 {} {} 75 10 20 4K 0B 8K 0B", n * 2, 100 + n * 4).into_bytes();
+            if n != 0 {
+                session.outstanding = Some((now + Duration::from_secs(n * 4), Query::default()));
+            }
             let outcome = session.handle_line(now + Duration::from_secs(n * 4));
             assert_eq!(outcome, if n < 3 { Ok(None) } else { Err(Failure::Slow) });
         }
@@ -416,9 +656,14 @@ mod tests {
     #[test]
     #[ignore = "Read two real aggregate frames on this Mac without opening an SSH connection"]
     fn live_local_mac_collector() {
-        let mut cmd = Command::new("/bin/zsh");
-        cmd.args(["-df", "-c", SCRIPT]);
+        let mut cmd = Command::new("/bin/sh");
+        cmd.arg("-c").arg(login_line(REMOTE));
         let mut session = Session::start(cmd).unwrap();
+        session.configure(Query {
+            period: Duration::from_millis(500),
+            detail: Some(1),
+            archive: false,
+        });
         let end = Instant::now() + Duration::from_secs(12);
         loop {
             if let Some(row) = session.poll(Instant::now()).unwrap() {
@@ -428,10 +673,148 @@ mod tests {
                         .is_some_and(|[used, total]| 0 < used && used <= total)
                 );
                 assert!(row.network.is_some() && row.disk.is_some());
-                break;
+                assert!(row.system_space.is_some() && row.capacity.is_some());
+                if session.take_ranking().is_some_and(|(_, r)| !r.is_empty()) {
+                    session.child.stdin.take();
+                    assert!(session.child.wait().unwrap().success());
+                    break;
+                }
             }
             assert!(Instant::now() < end, "No aggregate frame");
             std::thread::sleep(Duration::from_millis(50));
         }
+    }
+}
+
+#[cfg(test)]
+mod requests {
+    use super::*;
+    fn fixture() -> Session {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", "while read line; do :; done"]);
+        Session::start(cmd).unwrap()
+    }
+    #[test]
+    fn one_request_at_a_time_retimes_without_restarting_or_over_scanning() {
+        let mut s = fixture();
+        let now = Instant::now();
+        s.line = b"MR1 0 10 - 400 800 - - - - C8 F10,20~Apple M3".to_vec();
+        assert!(s.handle_line(now).unwrap().is_none());
+        assert_eq!(s.take_model().as_deref(), Some("Apple M3"));
+        let mut query = Query {
+            period: Duration::from_millis(500),
+            detail: Some(4),
+            archive: true,
+        };
+        s.configure(query);
+        for i in 1..=13 {
+            let t = now + Duration::from_millis(500 * i);
+            s.request_if_due(t).unwrap();
+            let (_, sent) = s.outstanding.unwrap();
+            assert_eq!(sent.detail.is_some(), [1, 5, 9, 13].contains(&i));
+            assert_eq!(sent.archive, [1, 13].contains(&i));
+            s.request_if_due(t + Duration::from_secs(8)).unwrap();
+            assert_eq!(s.outstanding.unwrap().0, t);
+            s.line = format!(
+                "MR1 {i} {} 60 400 800 10B 20B - - C8 F7,20",
+                10. + i as f64 * 0.5
+            )
+            .into_bytes();
+            if sent.detail.is_some() {
+                s.line.extend(b"|32,20,23,Task");
+            }
+            assert_eq!(s.handle_line(t).unwrap().unwrap().cpu, Some(40.));
+            assert_eq!(s.take_ranking().is_some(), sent.detail.is_some());
+            assert_eq!(s.take_digest().is_some(), sent.archive);
+        }
+        let prior = s.anchor.unwrap();
+        query.period = Duration::from_secs(5);
+        query.detail = None;
+        s.configure(query);
+        s.request_if_due(prior + Duration::from_secs(4)).unwrap();
+        assert!(s.outstanding.is_none());
+        query.period = Duration::from_millis(500);
+        s.configure(query);
+        s.request_if_due(prior + Duration::from_secs(4)).unwrap();
+        assert_eq!(s.outstanding.unwrap().1.period, Duration::from_secs(4));
+        s.line = b"MR1 14 20.5 70 300 800 - - - - C8 -".to_vec();
+        assert_eq!(
+            s.handle_line(prior + Duration::from_secs(4))
+                .unwrap()
+                .unwrap()
+                .cpu,
+            Some(30.)
+        );
+    }
+    #[test]
+    fn documented_windows_exchange_round_trips_in_the_live_decoder() {
+        let frames: Vec<_> = include_str!("../../docs/SwarmProtocol.md")
+            .lines()
+            .filter(|line| line.starts_with("WR1 "))
+            .collect();
+        assert_eq!(frames.len(), 3);
+        let mut s = fixture();
+        let now = Instant::now();
+        s.source = Source::WindowsWsl;
+        s.line = frames[0].as_bytes().to_vec();
+        assert_eq!(s.handle_line(now).unwrap(), None);
+        assert_eq!(s.take_model().as_deref(), Some("Example CPU"));
+        for (i, frame) in frames[1..].iter().enumerate() {
+            let t = now + Duration::from_secs(2 + 2 * i as u64);
+            s.outstanding = Some((
+                t,
+                Query {
+                    period: Duration::from_secs(2),
+                    detail: Some(1),
+                    archive: true,
+                },
+            ));
+            s.line = frame.as_bytes().to_vec();
+            let r = s.handle_line(t).unwrap().unwrap();
+            let tasks = s.take_ranking().unwrap().1;
+            if i == 0 {
+                assert!(tasks.is_empty());
+            } else {
+                assert_eq!(r.cpu, Some(37.5));
+                assert_eq!(r.network, Some([1024, 128]));
+                assert_eq!(r.disk, Some([0, 512]));
+                assert_eq!(r.system_space, Some([79_999_998_976, 512_000_000_000]));
+                assert_eq!(tasks[0].name, "worker");
+                assert_eq!(tasks[0].cpu, 12.5);
+            }
+        }
+    }
+    #[test]
+    fn windows_requires_explicit_source_and_bad_leaders_do_not_erase_load() {
+        let mut s = fixture();
+        let t = Instant::now();
+        let baseline = b"WR1 0 1 - 2 4 - - - - C32 F80,120~Ryzen";
+        s.line = baseline.to_vec();
+        assert_eq!(s.handle_line(t), Err(Failure::Format));
+        s.source = Source::WindowsWsl;
+        s.line = baseline.to_vec();
+        s.handle_line(t).unwrap();
+        for (i, suffix) in [b"|45,50,90,/tmp/unknown".as_slice(), b"|\xff"]
+            .into_iter()
+            .enumerate()
+        {
+            s.outstanding = Some((
+                t,
+                Query {
+                    detail: Some(1),
+                    ..Query::default()
+                },
+            ));
+            s.line = format!("WR1 {} {} 65 2 4 4K 0B 0B 0B C32 F80,120", i + 1, i + 2).into_bytes();
+            s.line.extend(suffix);
+            let frame = s.handle_line(t).unwrap().unwrap();
+            assert_eq!(frame.cpu, Some(35.));
+            assert_eq!(frame.capacity, Some(32.));
+            assert!(s.take_ranking().unwrap().1.is_empty());
+        }
+        let mut linux = fixture();
+        linux.source = Source::WindowsWsl;
+        linux.line = b"LR1 0 1 - 2 4 - - - - C16 -".to_vec();
+        assert_eq!(linux.handle_line(t), Err(Failure::Format));
     }
 }

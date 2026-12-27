@@ -115,15 +115,19 @@ jobs:
 
           **New in this release**
 
-          - Press **Command-K** or **M** for Swarm. Compare this Mac with up to 12 other Macs by CPU, memory, disk I/O and network activity. Select a row for its four charts.
-          - Open **Settings → Swarm** to add a trusted SSH alias, hostname or IP. The remote Mac needs Remote Login and key-based SSH access. No installation is required on that Mac.
-          - Pause or leave Swarm to close SSH sessions. Remote readings stay in memory. Dashboard panels, processes and Byte remain local.
+          - Switch between **This Mac** and **Swarm** at the top. Compare CPU capacity, memory, disk and network activity, and top processes across this Mac and up to 12 other hosts.
+          - Press **Command-K** to add a Mac, Linux machine or Windows PC via WSL over trusted SSH. A remote Mac runs a temporary sampler. Select a row for its charts and five busiest processes. The interval selector applies to every host.
+          - Hover over a labeled CPU, GPU, network or disk burst for a quick explanation from Byte.
+          - Query recent headroom or previous sessions with the [Swarm CLI](https://github.com/kireal/macres/blob/main/docs/CLI.md). Try `macres swarm load --since 15m --json`.
+          - Switch between three fixed tabs. Add or remove saved Swarm hosts with `macres swarm add` and `macres swarm remove`. The [agent skill](https://github.com/kireal/macres/tree/main/.agents/skills/macres) covers load, placement and configuration.
+          - Mirror the window in a [read-only browser viewer](https://github.com/kireal/macres/blob/main/docs/Viewer.md) from **Settings → Viewer** or `macres viewer`. It starts off, listens on loopback and needs a private connection from another device.
+          - **Settings → History** controls recording. MacRes stores load locally in SQLite by default. Saving sampled process names for seven days and monitoring saved hosts outside Swarm are opt-in.
           - Press **G** to group apps with their helpers. Codex combines its renderers, CLI and running commands in one row. Click the row and choose **Show processes** to inspect individual members.
           - Charts connect measured points across pauses. Hover still reports **No sample** for missing data. Paused time stays out of averages.
           - Control **Byte reactions** separately from **Smooth updates**. Set either to **System** to follow Reduce Motion in macOS.
           - Install from the [Homebrew tap](https://github.com/kireal/homebrew-tap) with `brew install --cask kireal/tap/macres`.
 
-          [Read the guide](https://github.com/kireal/macres/blob/main/docs/Guide.md) for shortcuts, data sources and privacy. History stays in memory. Sensor availability depends on your Mac. Per-process watts are estimates.
+          [Read the guide](https://github.com/kireal/macres/blob/main/docs/Guide.md) for shortcuts, data sources and privacy. Sensor availability depends on your Mac. Per-process watts are estimates.
 
           This build is ad hoc signed and has no Apple notarization. macOS may show a warning. [Check your download](https://github.com/kireal/macres/blob/main/docs/Guide.md#check-your-download) and confirm you trust the source before opening it.
 

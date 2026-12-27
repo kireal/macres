@@ -8,6 +8,11 @@
 #import <sys/mount.h>
 #import <sys/resource.h>
 #import <sys/sysctl.h>
+#include "volume.h"
+
+bool mr_system_space(uint64_t out[2]) {
+    return system_space(out);
+}
 
 bool mr_reduce_motion(void) {
     @autoreleasepool {

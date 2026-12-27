@@ -13,8 +13,9 @@ use probe::Sampler;
 pub mod power;
 
 use std::{
+    collections::VecDeque,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     thread,
@@ -113,6 +114,7 @@ pub struct Inbox {
     pub latest: Option<Update>,
     pub history: History,
     pub journal: Journal,
+    pub swarm: VecDeque<(Instant, Option<crate::swarm::Reading>)>,
     pub patterns: Option<patterns::Reports>,
     baseline: Option<Instant>,
 }
@@ -120,6 +122,17 @@ pub struct Inbox {
 impl Inbox {
     fn publish(&mut self, stamp: Instant, update: Update) {
         self.journal.push(stamp, &update.data, update.ready);
+        // Only the short window required to align a rolling Swarm frame.
+        // Keep the actual reading times while AppKit coalesces repaints.
+        if self.swarm.len() >= 40 {
+            self.swarm.pop_front();
+        }
+        self.swarm.push_back((
+            stamp,
+            update
+                .ready
+                .then(|| crate::swarm::Reading::from(&update.data.host)),
+        ));
         if update.ready {
             if let Some(at) = self.baseline.take() {
                 // Publish both ends of the new interval together. While
@@ -143,6 +156,10 @@ pub(crate) struct Clock {
 }
 
 impl Clock {
+    pub(crate) fn origin() -> Self {
+        static ORIGIN: OnceLock<Clock> = OnceLock::new();
+        *ORIGIN.get_or_init(Clock::now)
+    }
     pub(crate) fn now() -> Self {
         unsafe extern "C" {
             fn mr_continuous_ns() -> u64;
@@ -196,7 +213,11 @@ impl Monitor {
         }
     }
 
-    pub fn start(ctx: egui::Context, schedule: Schedule) -> std::io::Result<Self> {
+    pub fn start(
+        ctx: egui::Context,
+        schedule: Schedule,
+        archive: crate::archive::Sink,
+    ) -> std::io::Result<Self> {
         let inbox = Arc::new(Mutex::new(Inbox::default()));
         let (commands, rx) = mpsc::channel();
         let (done, finished) = mpsc::channel();
@@ -211,7 +232,7 @@ impl Monitor {
                     }
                 }
                 let _wake = WakeOnDrop(ctx.clone());
-                Self::run(ctx, slot, rx, schedule);
+                Self::run(ctx, slot, rx, schedule, archive);
                 let _ = done.send(());
             })?;
         Ok(Self {
@@ -227,12 +248,14 @@ impl Monitor {
         inbox: Arc<Mutex<Inbox>>,
         rx: Receiver<Option<Schedule>>,
         mut schedule: Schedule,
+        archive: crate::archive::Sink,
     ) {
+        let mut recording = archive.local();
         let mut sampler = Sampler::new();
         let mut tracker = patterns::Tracker::default();
         let mut primed = false;
-        let origin = Clock::now();
-        let mut prior = origin;
+        let origin = Clock::origin();
+        let mut prior = Clock::now();
         loop {
             let tick = Clock::now();
             let start = tick.at;
@@ -256,6 +279,7 @@ impl Monitor {
                 // Track every sample, including while the window is hidden.
                 // Rank at a reading pace, outside the UI's critical section.
                 let stamp = end.stamp(origin);
+                recording.local(&update.data.host, schedule.millis, ready);
                 let reports = tracker.update(stamp, &update.data, ready);
                 {
                     let mut inbox = inbox.lock().unwrap();
@@ -289,6 +313,7 @@ impl Monitor {
                 };
                 let resume = schedule.paused && !new.paused;
                 if !schedule.paused && new.paused {
+                    recording.pause("paused");
                     sampler.pause();
                 }
                 schedule = new;
@@ -302,6 +327,10 @@ impl Monitor {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn send_test_sample(&self, stamp: Instant, update: Update) {
+        self.inbox.lock().unwrap().publish(stamp, update);
+    }
     pub fn take(&self) -> Inbox {
         // Only the most recent process table is needed. Preserve the complete
         // rolling chart window even when the UI hasn't painted for minutes.

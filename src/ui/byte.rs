@@ -3,6 +3,7 @@
 mod containers;
 mod patterns;
 mod scene;
+mod spike;
 mod voice;
 use super::{format as fmt, glyph::Glyph, style::*};
 use crate::insights::{Finding, Journal, Pattern, Report, Topic};
@@ -353,11 +354,13 @@ impl Byte {
         let y = r.top() + head / 2.;
         Glyph::Talk.paint(&p, pos2(x + 10.0, y), 21.0, VIOLET);
         let title = left(&p, x + 29.0, y, "BYTE", pixel(25.), BRIGHT);
+        let point = super::chart::marker::current(ui.ctx()).filter(|p| !p.foreground);
+        let heading = point.map(|mark| spike::caption(mark, paused));
         left(
             &p,
             title.right() + 11.,
             y + 1.,
-            "Activity guide",
+            heading.as_deref().unwrap_or("Activity guide"),
             sans(13.0),
             MUTED,
         );
@@ -375,10 +378,14 @@ impl Byte {
             scene_width,
             (scene_width * 56. / 160.).round(),
         );
-        if self
-            .scene
-            .show(ui, scene, self.speech.pose, &self.report, reactions, paused)
-            && self.talk == Conversation::Auto
+        if self.scene.show(
+            ui,
+            scene,
+            if point.is_some() { 1 } else { self.speech.pose },
+            &self.report,
+            reactions,
+            paused,
+        ) && self.talk == Conversation::Auto
         {
             self.cycle();
         }
@@ -419,7 +426,9 @@ impl Byte {
             .shrink2(vec2(11.0, 6.0))
             .with_max_x(bubble.right() - 22.);
         let mut size = if tight { 13. } else { 14. };
-        let line = if paused {
+        let line = if let Some(mark) = point {
+            self.describe(mark)
+        } else if paused {
             format!(
                 "At pause • {}",
                 self.speech

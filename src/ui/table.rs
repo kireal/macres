@@ -181,56 +181,16 @@ impl Table {
     fn toolbar(&mut self, ui: &mut Ui, r: Rect) {
         let p = ui.painter().clone();
         let y = r.center().y;
-        let x = r.left() + 16.0;
-        Glyph::Task.paint(&p, pos2(x + 11.0, y), 24.0, MINT);
-        let title = if self.grouped { "GROUPS" } else { "PROCESSES" };
-        let t = left(&p, x + 32.0, y, title, pixel(25.0), BRIGHT);
         let count = if self.filter.is_empty() {
             format!("{}", self.active().len())
         } else {
             format!("{} / {}", self.order.len(), self.active().len())
         };
-        let width = count.len() as f32 * 8.0 + 16.0;
-        let badge = rect(t.right() + 10.0, y - 11.0, width, 22.0);
-        field(&p, badge, EDGE, RAISED);
-        center(&p, badge.center().x, y, count, mono(12.5), INK);
-        let containers = rect(badge.right() + 12.0, y - 15., 118., 30.);
-        let switch = click(ui, containers, "show-containers");
-        let hot = switch.hovered() || switch.has_focus();
-        field(
-            &p,
-            containers,
-            if hot { CYAN } else { EDGE },
-            if hot { rgb(0x173349) } else { RAISED },
-        );
-        Glyph::Container.paint(&p, pos2(containers.left() + 18., y), 17., CYAN);
-        left(
-            &p,
-            containers.left() + 34.,
-            y,
-            "Containers",
-            sans(13.),
-            if hot { BRIGHT } else { INK },
-        );
-        if switch
-            .on_hover_text("Show running Docker containers on this Mac  [C]")
-            .clicked()
-        {
-            self.pane = super::Pane::Containers;
-        }
-        let swarm = rect(containers.right() + 8., y - 15., 96., 30.);
-        if super::swarm::tab(ui, swarm) {
-            self.pane = super::Pane::Swarm;
-        }
+        let unit = if self.grouped { "groups" } else { "processes" };
+        let (pane, tabs_end) = super::tabs::show(ui, r, super::Pane::Processes, &count, unit);
+        self.pane = pane;
         if self.stale && !self.rows.is_empty() && r.width() > 1140. {
-            left(
-                &p,
-                swarm.right() + 10.0,
-                y,
-                "Last reading",
-                sans(12.5),
-                GOLD,
-            );
+            left(&p, tabs_end + 10.0, y, "Last reading", sans(12.5), GOLD);
         }
 
         let end = r.right() - 15.0;
@@ -281,7 +241,7 @@ impl Table {
 
         let w = (r.width() * 0.24)
             .clamp(220.0, 355.0)
-            .min(group.left() - swarm.right() - 20.);
+            .min(group.left() - tabs_end - 20.);
         let search = rect(group.left() - w - 9.0, y - 15.0, w, 30.0);
         let focused = ui.memory(|m| m.has_focus(search_id()));
         field(

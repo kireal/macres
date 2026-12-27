@@ -25,15 +25,40 @@ Requires an M-series Mac with macOS 13 or later. Tested on an M4 running macOS 1
 - **Inspect a chart.** Hover to read a sample in a fixed spot. Click a panel to compare that sample with the current, minimum, average and peak readings. Choose a range from 30 seconds to one hour.
 - **Check individual cores.** Hover over a meter above Power for one core’s load. Press `1` to compare CPU load with temperature and see clocks for each core. Press `2` for GPU activity and unified memory.
 - **Find a process.** Press `⌘F`, type `cpu>2 ram>1g` and click a heading to sort. Press `G` to group apps with their helpers. Open a group and choose **Show processes** to inspect its members. Press `W` to compare CPU, GPU and combined power estimates.
-- **Inspect containers.** Press `C` for a read-only view of [local Docker engines](docs/Guide.md#containers), including OrbStack, Docker Desktop and Colima. Filter by name, image, engine or ID.
-- **Compare Macs.** Press `⌘K` for [Swarm](docs/Guide.md#swarm). Choose **Add Mac** and enter an SSH alias, name or IP. Compare CPU, memory, disk activity and network traffic without installing anything on the other Mac.
-- **Ask Byte.** Press `⌘B` and try “What happened in the last 30 minutes?” or “Which apps are growing?” Open [App Patterns](docs/Guide.md#app-patterns) with `⌘9` for rising RAM use, repeated bursts and sustained load. Try `CPU for Final Cut Pro` or `PID 1234`. History stays in memory for up to one hour.
+- **Switch lists.** Processes, Containers and Swarm stay in the same place as you switch tabs. Press `C` for a read-only view of [local Docker engines](docs/Guide.md#containers), including OrbStack, Docker Desktop and Colima. Filter by name, image, engine or ID.
+- **Compare hosts.** Press `⌘K` for [Swarm](docs/Guide.md#swarm) and choose **Add Host**. Use an existing SSH connection to monitor a Mac, a Linux machine or the Windows host behind WSL. Select a machine to see its four charts and top processes.
+- **See the whole Swarm.** Switch from **This Mac** to **Swarm** at the top for combined CPU, memory, network and disk I/O, with the busiest processes across hosts.
+- **Inspect a burst.** Hover over the labeled point on a quiet CPU, GPU, network or disk chart. Byte compares the burst with the quiet level and can identify a local process that was busy at the same time.
+- **Ask Byte.** Press `⌘B` and try “What happened in the last 30 minutes?” or “Which apps are growing?” Open [App Patterns](docs/Guide.md#app-patterns) with `⌘9` for rising RAM use, repeated bursts and sustained load. Try `CPU for Final Cut Pro` or `PID 1234`. Byte uses the last hour of this session.
 - **Say hello.** Move across Byte’s desk, hover over the mug or plant, then click Byte for a wave. Click the speech bubble to return to automatic updates.
 - **Tune the display.** Press `⌘,` to set the sampling interval, chart motion and Byte reactions independently. Press `Space` to pause.
 
 Temperature, fan and power readings depend on your Mac. Press `4` to see the power source. **SMC** identifies the system meter. **CPU + GPU** covers only those two components. Process watts are estimates. A dash marks a missing reading or a counter that needs another sample.
 
 [User guide](docs/Guide.md) · [Shortcuts](docs/Guide.md#controls) · [Process filters](docs/Guide.md#find-a-process) · [How readings work](docs/Measurements.md)
+
+## Query recent and past load
+
+![Swarm dashboard showing capacity, I/O, the busiest processes and four hosts](docs/SwarmOverview.png)
+
+*Simulated readings for a Mac, a Linux server, another Mac and a Windows PC.*
+
+Launch MacRes to start recording. Homebrew links the `macres` command. For a manual install, see the [CLI guide](docs/CLI.md).
+
+```sh
+macres swarm load --since 15m --json
+macres swarm place --cores 4 --ram-gib 8 --disk-gib 20 --since 10m
+macres swarm top --since 60m
+macres swarm report --since 7d --by day
+```
+
+**Settings → History** controls the local SQLite archive. By default MacRes saves resource totals, leaves process recording off and connects to saved machines only in Swarm. Choose **Load + processes** for seven days of sampled leaders. Turn on **While MacRes is open** to keep monitoring in other views. History queries work with the app closed. Use `macres swarm hosts` to see saved destinations. The [CLI guide](docs/CLI.md) and [agent skill](.agents/skills/macres/SKILL.md) cover checking capacity and adding or removing hosts.
+
+## View from another device
+
+Open **Settings → Viewer** or run `macres viewer enable --port 8787 --local-only` on the Mac. Copy the private link in Settings or run `macres viewer copy-link`. The browser shows the app’s rendered window with no controls over the Mac. **Disable** or `macres viewer disable` revokes the link.
+
+The viewer starts off each launch and listens only on this Mac. For a phone, tablet or second computer, see the [private connection guide](docs/Viewer.md) for SSH, Tailscale Serve and your own private HTTPS proxy.
 
 ## Build or contribute
 

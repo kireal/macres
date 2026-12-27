@@ -1,28 +1,42 @@
-//! Local opt-in SSH destinations. Never store measurements, keys or SSH output.
+//! Local opt-in destinations. This file only stores SSH targets, labels and source choices.
+pub mod cli;
 use serde::{Deserialize, Serialize};
 use std::{
     env,
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     net::IpAddr,
-    os::unix::fs::OpenOptionsExt,
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 
 pub const MAX_HOSTS: usize = 12;
 const LIMIT: u64 = 16 * 1024;
-const READ_ERROR: &str =
-    "Check swarm.json for invalid data, permissions or a symlink. Reopen MacRes.";
+const READ_ERROR: &str = "Check swarm.json for invalid data, permissions or a symlink.";
 const WRITE_ERROR: &str = "Cannot save swarm.json. Check folder permissions and try again.";
 const INVALID_TARGET: &str =
     "Use an SSH alias, name, IP or user@host. Put port settings in SSH config.";
+
+#[derive(Default, Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Source {
+    #[default]
+    Auto,
+    WindowsWsl,
+}
+
+fn automatic(source: &Source) -> bool {
+    *source == Source::Auto
+}
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Host {
     address: String,
     label: String,
+    #[serde(default, skip_serializing_if = "automatic")]
+    pub source: Source,
 }
 
 impl Host {
@@ -30,7 +44,7 @@ impl Host {
         let address = address.trim();
         let label = label.trim();
         if address.is_empty() {
-            return Err("Enter the SSH address of another Mac.");
+            return Err("Enter an SSH alias, name or IP address.");
         }
         if address.len() > 255 || !address.is_ascii() || address.starts_with('-') {
             return Err(INVALID_TARGET);
@@ -71,6 +85,7 @@ impl Host {
         Ok(Self {
             address: format!("{prefix}{normalized}"),
             label: label.to_owned(),
+            source: Source::Auto,
         })
     }
 
@@ -81,16 +96,59 @@ impl Host {
         &self.label
     }
     pub fn name(&self) -> &str {
-        if self.label.is_empty() {
-            self.destination()
-        } else {
+        if !self.label.is_empty() {
             self.label()
+        } else if let Some(machine) = self.orb_machine() {
+            machine
+        } else {
+            self.destination()
         }
+    }
+    pub fn history_key(&self) -> String {
+        let target = if self.orb_machine().is_some() {
+            self.address()
+        } else {
+            self.destination()
+        };
+        format!(
+            "{}:{}",
+            if self.source == Source::Auto {
+                "ssh"
+            } else {
+                "wsl"
+            },
+            target.trim_end_matches('.').to_ascii_lowercase()
+        )
     }
     fn destination(&self) -> &str {
         self.address.rsplit('@').next().unwrap_or_default()
     }
+    // OrbStack routes machine@orb by the SSH user field. Two such
+    // destinations can name different VMs behind the same local endpoint.
+    fn orb_machine(&self) -> Option<&str> {
+        let (machine, name) = self.address.split_once('@')?;
+        name.eq_ignore_ascii_case("orb").then_some(machine)
+    }
+    /// Known containment relations only. An SSH alias or IP cannot tell
+    /// us about arbitrary virtualization on another host.
+    pub fn nested_in<'a>(&self, hosts: impl Iterator<Item = &'a Self>) -> bool {
+        self.orb_machine().is_some()
+            || (self.source == Source::Auto
+                && hosts
+                    .filter(|candidate| candidate.source == Source::WindowsWsl)
+                    .any(|other| {
+                        self.destination()
+                            .trim_end_matches('.')
+                            .eq_ignore_ascii_case(other.destination().trim_end_matches('.'))
+                    }))
+    }
     pub fn duplicate_of(&self, other: &Self) -> bool {
+        if self.source != other.source {
+            return false;
+        }
+        if self.orb_machine().is_some() || other.orb_machine().is_some() {
+            return self.address.eq_ignore_ascii_case(&other.address);
+        }
         self.destination()
             .trim_end_matches('.')
             .eq_ignore_ascii_case(other.destination().trim_end_matches('.'))
@@ -140,7 +198,8 @@ fn read(path: &Path) -> Result<Vec<Host>, &'static str> {
     }
     let mut result = vec![];
     for host in data.hosts {
-        let checked = Host::new(&host.address, &host.label).map_err(|_| READ_ERROR)?;
+        let mut checked = Host::new(&host.address, &host.label).map_err(|_| READ_ERROR)?;
+        checked.source = host.source;
         if checked != host || result.iter().any(|prev| checked.duplicate_of(prev)) {
             return Err(READ_ERROR);
         }
@@ -152,8 +211,15 @@ fn read(path: &Path) -> Result<Vec<Host>, &'static str> {
 fn write(path: &Path, old: &[Host], hosts: &[Host]) -> Result<(), &'static str> {
     let parent = path.parent().ok_or(WRITE_ERROR)?;
     fs::create_dir_all(parent).map_err(|_| WRITE_ERROR)?;
+    let _guard = crate::config_lock::ConfigLock::acquire(parent).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::WouldBlock {
+            "Another MacRes change is in progress. Retry."
+        } else {
+            WRITE_ERROR
+        }
+    })?;
     if read(path)? != old {
-        return Err("The list changed in another copy of MacRes. Reopen the app.");
+        return Err("The saved list changed. Check the updated hosts and retry.");
     }
     let encoded = serde_json::to_vec_pretty(&Saved {
         version: 1,
@@ -184,6 +250,15 @@ fn write(path: &Path, old: &[Host], hosts: &[Host]) -> Result<(), &'static str> 
     result.map_err(|_| WRITE_ERROR)
 }
 
+/// Compare file identity without reading or parsing JSON on every sample.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Revision(u64, i64, i64);
+
+pub fn revision() -> Option<Revision> {
+    let m = fs::symlink_metadata(location()?).ok()?;
+    Some(Revision(m.ino(), m.ctime(), m.ctime_nsec()))
+}
+
 pub fn load() -> Result<Vec<Host>, &'static str> {
     read(&location().ok_or(READ_ERROR)?)
 }
@@ -198,7 +273,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     #[test]
-    fn mac_addresses_include_alias_dns_user_and_ipv6() {
+    fn ssh_addresses_include_alias_dns_user_and_ipv6() {
         for address in [
             "studio-mac",
             "dev@mac-mini.local",
@@ -218,6 +293,21 @@ mod tests {
                 .duplicate_of(&Host::new("lab.local", "").unwrap())
         );
     }
+    #[test]
+    fn orbstack_machine_names_distinguish_hosts_behind_the_same_alias() {
+        let a = Host::new("debian@orb", "").unwrap();
+        let b = Host::new("alpine@orb", "Build").unwrap();
+        assert_eq!(a.name(), "debian");
+        assert_eq!(b.name(), "Build");
+        assert!(!a.duplicate_of(&b) && !b.duplicate_of(&a));
+        assert!(a.duplicate_of(&Host::new("debian@ORB", "Other").unwrap()));
+        assert!(
+            Host::new("a@server", "")
+                .unwrap()
+                .duplicate_of(&Host::new("b@server", "").unwrap())
+        );
+    }
+
     #[test]
     fn reject_mistyped_destinations_credentials_and_options() {
         for v in [

@@ -50,18 +50,30 @@ If the initial API version is rejected, MacRes asks that engine for its supporte
 
 ## Swarm
 
-[Swarm](Guide.md#swarm) keeps **This Mac** on the same local counters as the main dashboard. Other rows use a [short shell program](../src/swarm/collect.zsh) running in an SSH session on each selected Mac. It reads `top` in delta mode with zero process rows and `vm_stat` at roughly two-second intervals. The local interval selector has no effect on these sessions.
+[Swarm](Guide.md#swarm) measures This Mac with the dashboard’s existing sampler. Each saved destination has one SSH session. The interval selector applies to every machine. An idle remote sampler waits for a one-byte request and exits when the connection closes or it waits 15 seconds without a request. Only one request per machine can be outstanding.
 
-| Remote value | How to read it |
-| --- | --- |
-| CPU | 100% minus the idle percentage across the whole Mac. |
-| Memory | Used and total physical RAM. The calculation adds active, inactive, wired, speculative and compressed physical pages, subtracts purgeable and file-backed pages, then multiplies by the Mac’s page size. |
-| Disk I/O | Bytes read and written per second across the drives reported by `top`. |
-| Network | Bytes received and sent per second across the interfaces reported by `top`. Interface coverage can differ from the local panel. |
+### Sources by machine
 
-Remote I/O rates are approximate. The system tool rounds byte counts before MacRes divides by elapsed time on the sending Mac. The first reading, a skipped interval or a remote interval outside 1–3.5 seconds sets a new baseline. If an acknowledgement is late, the collector skips measurements until the receiver is ready. An arrival at least four seconds after the previous one also sets a baseline. The last valid values stay in place with their original age during a brief delay. The clocks on the two computers need no synchronization. Graphs use a clock on the viewing Mac that includes time spent asleep. Readings older than seven seconds are marked **Delayed** and omitted from live comparisons.
+| Source | CPU and memory | I/O and free space |
+| --- | --- | --- |
+| [Remote Mac](../native/swarm.c) | Non-idle Mach ticks across logical processors. Physical RAM adds active, inactive, wired, speculative and compressed pages, then removes purgeable and external pages. | Per-device storage and interface counters. Available space on the startup data volume, falling back to the root volume. |
+| [Linux](../src/swarm/collect-linux.awk) | [Kernel CPU ticks](https://docs.kernel.org/filesystems/proc.html) for user, nice, system and interrupts. Idle, steal and I/O wait time do not add busy work. Used memory is MemTotal minus MemAvailable. | [Backing disks](https://docs.kernel.org/block/stat.html) count sectors in 512-byte units. [Interface bytes](https://docs.kernel.org/networking/statistics.html) exclude loopback and, on a full host, virtual overlays. The free space check reads `df -Pk /` about every ten seconds. |
+| Linux with [cgroup v2](https://docs.kernel.org/admin-guide/cgroup-v2.html) limits | Where the exposed cgroup root has CPU or memory limits, MacRes reads its CPU usage, effective CPU set and quota. Capacity can be fractional. Used memory starts with current usage and discounts inactive file cache when available. | Per-cgroup I/O for visible backing devices and network namespace traffic. Space is for the guest root filesystem and can be shared. |
+| [Windows via WSL](../src/swarm/collect-windows.ps1) | A Windows PowerShell process reads Windows processor time, visible physical memory and available bytes. The logical processor count is the one visible to that Windows process. | Windows physical disk counters, physical network adapters and the Windows system drive. Reconnect after changing adapters. English counter names and WSL interoperability are required. For incremental CPU counters, [Microsoft recommends a one-second interval](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.performancecounter.nextvalue?view=netframework-4.8.1#remarks). |
 
-Remote history stays in memory for up to one hour. Leaving Swarm or disconnecting a Mac clears the corresponding history. The remote sampler stops when the session closes and also has a timeout if the receiver stops acknowledging readings. No helper is installed.
+An unavailable counter displays a dash. Device changes and resets can produce a missing interval. The decoder divides byte differences by elapsed time on the remote machine. A baseline, skipped sequence, late response or implausible duration starts a new interval. No catch-up burst is requested. A network transfer between two machines can appear in both machines’ totals.
+
+### Combining different machines
+
+The dashboard keeps a short, timestamped stream per host on the receiving Mac. When hosts sample at slightly different times, it chooses a common boundary and weights CPU and I/O by the overlap of each measured interval with the displayed interval. It interpolates RAM only between measured values. A bounded wait absorbs ordinary jitter. A slow host can drop out without holding up healthy machines. The count in each panel shows how many hosts contributed. A change of membership or a long gap breaks continuity.
+
+- CPU is total busy logical CPUs divided by total reporting capacity. A 4-CPU host at 100% plus a 12-CPU host at 0% gives 25% overall. CPU capacity does not adjust for clock speed, chip generation or performance versus efficiency cores.
+- Memory uses total used bytes divided by total physical or limited bytes. Available memory is an estimate. Memory pressure and reclaimable cache vary by OS.
+- Disk and network panels sum bytes per second by direction. Remote GPUs, temperature and power are outside these totals.
+- The per-host ranking uses CPU deltas for the same process instance between scans. A full machine is 100%. A combined row scales that percentage by the host’s share of total capacity. Small changes keep near-tied rows stable. Each displayed value is measured. The local memory column uses the app’s footprint measure. Remote memory uses resident size or Windows working set.
+- Live remote process scans are spaced about two seconds apart or longer. The first scan establishes a baseline. When process recording is enabled, background scans run about every five to six seconds. Aggregate counters continue at the selected interval.
+
+Historical reports use observed core-time and byte-time directly. The [CLI](CLI.md) exposes per-resource coverage, retained sessions and the latest samples. A live chart, a stored average and the last saved snapshot can represent different observation times.
 
 ## Byte and privacy
 
@@ -69,7 +81,11 @@ Byte summarizes up to one hour of local measurements. It can identify spikes, su
 
 [App Patterns](Guide.md#app-patterns) tracks live processes by PID and start time. It checks for increasing CPU and RAM use, sustained CPU or GPU activity, repeated CPU bursts, heavy writes and network transfers. Quitting a process removes it from the tracker on the next complete samples. The host journal can still name a past leader.
 
-The app keeps the sample history and Byte questions in memory. Byte uses only this Mac’s local readings. MacRes has no central reporting service. Opening Swarm lets you receive aggregate measurements from the Macs you have added. It uses executable paths for names and app icons, without requesting process command lines or environments. The preferences file only holds display and sampling choices. Saved Swarm destinations and display names are kept separately. Snapshot mode skips SSH and the saved list. The optional snapshot command writes a PNG at the path you supply. Use `--private` to replace process names, process IDs, container identifiers and selected device labels. This mode omits App Patterns. Review the remaining hardware and activity details before sharing.
+Byte’s local journal and questions stay in memory for this session. When a CPU, GPU, network or disk graph has a prominent burst against a quiet background, hover over the label for its value and context. Byte checks for a leader at the exact local observation. A network leader covers both directions together. For remote and combined charts, Byte uses the selected measurements without attaching a local process.
+
+MacRes has no central reporting service. It reads local executable paths for names and icons. Saved SSH destinations, preferences and the [SQLite archive](CLI.md#storage-and-privacy) live in separate files. Load recording defaults to on. Top process names require opt-in to persist. The archive excludes command lines, paths and SSH credentials. Disconnecting stops new remote observations and leaves earlier records available.
+
+Snapshot mode skips SSH and the saved list. The optional snapshot command writes a PNG at the path you supply. Use `--private` to replace process names, process IDs, container identifiers and selected device labels. This mode omits App Patterns. Review the remaining hardware and activity details before sharing.
 
 ## Sources
 

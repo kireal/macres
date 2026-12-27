@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MacRes Viewer</title>
+  <link rel="stylesheet" href="/viewer.css">
+  <script src="/viewer.js" defer></script>
+</head>
+<body>
+  <header>
+    <strong>MAC<span>RES</span></strong>
+    <output id="status">Connecting</output>
+    <span class="spacer"></span>
+    <small>Read only</small>
+    <button id="scale" type="button" hidden>Full size</button>
+  </header>
+  <main>
+    <section id="notice">
+      <h1 id="title">Waiting for MacRes</h1>
+      <p id="message">Keep the MacRes window open on your Mac.</p>
+      <div id="unlock" hidden>
+        <label for="link">Private viewer link</label>
+        <input id="link" type="password" autocomplete="off" spellcheck="false" maxlength="390">
+        <button id="connect" type="button">Connect</button>
+      </div>
+      <noscript>This viewer needs JavaScript to request a read-only image.</noscript>
+    </section>
+    <img id="image" alt="Live view of the MacRes window" draggable="false" hidden>
+    <p id="hint">Pinch to zoom or turn your device sideways.</p>
+  </main>
+</body>
+</html>

@@ -263,7 +263,7 @@ impl View {
             area,
             TextEdit::singleline(&mut self.filter)
                 .id(search_id())
-                .hint_text(RichText::new("Filter remote Macs").color(MUTED))
+                .hint_text(RichText::new("Filter remote hosts").color(MUTED))
                 .desired_width(area.width())
                 .font(sans(13.5))
                 .text_color(BRIGHT)
@@ -292,40 +292,13 @@ impl View {
     }
 
     fn toolbar(&mut self, ui: &mut Ui, r: Rect, expanded: &mut bool) -> Action {
-        let p = ui.painter().clone();
         let y = r.center().y;
-        Glyph::Swarm.paint(&p, pos2(r.left() + 27., y), 24., VIOLET);
-        let title = left(&p, r.left() + 49., y, "SWARM", pixel(25.), BRIGHT);
-        let total = self.peers.len() + 1;
-        let badge = rect(
-            title.right() + 10.,
-            y - 11.,
-            if total > 9 { 32. } else { 24. },
-            22.,
-        );
-        field(&p, badge, blend(EDGE, VIOLET, 0.4), rgb(0x282441));
-        center(&p, badge.center().x, y, total, mono(12.5), VIOLET);
-        let tasks = rect(badge.right() + 12., y - 15., 112., 30.);
-        if pill(
-            ui,
-            tasks,
-            "Processes",
-            Glyph::Task,
-            MINT,
-            "Show processes on this Mac  [M]",
-        ) {
-            return Action::Pane(Pane::Processes);
-        }
-        let containers = rect(tasks.right() + 8., y - 15., 118., 30.);
-        if pill(
-            ui,
-            containers,
-            "Containers",
-            Glyph::Container,
-            CYAN,
-            "Show local Docker containers  [C]",
-        ) {
-            return Action::Pane(Pane::Containers);
+        let count = self.peers.len() + 1;
+        let unit = if count == 1 { "host" } else { "hosts" };
+        let (switch, tabs_end) =
+            super::super::tabs::show(ui, r, Pane::Swarm, &count.to_string(), unit);
+        if switch != Pane::Swarm {
+            return Action::Pane(switch);
         }
         let enlarge = rect(r.right() - 47., y - 15., 32., 30.);
         if button(
@@ -354,17 +327,17 @@ impl View {
         ) || pill(
             ui,
             add,
-            "Add Mac",
+            "Add Host",
             Glyph::Plus,
             VIOLET,
-            "Add a Mac over SSH",
+            "Add a Mac, Linux host or Windows PC via WSL",
         ) {
             self.edit(None);
             return Action::Manage;
         }
         let width = (r.width() * 0.22)
             .clamp(195., 310.)
-            .min(add.left() - containers.right() - 20.);
+            .min(add.left() - tabs_end - 20.);
         self.filter_bar(ui, rect(add.left() - width - 9., y - 15., width, 30.));
         Action::None
     }
@@ -454,32 +427,21 @@ impl View {
             color,
         );
         let detail = match peer {
-            None if local.0 == "LIVE" => {
-                if self.chip.is_empty() {
-                    "Local".to_string()
-                } else {
-                    self.chip.clone()
-                }
-            }
-            None => match label {
-                "PAUSED" => "Paused",
-                "DELAYED" => "Delayed",
-                "STARTING" => "Starting",
-                "RESUMING" => "Resuming",
-                "STOPPED" => "Stopped",
-                _ => label,
-            }
-            .to_string(),
+            None if !self.chip.is_empty() => self.chip.as_str(),
+            None if local.0 == "LIVE" => "This Mac",
             Some(Peer {
-                status: Status::Live(at, _),
+                model: Some(model), ..
+            }) => model.as_ref(),
+            Some(Peer {
+                status: Status::Live(_, data),
                 ..
-            }) if label == "Live" => format!("SSH  ·  {}s ago", at.elapsed().as_secs()),
-            Some(_) => label.to_string(),
+            }) => data.platform.label(),
+            _ => label,
         };
         fit(
             p,
             description.with_min_x(description.left() + 12.),
-            &detail,
+            detail,
             sans(12.),
             if color == MINT { MUTED } else { color },
             false,
@@ -492,11 +454,15 @@ impl View {
                 let info = Rect::from_min_max(cells[1].min, cells[5].left_bottom());
                 fit(p, info, &peer.hint(self.paused), sans(13.), MUTED, false);
             }
-            let address = peer.watch.host.address();
+            let address = if self.sharing {
+                peer.watch.host.name()
+            } else {
+                peer.watch.host.address()
+            };
             let note = peer.hint(self.paused);
             if response
                 .on_hover_text(format!(
-                    "{address}\n{note}\nClick for graphs and connection details."
+                    "{address} · {label}\n{detail}\n{note}\nClick for graphs and top processes."
                 ))
                 .clicked()
             {
@@ -519,7 +485,7 @@ impl View {
                     15.,
                     if res.hovered() { VIOLET } else { MUTED },
                 );
-                if res.on_hover_text("Edit or remove this Mac").clicked() {
+                if res.on_hover_text("Edit or remove this host").clicked() {
                     self.edit(Some(idx - 1));
                     return Action::Manage;
                 }
@@ -551,7 +517,7 @@ impl View {
     ) -> Action {
         panel(ui.painter(), r, EDGE, PANEL);
         let inner = r.shrink(2.);
-        let compact = inner.height() < 255.;
+        let compact = inner.height() < 245.;
         let bar = inner.with_max_y(inner.top() + if compact { 42. } else { 52. });
         let mut action = self.toolbar(ui, bar, expanded);
         let header = rect(
@@ -587,6 +553,13 @@ impl View {
         );
         child.set_clip_rect(area);
         child.spacing_mut().item_spacing.y = 0.;
+        // A slim handle remains visible whenever more machines are offscreen.
+        // Floating keeps data columns aligned with the pinned local row.
+        let scroll = &mut child.spacing_mut().scroll;
+        scroll.floating_width = 3.5;
+        scroll.foreground_color = true;
+        scroll.dormant_handle_opacity = 0.72;
+        scroll.active_handle_opacity = 0.88;
         let last = self.order.len() == 1;
         ScrollArea::vertical()
             .auto_shrink([false, false])
@@ -616,9 +589,9 @@ impl View {
                     let msg = if let Some(e) = self.error {
                         e
                     } else if !self.filter.trim().is_empty() {
-                        "No remote Macs match this filter."
+                        "No remote hosts match this filter."
                     } else {
-                        "Add a Mac by SSH name or IP to compare its activity with this Mac."
+                        "Add a Mac, Linux host or Windows PC via WSL to compare live activity."
                     };
                     let x = empty.center().x;
                     if height >= 102. && self.error.is_none() {
@@ -628,7 +601,7 @@ impl View {
                             x,
                             y,
                             if self.peers.is_empty() {
-                                "Monitor another Mac"
+                                "Monitor another host"
                             } else {
                                 "Check the filter"
                             },

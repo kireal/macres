@@ -1,6 +1,8 @@
 //! Time-based history. Sampling speed can change while a graph is open.
 //! Missing counters remain gaps and different power scopes never mix.
+mod spike;
 use crate::telemetry::{Rail, Sample};
+pub(crate) use spike::Spike;
 use std::{
     cell::RefCell,
     collections::{HashMap, VecDeque},
@@ -171,6 +173,7 @@ pub struct Series {
     pub previous_seconds: f32,
     pub(crate) leading_step: f32,
     pub stats: Stats,
+    pub(crate) spike: Option<Spike>,
 }
 
 impl History {
@@ -384,6 +387,27 @@ impl History {
                 result.stats.add(v, weight);
             }
             result.points.push((seconds.as_secs_f32(), value));
+        }
+        if let Some((index, quiet, interval)) = result.excursion(metric) {
+            let row = &self.records[draw_start + index];
+            let other = match metric {
+                Metric::Cpu => Metric::Memory,
+                Metric::Gpu(_) => Metric::Cpu,
+                Metric::Download => Metric::Upload,
+                Metric::Upload => Metric::Download,
+                Metric::Read => Metric::Write,
+                Metric::Write => Metric::Read,
+                _ => unreachable!(),
+            };
+            result.spike = Some(Spike {
+                at: row.at,
+                index,
+                quiet,
+                interval,
+                metric,
+                value: result.stats.max,
+                concurrent: row.value(other).map(|v| (other, v)),
+            });
         }
         result
     }
