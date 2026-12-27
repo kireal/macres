@@ -3,6 +3,7 @@
 pub struct PowerSample {
     pub cpu_watts: Option<f32>,
     pub total_watts: Option<f32>,
+    pub temp_source: Option<&'static str>,
     pub cpu_temp_c: Option<f32>,
     pub cpu_source: Option<&'static str>,
     pub total_source: Option<&'static str>,
@@ -29,8 +30,14 @@ impl From<&macmon::Metrics> for PowerSample {
             cpu_watts: cpu,
             total_watts: system,
             cpu_temp_c: m.temp.cpu_temp_avg,
+            temp_source: m.temp.cpu_source,
             cpu_source: cpu.map(|_| "macmon CPU"),
-            total_source: system.map(|_| "SMC system"),
+            total_source: system.map(|_| match m.system_key {
+                Some("PSTR") => "SMC PSTR",
+                Some("PDTR") => "SMC PDTR",
+                Some("PD0R") => "SMC PD0R",
+                _ => "SMC system",
+            }),
             ane: watts(m.component_watts[2]),
             dram: watts(m.component_watts[3]),
             display: m.display_power,

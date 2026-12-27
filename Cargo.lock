@@ -998,13 +998,15 @@ dependencies = [
 
 [[package]]
 name = "macres"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "cc",
  "eframe",
  "libc",
  "macmon",
  "png",
+ "serde",
+ "serde_json",
  "wgpu",
 ]
 

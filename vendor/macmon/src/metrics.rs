@@ -79,9 +79,31 @@ impl PowerSources {
 
 // MARK: Structs
 
+/// A full HID scan allocates a client. Back off only when a missing SMC
+/// channel also misses twice on HID. Never cache a temperature reading.
+#[derive(Default)]
+struct HidRetry {
+  missed: bool,
+  after: Option<Instant>,
+}
+
+impl HidRetry {
+  fn due(&self, now: Instant) -> bool {
+    self.after.is_none_or(|t| now >= t)
+  }
+
+  fn observe(&mut self, now: Instant, available: bool) {
+    self.after = (self.missed && !available).then(|| now + Duration::from_secs(30));
+    self.missed = !available;
+  }
+}
+
 /// Average hardware temperatures.
 #[derive(Debug, Default, Serialize)]
 pub struct TempMetrics {
+  /// MacRes: provider for the current CPU reading.
+  #[serde(skip)]
+  pub cpu_source: Option<&'static str>,
   /// Average CPU temperature in Celsius, or None when unavailable.
   pub cpu_temp_avg: Option<f32>,
   /// Average GPU temperature in Celsius, or None when unavailable.
@@ -186,6 +208,9 @@ pub struct Metrics {
   /// MacRes: raw system reading before the chip subtotal floor.
   #[serde(skip)]
   pub system_meter: Option<f32>,
+  /// MacRes: SMC key used for this reading.
+  #[serde(skip)]
+  pub system_key: Option<&'static str>,
   /// Temperature metrics.
   pub temp: TempMetrics,
   /// Memory and swap metrics.
@@ -676,6 +701,7 @@ pub struct Sampler {
   bytes: Option<ByteCounters>,
   sampled_at: Option<Instant>,
   hid: IOHIDSensors,
+  hid_retry: [HidRetry; 2],
   smc: Option<SMC>,
   smc_cpu_keys: Vec<String>,
   smc_gpu_keys: Vec<String>,
@@ -725,6 +751,7 @@ impl Sampler {
       bytes: None,
       sampled_at: None,
       hid,
+      hid_retry: Default::default(),
       smc: smc_sensors.smc,
       smc_cpu_keys: smc_sensors.cpu_keys,
       smc_gpu_keys: smc_sensors.gpu_keys,
@@ -766,7 +793,7 @@ impl Sampler {
     let cpu_temp_avg = temperature_average(&cpu_metrics);
     let gpu_temp_avg = temperature_average(&gpu_metrics);
 
-    Ok(TempMetrics { cpu_temp_avg, gpu_temp_avg })
+    Ok(TempMetrics { cpu_temp_avg, gpu_temp_avg, ..Default::default() })
   }
 
   fn get_temp_hid(&mut self) -> WithError<TempMetrics> {
@@ -792,16 +819,36 @@ impl Sampler {
     let cpu_temp_avg = temperature_average(&cpu_values);
     let gpu_temp_avg = temperature_average(&gpu_values);
 
-    Ok(TempMetrics { cpu_temp_avg, gpu_temp_avg })
+    Ok(TempMetrics { cpu_temp_avg, gpu_temp_avg, ..Default::default() })
   }
 
   fn get_temp(&mut self) -> WithError<TempMetrics> {
-    // HID for M1, SMC for M2/M3
-    // UPD: Looks like HID/SMC related to OS version, not to the chip (SMC available from macOS 14)
-    match !self.smc_cpu_keys.is_empty() {
-      true => self.get_temp_smc(),
-      false => self.get_temp_hid(),
+    let mut temp = if self.smc_cpu_keys.is_empty() && self.smc_gpu_keys.is_empty() {
+      TempMetrics::default()
+    } else {
+      self.get_temp_smc().unwrap_or_default()
+    };
+    temp.cpu_source = temp.cpu_temp_avg.map(|_| "Apple SMC");
+    let now = Instant::now();
+    let cpu = temp.cpu_temp_avg.is_none() && self.hid_retry[0].due(now);
+    let gpu = temp.gpu_temp_avg.is_none() && self.hid_retry[1].due(now);
+    if cpu || gpu {
+      let hid = self.get_temp_hid().unwrap_or_default();
+      if temp.cpu_temp_avg.is_none() {
+        temp.cpu_temp_avg = hid.cpu_temp_avg;
+        temp.cpu_source = temp.cpu_temp_avg.map(|_| "Apple HID");
+        if cpu || hid.cpu_temp_avg.is_some() {
+          self.hid_retry[0].observe(now, hid.cpu_temp_avg.is_some());
+        }
+      }
+      if temp.gpu_temp_avg.is_none() {
+        temp.gpu_temp_avg = hid.gpu_temp_avg;
+        if gpu || hid.gpu_temp_avg.is_some() {
+          self.hid_retry[1].observe(now, hid.gpu_temp_avg.is_some());
+        }
+      }
     }
+    Ok(temp)
   }
 
   fn get_fans(&mut self) -> Vec<FanMetric> {
@@ -1020,7 +1067,8 @@ impl Sampler {
     // store the new baselines first, so an error below doesn't lose them
     let cur_ticks = self.use_cpu_ticks.then(cpu_load_ticks).flatten();
     let ticks = std::mem::replace(&mut self.cpu_ticks, cur_ticks);
-    let sys = self.smc.as_mut().and_then(|x| fallback::sys_power(x, self.battery));
+    let system = self.smc.as_mut().and_then(|x| fallback::sys_power(x, self.battery));
+    let sys = system.map(|(_, watts)| watts);
     let mut rs = match self.ior.as_mut() {
       Some(ior) => {
         let (sample, elapsed) = ior.get_sample_now()?;
@@ -1038,6 +1086,7 @@ impl Sampler {
     let mut rs = aggregate_ioreport_metrics(rs, &self.soc);
 
     rs.memory = Self::memory_now()?;
+    rs.system_key = system.map(|(key, _)| key);
     rs.temp = self.get_temp()?;
     rs.fans = self.get_fans();
 
@@ -1228,6 +1277,7 @@ mod tests {
       bytes: None,
       sampled_at: None,
       hid: IOHIDSensors::new().unwrap(),
+      hid_retry: Default::default(),
       smc: None,
       smc_cpu_keys: vec![],
       smc_gpu_keys: vec![],
@@ -1352,8 +1402,24 @@ mod tests {
   }
 
   #[test]
+  fn missing_hid_channel_backs_off_until_retry_or_a_valid_reading() {
+    let mut retry = super::HidRetry::default();
+    let t = Instant::now();
+    assert!(retry.due(t));
+    retry.observe(t, false);
+    assert!(retry.due(t));
+    retry.observe(t, false);
+    assert!(!retry.due(t + Duration::from_secs(29)));
+    assert!(retry.due(t + Duration::from_secs(30)));
+    retry.observe(t + Duration::from_secs(30), false);
+    assert!(!retry.due(t + Duration::from_secs(31)));
+    retry.observe(t + Duration::from_secs(31), true);
+    assert!(retry.due(t + Duration::from_secs(32)));
+  }
+
+  #[test]
   fn unavailable_temperature_is_json_null() {
-    let metrics = TempMetrics { cpu_temp_avg: Some(45.0), gpu_temp_avg: None };
+    let metrics = TempMetrics { cpu_temp_avg: Some(45.0), ..Default::default() };
     let value = serde_json::to_value(metrics).unwrap();
     assert_eq!(value["cpu_temp_avg"], 45.0);
     assert!(value["gpu_temp_avg"].is_null());

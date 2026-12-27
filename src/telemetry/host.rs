@@ -5,7 +5,7 @@ pub struct HostSample {
     /// False until two complete processor snapshots bracket an interval.
     pub cpu_valid: bool,
     pub cpu_pct: f32,
-    /// One entry per logical processor in processor group / CPU order.
+    /// One entry per core, in tier order when macmon is available.
     pub cores: Vec<f32>,
     pub core_labels: Vec<String>,
     pub core_clocks: Vec<u32>,
@@ -21,6 +21,56 @@ pub struct HostSample {
     /// Names, PIDs, memory and thread counts are available even at baseline.
     pub processes_valid: bool,
     pub processes: Vec<ProcessSample>,
+}
+
+impl HostSample {
+    pub fn tier(&self, i: usize) -> Option<u8> {
+        self.core_labels
+            .get(i)?
+            .as_bytes()
+            .first()
+            .copied()
+            .filter(u8::is_ascii_alphabetic)
+    }
+
+    /// Keep a core tier together. Split larger groups across adjacent
+    /// columns and fall back to a balanced grid with Mach-only samples.
+    pub fn core_columns(&self) -> Vec<usize> {
+        let n = self.cores.len();
+        let mut tiers = vec![0];
+        for i in 1..n {
+            if self.tier(i) != self.tier(i - 1) {
+                tiers.push(i);
+            }
+        }
+        if !(2..=4).contains(&tiers.len()) || self.core_labels.len() != n {
+            let rows = n.div_ceil(if n > 12 { 4 } else { 2 }).max(1);
+            return (0..n).step_by(rows).map(|i| (n - i).min(rows)).collect();
+        }
+        tiers.push(n);
+        let mut max_rows = n.div_ceil(4).max(6);
+        while tiers
+            .windows(2)
+            .map(|v| (v[1] - v[0]).div_ceil(max_rows))
+            .sum::<usize>()
+            > 4
+        {
+            max_rows += 1;
+        }
+        let mut counts = Vec::with_capacity(4);
+        for v in tiers.windows(2) {
+            let count = v[1] - v[0];
+            let columns = count.div_ceil(max_rows);
+            counts.extend((0..columns).map(|i| count / columns + usize::from(i < count % columns)));
+        }
+        counts
+    }
+
+    pub fn core_label(&self, i: usize) -> String {
+        self.core_labels
+            .get(i)
+            .map_or_else(|| format!("Core {i:02}"), |label| format!("Core {label}"))
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -106,4 +156,29 @@ pub struct ProcessSample {
     pub threads: u32,
     /// Unix microseconds, paired with PID to identify a process instance.
     pub started: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn cpu_columns_follow_available_tiers_and_fit_four_across() {
+        for (groups, columns) in [
+            (vec![6, 4], vec![6, 4]),
+            (vec![4, 8], vec![4, 4, 4]),
+            (vec![4, 6, 6], vec![4, 6, 6]),
+            (vec![8, 24], vec![8, 8, 8, 8]),
+        ] {
+            let mut host = HostSample::default();
+            for (name, n) in ["E", "P", "S"].into_iter().zip(groups) {
+                for i in 0..n {
+                    host.core_labels.push(format!("{name}{i}"));
+                    host.cores.push(0.);
+                }
+            }
+            assert_eq!(host.core_columns(), columns);
+            host.core_labels.clear();
+            assert_eq!(host.core_columns().iter().sum::<usize>(), host.cores.len());
+        }
+    }
 }

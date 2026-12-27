@@ -150,6 +150,14 @@ mod tests {
         );
     }
     #[test]
+    fn every_graph_range_is_saved_independently_of_byte() {
+        for seconds in WINDOWS {
+            let prefs = Preferences::parse(&format!("history_s={seconds}\n"));
+            assert_eq!(prefs.history, seconds);
+            assert_eq!(prefs.lookback, Preferences::default().lookback);
+        }
+    }
+    #[test]
     fn unrelated_changes_preserve_system_motion_and_explicit_overrides() {
         for motion in [None, Some(false), Some(true)] {
             let settings = Preferences {

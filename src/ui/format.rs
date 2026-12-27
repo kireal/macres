@@ -94,8 +94,12 @@ pub fn duration(t: u64) -> String {
     }
 }
 pub fn span(sec: u64) -> String {
-    if sec >= 60 && sec.is_multiple_of(60) {
+    if sec >= 3600 && sec.is_multiple_of(3600) {
+        format!("{}h", sec / 3600)
+    } else if sec >= 60 && sec.is_multiple_of(60) {
         format!("{}m", sec / 60)
+    } else if sec >= 60 {
+        format!("{}m {:02}s", sec / 60, sec % 60)
     } else {
         format!("{sec}s")
     }
@@ -112,6 +116,7 @@ pub fn metric(kind: Metric, v: Option<f32>) -> String {
         Metric::Cpu | Metric::Gpu(_) | Metric::Memory | Metric::Pressure | Metric::Vram(_) => {
             percent(v)
         }
+        Metric::CpuTemp => temp(v),
         Metric::Power(_) | Metric::CpuPower | Metric::GpuPower => watts(v),
         _ => v.map_or_else(|| DASH.into(), |v| rate(v as u64)),
     }
@@ -126,7 +131,13 @@ mod tests {
         assert_eq!(rate_parts(1536), ("1.50".into(), "KiB/s"));
         assert_eq!(sized(2048), "2.0 KiB");
         assert_eq!(metric(Metric::Vram((0, 0)), None), DASH);
+        assert_eq!(metric(Metric::CpuTemp, Some(64.9)), "65°C");
+        assert_eq!(metric(Metric::CpuTemp, None), DASH);
         assert_eq!(percent(Some(0.0)), "0.0%");
         assert_eq!(span(900), "15m");
+        assert_eq!(span(1800), "30m");
+        assert_eq!(span(1803), "30m 03s");
+        assert_eq!(span(3599), "59m 59s");
+        assert_eq!(span(3600), "1h");
     }
 }

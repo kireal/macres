@@ -6,13 +6,15 @@ MacRes measures elapsed time between readings. The interval selector sets a targ
 
 ## The six panels
 
-**CPU** shows the average fraction of time each core was active. Each core has equal weight. The labels follow the tiers reported by the chip. The clock in the overview is the fastest reported tier average. Core tooltips give active frequencies when available. If hardware residency counters are missing, MacRes computes busy time from the user, system, nice and idle ticks provided by Mach.
+**CPU** shows the average fraction of time each core was active. Each core has equal weight. The labels follow the tiers reported by the chip. The clock in the overview is the fastest reported tier average. A fixed readout shows the core label, load and active frequency when available. If hardware residency counters are missing, MacRes computes busy time from the user, system, nice and idle ticks provided by Mach.
+
+**CPU temperature** uses macmon’s average of valid CPU readings from Apple SMC or, when unavailable, HID. MacRes names the provider below the charts. A temporary gap leaves the sample blank. A different provider must supply two consecutive readings before replacing the original one. If a missing SMC channel also has two missing HID readings, the sampler waits 30 seconds before requesting another scan for that channel. The detail chart and its statistics use the most recent provider, so a change of source cannot create a false jump.
 
 **GPU** uses the Apple graphics driver's device utilization percentage. The detail view also shows renderer load, tiler load and the time spent in active frequency states. The GPU can be awake between jobs. On systems missing the device counter, the chart uses active state time. GPU memory is part of the Mac's unified RAM. The GPU can reserve more than it is actively using.
 
 **Memory** combines active, inactive, wired, speculative and compressed pages, then subtracts purgeable and external pages using macmon's formula. The pressure status comes from the kernel's normal, warning or critical flag. The pressure trace uses the percentage reported through the separate memory level counter. Swap usage can stay high after an app closes.
 
-**Power** prefers the SMC system reading. If that meter is unavailable, the panel names the available components it covers. CPU, GPU, Neural Engine, DRAM and display counters depend on the model and macOS version. Different meters can sample at slightly different moments. Adding component watts to the system total would count them twice. Fanless Macs have no fan readings. Battery status and cycle count appear when available.
+**Power** prefers the raw SMC system reading. MacRes shows the selected key, usually PSTR. Desktops can also expose PDTR or PD0R. The reading can differ from power measured at the outlet. A meter change requires two consecutive observations. If that meter is unavailable, the panel names the available components it covers. CPU, GPU, Neural Engine, DRAM and display counters depend on the model and macOS version. Different meters can sample at slightly different moments. Adding component watts to the system total would count them twice. Fanless Macs have no fan readings. Battery status and cycle count appear when available.
 
 **Network** sums receive and send rates over active Ethernet-type interfaces with recorded traffic, including Wi-Fi. It omits loopback, tunnel interfaces and vmenet devices. The link speed, where shown, is the interface's reported capacity. The process table shows combined traffic from the system's `nettop` tool. Socket traffic and interface totals can differ.
 
@@ -31,11 +33,26 @@ MacRes reads process IDs, start times and short names from the kernel. It uses l
 
 See the [process filters and examples](Guide.md#find-a-process) to combine name, PID, memory, CPU time and throughput conditions.
 
+## Containers
+
+The [reader](../src/containers/docker.rs) tries local Unix sockets only while the Containers view is active. It checks `~/.orbstack/run/docker.sock`, `~/.docker/run/docker.sock`, `~/.colima/default/docker.sock` and `/var/run/docker.sock`. It identifies duplicate sockets by device and inode and duplicate rows by full container ID. It ignores remote contexts and environment overrides such as `DOCKER_HOST`.
+
+MacRes uses the Docker Engine’s container list and [one-shot statistics](https://github.com/moby/moby/blob/v27.5.1/api/swagger.yaml#L7523-L7535). The first refresh follows a baseline by about a second when cumulative counters are available. Later checks run about five seconds after each completed snapshot, independently of the host sampler. The first 256 containers per engine can appear. Slow responses or missing engine permissions can leave some counters blank.
+
+- **CPU** uses the change in cumulative CPU time over the elapsed interval for each container. 100% means one virtual CPU. Compare this with **Processes**, where 100% means the full Mac.
+- **Memory** follows [Docker’s cache adjustment](https://docs.docker.com/reference/cli/docker/container/stats/). The limit comes from the engine and can reflect the virtual machine’s capacity.
+- **Read** and **Write** are changes in cumulative block I/O counters. Storage inside a Linux VM can be cached or combined before the Mac sees physical disk activity. If the engine omits a direction, the column shows a dash.
+- **PIDs** counts tasks, including threads. These IDs belong to the engine’s environment.
+
+If the initial API version is rejected, MacRes asks that engine for its supported version. The local Engine API can include command lines, labels and mount details in its list response. MacRes extracts only the ID, names, image and status for display, plus resource counters from the stats endpoint. The rest of each response is discarded. It never requests logs, executes container commands or sends management actions. Only the open view keeps the current snapshot and the baseline for rates. The host journal has no container history.
+
 ## Byte and privacy
 
 Byte summarizes up to one hour of local measurements. It can identify spikes, sustained activity, leading processes, memory changes and energy use. The energy figure integrates watts over the observed time in watt-hours. A reading includes its coverage and power scope. Measurements from incompatible power scopes stay separate. A process leading at a peak is a clue to investigate, and other processes can contribute too.
 
-The app keeps the sample history and Byte questions in memory. It requests no account credentials and sends no measurements to a server. It uses executable paths for names and app icons, without collecting command-line arguments or environments. The preferences file only holds display and sampling choices. The optional snapshot command writes a PNG at the path you supply. Use `--private` to replace process names, process IDs and selected device labels. Review the remaining hardware and activity details before sharing.
+[App Patterns](Guide.md#app-patterns) tracks live processes by PID and start time. It checks for increasing CPU and RAM use, sustained CPU or GPU activity, repeated CPU bursts, heavy writes and network transfers. Quitting a process removes it from the tracker on the next complete samples. The host journal can still name a past leader.
+
+The app keeps the sample history and Byte questions in memory. It requests no account credentials and sends no measurements to a server. It uses executable paths for names and app icons, without requesting process command lines or environments. The preferences file only holds display and sampling choices. The optional snapshot command writes a PNG at the path you supply. Use `--private` to replace process names, process IDs, container identifiers and selected device labels. This mode omits App Patterns. Review the remaining hardware and activity details before sharing.
 
 ## Sources
 

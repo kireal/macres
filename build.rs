@@ -15,6 +15,8 @@ fn main() {
         .file("native/mac.m")
         .flag("-fobjc-arc")
         .compile("macres");
+    cc::Build::new().file("native/docker.c").compile("docker");
+    println!("cargo:rustc-link-lib=curl");
     for fw in ["AppKit", "CoreGraphics", "IOKit", "Foundation"] {
         println!("cargo:rustc-link-lib=framework={fw}");
     }

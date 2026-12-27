@@ -34,4 +34,4 @@ The smoke test verifies the archives, deployment target, linked libraries and co
 
 Keep the versions in `Cargo.toml`, `Cargo.lock` and `native/Info.plist` in sync. Increment the bundle build number for each release. Test a local build with `./build.sh --check --dmg` and `./scripts/smoke.sh` on a physical Mac.
 
-Push a stable tag matching the package version, such as `v0.1.0`, from a reviewed commit on `main`. The tagged workflow verifies the release files and publishes the disk image, portable ZIP, source ZIP and SHA-256 checksums. Only the tag publication job has write access. A local build can use a signing certificate by setting `SIGN_IDENTITY`. Notarization is a separate step.
+Push a stable tag matching the package version, such as `v0.3.0`, from a reviewed commit on `main`. The tagged workflow verifies the release files and publishes the disk image, portable ZIP, source ZIP and SHA-256 checksums. Only the tag publication job has write access. A local build can use a signing certificate by setting `SIGN_IDENTITY`. Notarization is a separate step.

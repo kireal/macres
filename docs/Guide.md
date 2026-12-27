@@ -24,9 +24,11 @@ For the portable ZIP, use `shasum -a 256 MacRes-apple-silicon.zip`. Compare the 
 
 ## Read a chart
 
-Click a panel or press a number from `1` to `6`. Choose **30s**, **1m**, **5m** or **15m** to change the graph history. Hover over a trace to read the value at that time. Detail panels show current, minimum, average and peak readings. Press `Esc` to return.
+Hover over a graph to see the value at the pointer. The readout stays in one place as you move. Click a panel or press a number from `1` to `6`. In the detail view, move or drag across the chart to add a sample column beside the current, minimum, average and peak readings. The time above that column tells you how far back you’re looking. Press `Esc` to return.
 
-- **CPU** shows per-core activity and temperature. Hover over a core to see its active frequency when available. E, P and S label efficiency, performance and super cores when the Mac reports these tiers.
+Choose **30s**, **1m**, **5m**, **15m**, **30m** or **1h** below the dashboard, inside a panel or in Settings. Until the range fills up, the footer shows how much history is available. The graph range and Byte’s lookback period are independent.
+
+- **CPU** shows a strip of core meters just above Power. Hover for the load on one core. In the detail view, hover over a core for its active clock when available. E, P and S indicate efficiency, performance and super cores. When the Mac reports temperature, the panel adds a gold graph in degrees Celsius. The two graphs share the sample column. One missed reading leaves a gap. A second hides the temperature graph.
 - **GPU** shows graphics activity, clocks and memory. GPU memory comes from the same unified RAM as app memory. The panel separates GPU device load from time spent in active frequency states.
 - **Memory** shows pressure, wired and compressed memory, and swap.
 - **Power** shows available meters, fans and battery readings. The label beside the main number shows its scope. Fanless Macs have no fan reading.
@@ -56,13 +58,46 @@ Use `⌘F` or `/`. Search by name or PID, or combine conditions with spaces. Eve
 
 Press `G` to group executables with the same name. Press `W` to cycle the estimated power column. CPU percentages use total machine capacity. On a ten-core Mac, one completely busy core accounts for 10%. GPU clients can overlap, and process percentages can differ from the device total. macOS may restrict counters for protected tasks.
 
+## Containers
+
+Press `C` to switch between Processes and Containers or `⌘8` to open Containers directly. MacRes looks for a running local Docker engine using the usual sockets for OrbStack, Docker Desktop and Colima’s default profile. No Docker CLI is required. MacRes never starts an engine or changes a container.
+
+Use `⌘F` or `/` to filter by container name, image, engine or the beginning of an ID. Click a heading to sort within each engine. Hover over a row for its full ID, memory limit and available counters. Use the arrow keys and Return to keep its details open. Press `F` to expand the list. The process filter and sort order are preserved when you switch back.
+
+CPU uses **100% per virtual CPU**. A container using two cores can show 200%. Memory excludes inactive file cache when the engine reports it. Disk columns show block reads and writes per second. **PIDs** counts tasks, which can include threads. CPU and disk rates need two samples. A dash marks an unavailable or warming counter. If only some containers return stats, the engine heading shows how many were measured.
+
+![MacRes showing five example containers in OrbStack and Byte identifying the CPU leader](Containers.png)
+
+*This example uses simulated container names and readings.*
+
+Keep the view open and try `Container CPU`, `OrbStack RAM` or `Docker disk writes` in Byte. Byte uses the latest snapshot, with a separate answer for each engine. Pausing freezes it. Leaving the view clears it. See [container data and limits](Measurements.md#containers).
+
 ## Ask Byte
 
-Press `⌘B` to ask a question. Try “What happened in the last 30 minutes?”, “Who was writing to disk?”, “RAM change”, “Energy 1h” or “GPU temperature”. Click **Recap**, **Spikes**, **Top apps**, a highlighted event or a summary reading for more detail. Type `help` for examples.
+Press `⌘B` to ask a question. Try “What happened in the last 30 minutes?”, “Who was writing to disk?”, “RAM change”, “Energy 1h” or “GPU temperature”. Click **Recap**, **I/O bursts**, **Top apps**, a highlighted event or a summary reading for more detail. Type `help` for examples.
 
 Byte uses the selected **15 minutes**, **30 minutes** or **1 hour** of local activity. The coverage line shows the observed duration. History begins when you open MacRes. Averages, traffic and energy use elapsed time and exclude pauses and long gaps. **Top apps** counts how long a process led the CPU or GPU readings. That can differ from its total CPU time. A process leading during a spike is a useful place to investigate.
 
-Byte uses local rules without an account or network service. History and questions stay in memory and disappear on exit.
+Byte uses local rules without an account or network service. History and questions stay in memory and disappear on exit. A disk leader’s total counts only the intervals it led. An asterisk marks incomplete coverage.
+
+Move the pointer across Byte’s desk, hover over the mug or plant, or click Byte to say hello. A selected answer stays on its topic when Byte waves. Click the bubble to return to automatic observations. Set smooth updates to Off if you prefer a still desk.
+
+### App patterns
+
+Press `⌘9` or open **App Patterns** in Byte. Choose **15 min**, **30 min** or **1 hour**. Click a row to see what changed for that process and its PID. Click the tab again to cycle through findings. **Highlights** returns to the whole Mac. Individual process details also show a pattern when one is available.
+
+| Ask Byte | What Byte looks for |
+| --- | --- |
+| `Which apps are growing?` | A steady rise in CPU or memory use across at least three minutes |
+| `CPU bursts 30m` | Repeated spikes separated by quieter periods |
+| `Who is using a lot of RAM?` | High recent memory use |
+| `Sustained GPU load` | GPU queue activity over at least a minute |
+| `Heavy disk writes` or `Bandwidth hogs` | Measured writes or combined network traffic |
+| `CPU for Final Cut Pro` or `PID 1234` | Patterns for a named executable or one process instance |
+
+Use the name from Processes. Names with spaces work. Add a PID to distinguish helpers with the same name. A specific question can find results beyond the short list. Repeat a question to cycle through matches. The selected finding follows its process when rankings change. Rising RAM use can reflect a cache or a larger workload. It does not prove a memory leak.
+
+Byte checks about every ten seconds. Some findings can appear after 15–30 seconds. Sustained activity and bursts need at least a minute. A pause breaks a trend. The overview shows up to twelve findings across different apps and metrics. **Partial list** means the 2,048-process tracking limit was reached during the selected window. [How Byte detects patterns](Sources.md#app-patterns).
 
 ## Controls
 
@@ -71,12 +106,14 @@ Byte uses local rules without an account or network service. History and questio
 | Space or Command-P | Pause or resume sampling |
 | 1–6 or Command-1–6 | CPU, GPU, memory, power, network or disk |
 | Command-0 / Command-7 | Dashboard / full process list |
+| C / Command-8 | Switch lists / open Containers |
+| Command-9 | Open App Patterns |
 | B / Command-B | Toggle Byte / ask a question |
 | F / G | Toggle full list / group by name |
 | S / R | Cycle sort key / reverse order |
 | W | Cycle estimated CPU, GPU and combined watts |
-| Up, Down, Return | Select and open a process |
-| / or Command-F | Filter processes |
+| Up, Down, Return | Select a process or inspect a container |
+| / or Command-F | Filter the active list |
 | P / Control-Command-F | Always on top / full screen |
 | Command-comma or F1 | Settings, shortcuts and license notices |
 | Escape | Close a panel, clear a search or leave the full list |
@@ -101,8 +138,8 @@ app=/Applications/MacRes.app/Contents/MacOS/MacRes
 
 Adjust the path if you installed the app in your own Applications folder. For a local build, set `app=dist/MacRes.app/Contents/MacOS/MacRes`.
 
-- `--view` accepts `dashboard`, `byte`, `processes`, `cpu`, `gpu`, `memory`, `power`, `network`, `disk`, `settings` and `licenses`.
+- `--view` accepts `dashboard`, `byte`, `patterns`, `processes`, `containers`, `cpu`, `gpu`, `memory`, `power`, `network`, `disk`, `settings` and `licenses`.
 - `--size WIDTHxHEIGHT` uses logical points. PNGs use the display’s backing resolution.
 - `--still` disables motion. `--counters-only` skips optional Apple silicon sensors for that session.
 - `--snapshot PATH` saves a PNG and closes the window. `--after` accepts 1–900 seconds and defaults to 10.
-- `--private` masks process names, PIDs and selected hardware identifiers in snapshots. Inspect the image before sharing. Capacities, uptime, CPU layout and activity can still be visible.
+- `--private` masks process names, PIDs, container and engine identifiers, image names, status messages and selected hardware labels in snapshots. It omits App Patterns. Inspect the image before sharing. Capacities, uptime, CPU layout and activity can still be visible.

@@ -331,8 +331,10 @@ void mr_menu(void (*dispatch)(uint32_t)) {
         for (NSInteger i = 1; i <= 6; i++)
             [view addItem:action(names[i-1], [@(i) stringValue], i)];
         [view addItem:NSMenuItem.separatorItem];
-        [view addItem:action(@"Find Process…", @"f", 7)];
+        [view addItem:action(@"Filter List…", @"f", 7)];
         [view addItem:action(@"Full Process List", @"7", 8)];
+        [view addItem:action(@"Containers", @"8", 13)];
+        [view addItem:action(@"App Patterns", @"9", 14)];
         [view addItem:action(@"Ask Byte…", @"b", 9)];
         [view addItem:NSMenuItem.separatorItem];
         [view addItem:action(@"Pause or Resume Sampling", @"p", 11)];

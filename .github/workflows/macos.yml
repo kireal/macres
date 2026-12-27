@@ -113,9 +113,15 @@ jobs:
 
           Download **MacRes-apple-silicon.dmg**, open it and drag **MacRes** to **Applications**. The portable ZIP contains the same app. MacRes uses Metal and includes its hardware sampler. No separate monitoring tools or administrator access are required to run it.
 
-          - Click any of the six panels for details. Use **Command-F** to filter processes.
-          - Press **Command-B** to ask Byte what happened. History stays in memory for up to one hour.
-          - Use **Command-comma** to adjust sampling and motion. Sensor availability depends on your Mac. Per-process watts are estimates.
+          **New in this release**
+
+          - Follow up to one hour on wider charts. Move across a graph to compare an earlier sample with the latest reading.
+          - Inspect individual core loads above Power. Press **1** for clocks and a separate CPU temperature chart when your Mac reports it.
+          - Press **Command-9** to explore Byte’s App Patterns. Look for rising memory use, repeated bursts and sustained load. Try **CPU for Final Cut Pro** or a PID.
+          - Press **C** for a read-only view of local Docker containers from OrbStack, Docker Desktop or Colima. Use **Command-F** to filter either list.
+          - Click Byte to say hello. Click the speech bubble to resume automatic observations.
+
+          [Read the guide](https://github.com/kireal/macres/blob/main/docs/Guide.md) for shortcuts, data sources and privacy. History stays in memory. Sensor availability depends on your Mac. Per-process watts are estimates.
 
           This build is ad hoc signed and has no Apple notarization. macOS may show a warning. [Check your download](https://github.com/kireal/macres/blob/main/docs/Guide.md#check-your-download) and confirm you trust the source before opening it.
 

@@ -20,7 +20,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use crate::{history::History, insights::Journal};
+use crate::{history::History, insights::Journal, patterns};
 use eframe::egui;
 use gpu::{GpuAdapter, GpuSample};
 use host::HostSample;
@@ -112,6 +112,7 @@ pub struct Inbox {
     pub latest: Option<Update>,
     pub history: History,
     pub journal: Journal,
+    pub patterns: Option<patterns::Reports>,
 }
 
 impl Inbox {
@@ -131,13 +132,13 @@ impl Inbox {
 /// Use a sleep-inclusive timeline for charts and Byte. The UI's repaint and
 /// animation times remain on the same Instant clock as eframe.
 #[derive(Clone, Copy)]
-struct Clock {
+pub(crate) struct Clock {
     at: Instant,
     continuous: Duration,
 }
 
 impl Clock {
-    fn now() -> Self {
+    pub(crate) fn now() -> Self {
         unsafe extern "C" {
             fn mr_continuous_ns() -> u64;
         }
@@ -153,10 +154,17 @@ impl Clock {
         origin.at + self.continuous.saturating_sub(origin.continuous)
     }
 
+    pub(crate) fn slept_since(self, prior: Self) -> bool {
+        self.continuous.saturating_sub(prior.continuous)
+            > self.at.saturating_duration_since(prior.at) + Duration::from_millis(300)
+    }
+
     fn interrupted_since(self, prior: Self) -> bool {
-        let elapsed = self.continuous.saturating_sub(prior.continuous);
-        elapsed.as_secs_f32() > crate::history::MAX_INTERVAL
-            || elapsed > self.at.saturating_duration_since(prior.at) + Duration::from_millis(300)
+        self.continuous
+            .saturating_sub(prior.continuous)
+            .as_secs_f32()
+            > crate::history::MAX_INTERVAL
+            || self.slept_since(prior)
     }
 }
 
@@ -216,6 +224,7 @@ impl Monitor {
         mut schedule: Schedule,
     ) {
         let mut sampler = Sampler::new();
+        let mut tracker = patterns::Tracker::default();
         let mut primed = false;
         let origin = Clock::now();
         let mut prior = origin;
@@ -239,7 +248,17 @@ impl Monitor {
                     time: SystemTime::now(),
                     ready,
                 };
-                inbox.lock().unwrap().publish(end.stamp(origin), update);
+                // Track every sample, including while the window is hidden.
+                // Rank at a reading pace, outside the UI's critical section.
+                let stamp = end.stamp(origin);
+                let reports = tracker.update(stamp, &update.data, ready);
+                {
+                    let mut inbox = inbox.lock().unwrap();
+                    if reports.is_some() {
+                        inbox.patterns = reports;
+                    }
+                    inbox.publish(stamp, update);
+                }
                 ctx.request_repaint();
                 if interrupted {
                     sampler.pause();
@@ -348,6 +367,8 @@ mod tests {
         let wake = clock(6, 4206);
         assert!(!last.interrupted_since(origin));
         assert!(wake.interrupted_since(last));
+        assert!(wake.slept_since(last));
+        assert!(!clock(15, 4215).slept_since(wake));
         assert_eq!(
             wake.stamp(origin) - last.stamp(origin),
             Duration::from_secs(3601)

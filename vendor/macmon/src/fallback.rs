@@ -93,9 +93,12 @@ fn total_power(watts: impl IntoIterator<Item = Option<f32>>) -> Option<f32> {
 
 /// System power: `PSTR`, on a Mac without a battery then `PDTR` and `PD0R` (Mac Studio reads 0
 /// from the first two), the first above 0, else the first reading.
-pub(crate) fn sys_power(smc: &mut SMC, battery: bool) -> Option<f32> {
+pub(crate) fn sys_power(smc: &mut SMC, battery: bool) -> Option<(&'static str, f32)> {
   let keys = if battery { &["PSTR"][..] } else { &["PSTR", "PDTR", "PD0R"] };
-  first_positive(keys.iter().filter_map(|x| smc.read_float_val(x).ok()))
+  keys.iter().find_map(|&key| {
+    let watts = smc.read_float_val(key).ok()?;
+    (watts.is_finite() && watts > 0.0).then_some((key, watts))
+  })
 }
 
 /// DRAM power: the sum of the per-die `keys`, see `total_power`.

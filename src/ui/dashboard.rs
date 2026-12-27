@@ -1,5 +1,5 @@
 use super::{
-    chart::{Trace, graph},
+    chart::{Trace, graph, inspect_pointer},
     format as fmt,
     glyph::Glyph,
     style::*,
@@ -111,7 +111,7 @@ impl Dashboard<'_> {
         }
     }
 
-    /// The first row reserves extra width for btop-style logical CPU meters.
+    /// Keep CPU and power aligned across the two rows.
     pub fn show(&self, ui: &Ui, r: Rect, top_height: f32, gap: f32) -> Option<Instrument> {
         let width = r.width() - 2.0 * gap;
         let cpu = (width * 0.4375).round();
@@ -159,8 +159,63 @@ impl Dashboard<'_> {
         let inner = r.shrink(margin);
         let top = r.top() + if r.height() < 145.0 { 20.0 } else { 25.0 };
         let x = inner.left();
-        glyph.paint(&p, pos2(x + 11.0, top), 24.0, accent);
-        let header = left(&p, x + 32.0, top, title, pixel(25.0), BRIGHT);
+        let bottom = matches!(
+            kind,
+            Instrument::Power | Instrument::Network | Instrument::Disk
+        );
+        let small = bottom && r.width() < 300.;
+        let mark = if bottom && hovered {
+            Glyph::Expand
+        } else {
+            glyph
+        };
+        mark.paint(
+            &p,
+            pos2(x + 11.0, top),
+            if bottom && hovered { 15. } else { 24. },
+            accent,
+        );
+        let header = left(
+            &p,
+            x + if small { 28. } else { 32. },
+            top,
+            title,
+            pixel(if small { 22. } else { 25. }),
+            BRIGHT,
+        );
+        let body = Rect::from_min_max(
+            pos2(inner.left(), top + 18.0),
+            pos2(inner.right(), r.bottom() - 13.0),
+        );
+        if bottom {
+            // Meter values occupy the title row. Keep the charts aligned at
+            // both edges, independent of the current units or digit count.
+            let row = Rect::from_min_max(
+                pos2(header.right() + if small { 5. } else { 10. }, top - 17.),
+                pos2(inner.right(), top + 17.),
+            );
+            let plot = body.shrink2(vec2(0., 3.));
+            if kind == Instrument::Power {
+                self.power(ui, row, plot);
+            } else {
+                self.transfer(ui, row, plot, kind);
+            }
+            let clicked = response.clicked();
+            if hovered && ui.rect_contains_pointer(r.with_max_y(body.top())) {
+                let source = self.subtitle(kind);
+                let subtitle = match kind {
+                    Instrument::Network => "Download / upload",
+                    Instrument::Disk => "Disk read / write",
+                    _ => "Power sources",
+                };
+                response.on_hover_text(if source.is_empty() {
+                    subtitle.into()
+                } else {
+                    format!("{subtitle}   ·   {source}")
+                });
+            }
+            return clicked;
+        }
         let name = self.subtitle(kind);
         let end = inner.right() - if hovered { 20.0 } else { 0.0 };
         fit(
@@ -179,16 +234,11 @@ impl Dashboard<'_> {
         if hovered {
             Glyph::Expand.paint(&p, pos2(inner.right() - 6.0, top), 11.0, accent);
         }
-        let body = Rect::from_min_max(
-            pos2(inner.left(), top + 18.0),
-            pos2(inner.right(), r.bottom() - 13.0),
-        );
         match kind {
             Instrument::Cpu => self.cpu(ui, body),
             Instrument::Gpu => self.gpu(ui, body),
             Instrument::Memory => self.memory(ui, body),
-            Instrument::Power => self.power(ui, body),
-            Instrument::Disk | Instrument::Network => self.transfer(ui, body, kind),
+            _ => unreachable!(),
         }
         response.clicked()
     }
@@ -196,112 +246,106 @@ impl Dashboard<'_> {
     fn cpu(&self, ui: &Ui, r: Rect) {
         let data = &self.data.host;
         let p = ui.painter();
-        let compact = r.width() < 530.0;
-        let split = (r.width() * if compact { 0.42 } else { 0.415 }).round() + r.left();
-        let x = r.left();
-        let usage = data.cpu_valid.then_some(data.cpu_pct);
-        let h = r.height();
-        let mid = r.top() + if h < 160.0 { 17.0 } else { 23.0 };
-        let num = reading(
+        let compact = r.height() < 160.;
+        let mid = r.top() + if compact { 17. } else { 23. };
+        let end = reading(
             p,
-            x,
+            r.left(),
             mid,
-            usage,
+            data.cpu_valid.then_some(data.cpu_pct),
             "%",
             MINT,
-            if h < 160.0 { 36.0 } else { 46.0 },
+            if compact { 36. } else { 46. },
         );
-        if split - num > 66.0 {
-            right(
+        // Keep the identity and clock in place when 9.9% becomes 100.0%
+        // or the temperature gains a digit.
+        let mut edge = r.right();
+        if let Some(temp) = self.data.power.cpu_temp_c {
+            right(p, edge, mid + 1., fmt::temp(Some(temp)), mono(13.), GOLD);
+            edge -= 55.;
+        }
+        if data.freq_mhz > 0 {
+            right(p, edge, mid + 1., fmt::clock(data.freq_mhz), mono(13.), INK);
+            edge -= 82.;
+        }
+        let count = data.cores.len();
+        if count > 0 {
+            let max_reading = if compact { 90. } else { 115. };
+            let label = if data.topology.is_empty() {
+                format!("{count} cores")
+            } else if edge - r.left() - max_reading > 175. {
+                format!("{count} cores  /  {}", data.topology)
+            } else {
+                data.topology.clone()
+            };
+            fit(
                 p,
-                split - 10.0,
-                mid + 2.0,
-                fmt::clock(data.freq_mhz),
-                mono(if compact { 12.0 } else { 13.5 }),
+                rect(end + 8., mid - 10., edge - end - 8., 22.),
+                &label,
+                sans(13.5),
                 INK,
+                true,
             );
         }
+        // Match the two neighbouring plots. The strip below is a snapshot
+        // of the individual cores, separate from the CPU history.
         let trace = self.trace("CPU", Metric::Cpu, MINT);
         let stats = trace.stats();
-        let summary = h >= 160.0;
-        let graph_top = mid + if h < 160.0 { 20.0 } else { 26.0 };
-        let bottom = r.bottom() - if summary { 48.0 } else { 39.0 };
-        graph(
-            ui,
-            rect(x, graph_top, split - 10.0 - x, bottom - graph_top),
-            &[trace],
-            false,
-            summary,
-        );
+        let graph_top = mid + if compact { 20. } else { 26. };
+        let footer = r.bottom() - if compact { 23. } else { 32. };
+        let plot = r.with_min_y(graph_top).with_max_y(footer - 16.);
+        graph(ui, plot, &[trace], false, !compact);
+
+        let y = footer - 3.;
         if stats.count > 0 {
-            let y = r.bottom() - if summary { 32.0 } else { 23.0 };
-            let font = mono(if compact { 11.0 } else { 12.5 });
-            left(p, x, y, format!("Avg {:.1}%", stats.avg), font.clone(), INK);
+            let font = mono(if compact { 11.5 } else { 12.5 });
             right(
                 p,
-                split - 10.0,
+                r.right(),
                 y,
                 format!("Peak {:.1}%", stats.max),
+                font.clone(),
+                INK,
+            );
+            right(
+                p,
+                r.right() - 99.,
+                y,
+                format!("Avg {:.1}%", stats.avg),
                 font,
                 INK,
             );
         }
-        let height = if summary { 13.0 } else { 8.0 };
-        segmented(
-            p,
-            rect(x, r.bottom() - height, split - x - 10.0, height),
-            self.meter(Metric::Cpu, usage),
-            MINT,
-            8.0,
-        );
-        vline(p, split + 5.0, r.top() + 5.0, r.height() - 7.0, LINE);
-        let meters = r.with_min_x(split + if compact { 14.0 } else { 21.0 });
-        let count = data.cores.len();
-        let row_y = mid + 1.0;
-        let label = if data.topology.is_empty() {
-            format!("{} cores", data.physical_cores)
-        } else if meters.width() > 220. {
-            format!("{} cores   /   {}", count, data.topology)
-        } else {
-            data.topology.clone()
-        };
-        let heading = left(p, meters.left(), row_y, label, sans(13.5), INK);
-        if let Some(temp) = self.data.power.cpu_temp_c
-            && meters.right() - heading.right() > 54.0
-        {
-            right(
+        if !data.cpu_valid || count == 0 {
+            left(
                 p,
-                meters.right(),
-                row_y,
-                fmt::temp(Some(temp)),
-                mono(13.0),
-                GOLD,
-            );
-        }
-        let area = meters.with_min_y(graph_top - 4.0);
-        if !data.cpu_valid {
-            center(
-                p,
-                area.center().x,
-                area.center().y,
-                "Reading CPU counters",
-                sans(13.0),
+                r.left(),
+                y,
+                "Waiting for CPU counters",
+                sans(12.5),
                 MUTED,
             );
             return;
         }
-        let rows = (area.height() / 13.0).floor().max(1.0) as usize;
-        let limit = (area.width() / 40.0).floor().max(1.0) as usize;
-        let cols = if count == 32 && limit >= 4 && area.height() >= 88.0 {
-            4
+        let area = r.with_min_y(y + 10.).with_max_y(r.bottom() + 3.);
+        let hovered = core_meters(ui, area, data, self.previous_cores, self.tween);
+        if let Some(i) = hovered {
+            left(p, r.left(), y, data.core_label(i), mono(12.), BRIGHT);
+            if r.width() > 402.
+                && let Some(&mhz) = data.core_clocks.get(i).filter(|&&mhz| mhz > 0)
+            {
+                right(p, r.left() + 211., y, fmt::clock(mhz), mono(12.), INK);
+            }
+            right(
+                p,
+                r.left() + 132.,
+                y,
+                fmt::percent(Some(data.cores[i])),
+                mono(12.5),
+                core_color(data.cores[i]),
+            );
         } else {
-            count.div_ceil(rows).clamp(1, limit)
-        };
-        let rows = count.div_ceil(cols).max(1);
-        if (area.height() / rows as f32) < 11.0 {
-            core_heatmap(ui, area, data);
-        } else {
-            core_grid(ui, area, data, cols, self.previous_cores, self.tween);
+            left(p, r.left(), y, "Load per core", sans(13.), INK);
         }
     }
 
@@ -443,14 +487,36 @@ impl Dashboard<'_> {
         );
     }
 
-    fn power(&self, ui: &Ui, r: Rect) {
+    fn power(&self, ui: &Ui, row: Rect, plot: Rect) {
         let p = ui.painter();
         let (scope, watts) = self.data.power_reading();
-        let x = r.left();
-        let y = r.top() + r.height() * 0.22;
-        let compact = r.width() < 345.0 || r.height() < 92.0;
-        let width = (r.width() * 0.35).clamp(128.0, 215.0).round();
-        reading(p, x, y, watts, "W", GOLD, if compact { 32.0 } else { 39.0 });
+        let y = row.center().y;
+        let stacked = row.width() < 385.;
+        let size = if stacked { 27. } else { 32. };
+        let end = reading(p, row.left(), y, watts, "W", GOLD, size);
+        let pitch = if stacked { 65. } else { 112. };
+        let split = row.right() - pitch * 2.;
+        let source = self.subtitle(Instrument::Power);
+        let room = split - end - 17.;
+        let font = sans(if stacked { 11.5 } else { 12.5 });
+        let name = if p
+            .layout_no_wrap(source.clone(), font.clone(), MUTED)
+            .size()
+            .x
+            <= room
+        {
+            &source
+        } else {
+            scope.label()
+        };
+        fit(
+            p,
+            rect(end + 7., y - 11., room, 22.),
+            name,
+            font,
+            MUTED,
+            false,
+        );
         for (i, (name, w, color)) in [
             ("CPU", self.data.power.cpu_watts, MINT),
             ("GPU", self.data.board_watts(), VIOLET),
@@ -458,99 +524,140 @@ impl Dashboard<'_> {
         .into_iter()
         .enumerate()
         {
-            let y = r.top() + r.height() * (0.59 + i as f32 * 0.27);
-            fill(p, rect(x, y - 3.0, 6.0, 6.0), color);
+            let x = split + i as f32 * pitch;
+            let title_y = y - if stacked { 7. } else { 0. };
+            fill(p, rect(x + 5., title_y - 3., 6., 6.), color);
             left(
                 p,
-                x + 12.0,
-                y,
+                x + 16.,
+                title_y,
                 name,
-                sans(if compact { 12.0 } else { 13.5 }),
-                MUTED,
+                sans(12.),
+                if stacked { color } else { MUTED },
             );
-            right(
-                p,
-                x + width - 15.0,
-                y,
-                fmt::watts(w),
-                mono(if compact { 12.0 } else { 13.5 }),
-                INK,
-            );
+            let amount = fmt::watts(w);
+            let width = if stacked { pitch - 3. } else { pitch - 46. };
+            let font = mono(13_f32.min(width / (amount.len() as f32 * 0.61)));
+            if stacked {
+                left(p, x + 5., y + 8., amount, font, INK);
+            } else {
+                right(p, x + pitch - 8., y, amount, font, INK);
+            }
         }
-        let plot = r.with_min_x(x + width).shrink2(vec2(0.0, 4.0));
         graph(
             ui,
             plot,
             &[self.trace(scope.label(), Metric::Power(scope), GOLD)],
             false,
-            !compact,
+            plot.height() >= 88.,
         );
     }
 
-    fn transfer(&self, ui: &Ui, r: Rect, kind: Instrument) {
+    fn transfer(&self, ui: &Ui, row: Rect, plot: Rect, kind: Instrument) {
         let p = ui.painter();
         let h = &self.data.host;
-        let values = if kind == Instrument::Network {
-            [
-                ("Down", Metric::Download, h.network.down_bps, CYAN),
-                ("Up", Metric::Upload, h.network.up_bps, PINK),
-            ]
+        let network = kind == Instrument::Network;
+        let (values, valid) = if network {
+            (
+                [
+                    ("Down", Metric::Download, h.network.down_bps, CYAN),
+                    ("Up", Metric::Upload, h.network.up_bps, PINK),
+                ],
+                h.network.valid,
+            )
         } else {
-            [
-                ("Read", Metric::Read, h.disk.read_bps, CORAL),
-                ("Write", Metric::Write, h.disk.write_bps, GOLD),
-            ]
+            (
+                [
+                    ("Read", Metric::Read, h.disk.read_bps, CORAL),
+                    ("Write", Metric::Write, h.disk.write_bps, GOLD),
+                ],
+                h.disk.valid,
+            )
         };
-        let width = (r.width() * 0.365).clamp(110.0, 178.0).round();
-        let compact = r.height() < 92.0;
+        let pitch = row.width() * 0.5;
+        let stacked = pitch < 91.;
+        let wide = pitch >= 115.;
+        let y = row.center().y;
+        // Center a stable pair of rate columns even as units change.
         let plots = values.map(|(name, id, _, c)| self.trace(name, id, c));
         for (i, (label, _, bytes, color)) in values.into_iter().enumerate() {
-            let y = r.top() + r.height() * (0.25 + 0.5 * i as f32);
-            let x = r.left();
-            let arrow = if i == 0 { Glyph::Down } else { Glyph::Up };
-            arrow.paint(
-                p,
-                pos2(x + 6.0, y - if compact { 8.0 } else { 11.0 }),
-                12.0,
-                color,
-            );
-            left(
-                p,
-                x + 17.0,
-                y - if compact { 8.0 } else { 11.0 },
-                label,
-                sans(12.5),
-                MUTED,
-            );
-            let valid = if kind == Instrument::Network {
-                h.network.valid
-            } else {
-                h.disk.valid
-            };
+            let end = row.left() + (i + 1) as f32 * pitch - if i == 0 { 5. } else { 0. };
+            let x = row.left() + i as f32 * pitch + if i == 0 { 0. } else { 5. };
             let (value, units) = if valid {
                 fmt::rate_parts(bytes)
             } else {
                 (fmt::DASH.into(), "")
             };
-            let y = y + if compact { 8.0 } else { 10.0 };
-            let number = left(
+            let unit_font = mono(if stacked {
+                10.5
+            } else if pitch >= 128. {
+                12.5
+            } else {
+                11.5
+            });
+            let val_y = if stacked { y - 5.5 } else { y };
+            let unit_w = if stacked || units.is_empty() {
+                0.
+            } else {
+                p.layout_no_wrap(units.into(), unit_font.clone(), INK)
+                    .size()
+                    .x
+                    + 4.
+            };
+            let left_width = if wide { 37. } else { 16. };
+            let font = pixel(if stacked {
+                22.
+            } else if pitch >= 128. {
+                28.
+            } else {
+                25.
+            });
+            let natural = p
+                .layout_no_wrap(value.clone(), font.clone(), color)
+                .size()
+                .x;
+            let space = (end - x - unit_w - left_width).max(12.);
+            let scale = (space / natural.max(1.)).min(1.);
+            let number = right(
                 p,
-                x,
-                y,
+                end - unit_w,
+                val_y,
                 value,
-                pixel(if compact { 24.0 } else { 30.0 }),
+                pixel(font.size * scale),
                 color,
             );
-            let unit_x = number.right() + 6.0;
-            left(p, unit_x, y + 2.0, units, mono(12.0), INK);
+            if wide {
+                right(
+                    p,
+                    number.left() - 5.,
+                    val_y,
+                    label,
+                    sans(12.),
+                    if valid { INK } else { MUTED },
+                );
+            } else if network {
+                let arrow = if i == 0 { Glyph::Down } else { Glyph::Up };
+                arrow.paint(p, pos2(number.left() - 9., val_y), 12., color);
+            } else {
+                right(
+                    p,
+                    number.left() - 5.,
+                    val_y,
+                    if i == 0 { "R" } else { "W" },
+                    mono(12.),
+                    color,
+                );
+            }
+            right(
+                p,
+                end,
+                if stacked { y + 9. } else { y + 1. },
+                units,
+                unit_font,
+                INK,
+            );
         }
-        graph(
-            ui,
-            r.with_min_x(r.left() + width).shrink2(vec2(0.0, 4.0)),
-            &plots,
-            true,
-            !compact,
-        );
+        graph(ui, plot, &plots, true, plot.height() >= 88.);
     }
 }
 
@@ -587,13 +694,16 @@ pub fn core_grid(
     ui: &Ui,
     area: Rect,
     host: &crate::telemetry::host::HostSample,
-    cols: usize,
+    columns: &[usize],
     previous: &[f32],
     tween: f32,
-) {
+) -> Option<usize> {
     let cores = &host.cores;
     let p = ui.painter().with_clip_rect(area);
-    let rows = cores.len().div_ceil(cols).max(1);
+    let cursor = inspect_pointer(ui, area);
+    let mut hovered = None;
+    let cols = columns.len().max(1);
+    let rows = columns.iter().copied().max().unwrap_or(1);
     let row_h = area.height() / rows as f32;
     let spacing = if area.width() / cols as f32 > 71.0 {
         12.0
@@ -601,9 +711,15 @@ pub fn core_grid(
         7.0
     };
     let pitch = (area.width() + spacing) / cols as f32;
+    let mut column = 0;
+    let mut first = 0;
     for (i, &pct) in cores.iter().enumerate() {
-        let x = area.left() + pitch * (i / rows) as f32;
-        let y = area.top() + row_h * ((i % rows) as f32 + 0.5);
+        if i == first + columns[column] {
+            first = i;
+            column += 1;
+        }
+        let x = area.left() + pitch * column as f32;
+        let y = area.top() + row_h * ((i - first) as f32 + 0.5);
         let w = pitch - spacing;
         let size = if pitch > 94.0 && row_h > 18.0 {
             12.5
@@ -665,9 +781,11 @@ pub fn core_grid(
                 blend(LINE, color, (level / 100.0).sqrt()),
             );
         }
-        let cell = rect(x, y - row_h / 2.0, w, row_h);
-        core_tip(ui, cell, i, pct, host);
+        if cursor.is_some_and(|pos| rect(x, y - row_h / 2., w, row_h).contains(pos)) {
+            hovered = Some(i);
+        }
     }
+    hovered
 }
 fn core_color(load: f32) -> Color32 {
     if load >= 90.0 {
@@ -678,54 +796,85 @@ fn core_color(load: f32) -> Color32 {
         MINT
     }
 }
-fn core_heatmap(ui: &Ui, area: Rect, host: &crate::telemetry::host::HostSample) {
+
+/// One vertical meter per core. Wrap dense machines into extra
+/// rows and keep the whole cell (including its gutters) easy to hit.
+fn core_meters(
+    ui: &Ui,
+    area: Rect,
+    host: &crate::telemetry::host::HostSample,
+    previous: &[f32],
+    tween: f32,
+) -> Option<usize> {
     let cores = &host.cores;
-    let cols = ((area.width() / area.height() * cores.len() as f32)
-        .sqrt()
-        .ceil() as usize)
-        .max(1);
-    let rows = cores.len().div_ceil(cols).max(1);
-    let w = area.width() / cols as f32;
-    let h = area.height() / rows as f32;
+    let p = ui.painter();
+    let per_row = (area.width() / 5.).floor().max(1.) as usize;
+    let max_rows = (area.height() / 3.).floor().max(1.) as usize;
+    let rows = cores.len().div_ceil(per_row).clamp(1, max_rows);
+    let cols = cores.len().div_ceil(rows).max(1);
+    let pitch = area.width() / cols as f32;
+    let row_h = area.height() / rows as f32;
+    let hovered = inspect_pointer(ui, area).and_then(|pos| {
+        let col = (((pos.x - area.left()) / pitch) as usize).min(cols - 1);
+        let row = (((pos.y - area.top()) / row_h) as usize).min(rows - 1);
+        let i = row * cols + col;
+        (i < cores.len()).then_some(i)
+    });
+    let height = if rows > 1 { row_h - 1. } else { row_h };
+    let steps = (height / 4.).round().max(1.) as usize;
+    let ppp = p.pixels_per_point();
+    let snap = |v: f32| (v * ppp).round() / ppp;
+    // Separate efficiency, performance and super cores where identified.
+    let inset = |first: usize, boundary: usize| {
+        if boundary == 0 || boundary == cols || pitch * ppp < 2. {
+            0.
+        } else if pitch >= 9.
+            && (host.tier(first + boundary) != host.tier(first + boundary - 1)
+                || (host.tier(first + boundary).is_none() && boundary.is_multiple_of(8)))
+        {
+            2.5
+        } else if pitch >= 8. {
+            1.
+        } else {
+            0.5 / ppp
+        }
+    };
+    let mut mesh = Mesh::default();
+    mesh.reserve_vertices((cores.len() * steps + 1) * 4);
+    mesh.reserve_triangles((cores.len() * steps + 1) * 2);
     for (i, &value) in cores.iter().enumerate() {
-        let r = rect(
-            area.left() + w * (i % cols) as f32,
-            area.top() + h * (i / cols) as f32,
-            w - 2.0,
-            h - 2.0,
-        );
-        fill(
-            ui.painter(),
-            r,
-            blend(LINE, core_color(value), (value / 100.0).sqrt()),
-        );
-        core_tip(ui, r, i, value, host);
+        let col = i % cols;
+        let x = area.left() + pitch * col as f32;
+        let y = area.top() + row_h * (i / cols) as f32;
+        let active = hovered == Some(i);
+        let left = snap(x + inset(i - col, col));
+        let right = snap(x + pitch - inset(i - col, col + 1));
+        let level = previous.get(i).map_or(value, |&v| lerp(v..=value, tween));
+        let color = core_color(level);
+        let off = if active { READOUT_EDGE } else { LINE };
+        let bottom = y + height;
+        let step = height / steps as f32;
+        for k in 0..steps {
+            let lit = (level * 0.01 * steps as f32 - k as f32).clamp(0., 1.);
+            let low = snap(bottom - step * k as f32);
+            let high =
+                snap(bottom - step * (k + 1) as f32) + if k + 1 < steps { 1. / ppp } else { 0. };
+            let bar = Rect::from_min_max(pos2(left, high), pos2(right, low));
+            if bar.is_positive() {
+                mesh.add_colored_rect(bar, blend(off, color, lit));
+            }
+        }
+        if active {
+            // Remain visible even on a fully lit or idle meter.
+            let y = snap(bottom);
+            mesh.add_colored_rect(
+                Rect::from_min_max(pos2(left, y - 1. / ppp), pos2(right, y)),
+                BRIGHT,
+            );
+        }
     }
-}
-fn core_tip(ui: &Ui, r: Rect, i: usize, value: f32, host: &crate::telemetry::host::HostSample) {
-    if ui.rect_contains_pointer(r) {
-        Tooltip::always_open(
-            ui.ctx().clone(),
-            ui.layer_id(),
-            ui.scope_id().with(("logical", i)),
-            r,
-        )
-        .at_pointer()
-        .show(|ui| {
-            let name = host
-                .core_labels
-                .get(i)
-                .cloned()
-                .unwrap_or_else(|| format!("CPU {i}"));
-            let clock = host
-                .core_clocks
-                .get(i)
-                .copied()
-                .filter(|&n| n > 0)
-                .map_or_else(String::new, |n| format!("    {}", fmt::clock(n)));
-            ui.label(format!("{name}    {value:.1}%{clock}"));
-        });
-    }
+    p.add(mesh);
+    hovered
 }
 
 fn compact_cpu(name: &str) -> String {

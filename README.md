@@ -8,18 +8,21 @@ A pixel-art resource monitor for **Apple silicon Macs**, written in Rust and ren
 
 Open the disk image and drag **MacRes** to **Applications**. Requires an M-series Mac with macOS 13 or later. No Homebrew, extra sensor tools or account needed. Tested on an M4 running macOS 15.8.3. The app is ad hoc signed and has no Apple notarization. [Check your download](docs/Guide.md#check-your-download).
 
-![MacRes dashboard with six live charts, a sortable process list and Byte explaining a four-minute CPU spike](docs/MacRes.png)
+![MacRes dashboard with six live charts, a sortable process list and Byte explaining a rise in one app’s memory use](docs/MacRes.png)
 
 *MacRes showing 30 minutes of simulated activity. The readings, process names and icons are examples.*
 
 ## Try it
 
-- **Inspect a chart.** Click a panel and hover over its graph. Press `1` for per-core CPU load and clocks, `2` for GPU load and unified memory, or `4` for power and battery details.
+- **Inspect a chart.** Hover to read a sample in a fixed spot. Click a panel to compare that sample with the current, minimum, average and peak readings. Choose a range from 30 seconds to one hour.
+- **Check individual cores.** Hover over a meter above Power for one core’s load. Press `1` to compare CPU load with temperature and see clocks for each core. Press `2` for GPU activity and unified memory.
 - **Find a process.** Press `⌘F`, type `cpu>2 ram>1g` and click a heading to sort. Press `G` to group by name or `W` to compare CPU, GPU and combined power estimates.
-- **Ask Byte.** Press `⌘B` and try “What happened in the last 30 minutes?”, “Who was writing to disk?” or “How hot did the GPU get?” Byte uses local rules and up to an hour of in-memory history.
-- **Tune the display.** Press `⌘,` for sampling interval, motion and sensor options. Press `Space` to pause.
+- **Inspect containers.** Press `C` for a read-only view of [local Docker engines](docs/Guide.md#containers), including OrbStack, Docker Desktop and Colima. Filter by name, image, engine or ID.
+- **Ask Byte.** Press `⌘B` and try “What happened in the last 30 minutes?” or “Which apps are growing?” Open [App Patterns](docs/Guide.md#app-patterns) with `⌘9` for rising RAM use, repeated bursts and sustained load. Try `CPU for Final Cut Pro` or `PID 1234`. History stays in memory for up to one hour.
+- **Say hello.** Move across Byte’s desk, hover over the mug or plant, then click Byte for a wave. Click the speech bubble to return to automatic updates.
+- **Tune the display.** Press `⌘,` to choose sampling, motion and sensor options. Press `Space` to pause.
 
-Temperature, fan and power readings depend on your Mac. **System** means a whole-machine meter was available. **CPU + GPU** covers only those two components. A dash means a reading is unavailable or still warming up.
+Temperature, fan and power readings depend on your Mac. Press `4` to see the power source. **SMC** identifies the system meter. **CPU + GPU** covers only those two components. Process watts are estimates. A dash marks a missing reading or a counter that needs another sample.
 
 [User guide](docs/Guide.md) · [Shortcuts](docs/Guide.md#controls) · [Process filters](docs/Guide.md#find-a-process) · [How readings work](docs/Measurements.md)
 

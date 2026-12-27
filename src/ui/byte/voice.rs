@@ -5,6 +5,7 @@ use crate::insights::Topic::*;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Ask {
+    Containers(containers::Question),
     Recap,
     Load,
     Window,
@@ -14,6 +15,7 @@ pub(super) enum Ask {
     Resource(Topic),
     Change,
     Energy,
+    PowerDraw { average: bool },
     Network,
     Disk,
     Apps,
@@ -29,6 +31,14 @@ pub(super) fn parse(input: &str) -> (Ask, Option<u64>) {
         .filter(|s| !s.is_empty())
         .collect();
     let has = |options: &[&str]| words.iter().any(|w| options.contains(w));
+    if has(&["help", "commands", "examples"]) || input.trim() == "?" {
+        return (Ask::Help, None);
+    }
+    // A container has no host-journal interval. Even unsupported periods
+    // must leave the host window and its process leaders out of the reply.
+    if let Some(question) = containers::parse(&words) {
+        return (Ask::Containers(question), None);
+    }
     let mut span = None;
     let gpu = has(&["gpu", "graphics", "video", "graphicscard"]);
     let cpu = has(&["cpu", "cores", "core", "processor", "threads"]);
@@ -110,9 +120,7 @@ pub(super) fn parse(input: &str) -> (Ask, Option<u64>) {
             3600
         });
     }
-    let ask = if has(&["help", "commands", "examples"]) || input.trim() == "?" {
-        Ask::Help
-    } else if has(&[
+    let ask = if has(&[
         "temperatures",
         "temperature",
         "temp",
@@ -132,6 +140,18 @@ pub(super) fn parse(input: &str) -> (Ask, Option<u64>) {
         })
     } else if has(&["vram"]) || has(&["gpu", "graphics", "video"]) && has(&["memory", "ram"]) {
         Ask::Resource(Vram)
+    } else if has(&["power", "watts", "watt", "draw", "smc"])
+        && !has(&["energy", "wh", "hours", "hourly"])
+        && !cpu
+        && !gpu
+    {
+        if has(&["peak", "highest", "maximum", "max"]) {
+            Ask::Resource(Power)
+        } else {
+            Ask::PowerDraw {
+                average: span.is_some() || has(&["average", "avg", "mean"]),
+            }
+        }
     } else if has(&[
         "power",
         "electricity",
@@ -237,7 +257,7 @@ pub(super) fn parse(input: &str) -> (Ask, Option<u64>) {
     (ask, span)
 }
 
-fn clean_name(s: &str) -> String {
+pub(super) fn clean_name(s: &str) -> String {
     let name = s
         .chars()
         .filter(|c| !c.is_control())
@@ -641,6 +661,19 @@ fn leaders(r: &Report) -> Speech {
 }
 
 fn temperatures(r: &Report, chip: Option<Topic>) -> Speech {
+    if let Some((name, latest, peak)) = match chip {
+        Some(Cpu) => Some(("CPU", r.cpu_latest_c, r.cpu_peak_c)),
+        Some(Gpu) => Some(("Main GPU", r.gpu_latest_c, r.gpu_peak_c)),
+        _ => None,
+    } && let (Some(current), Some(high)) = (latest, peak)
+    {
+        return say(
+            0,
+            format!(
+                "{name} temperature was {current:.0}°C at the latest reading and peaked at {high:.0}°C in this window."
+            ),
+        );
+    }
     let cpu = r.cpu_peak_c.filter(|_| chip != Some(Gpu));
     let gpu = r.gpu_peak_c.filter(|_| chip != Some(Cpu));
     match (cpu, gpu) {
@@ -665,6 +698,42 @@ fn temperatures(r: &Report, chip: Option<Topic>) -> Speech {
             "I have no matching temperature readings. Enable Apple silicon sensors in Settings.",
         ),
     }
+}
+
+fn power_draw(r: &Report, average: bool) -> Speech {
+    use crate::telemetry::Rail;
+    let seconds = r.duration(Power);
+    let reading = if average {
+        r.energy
+            .filter(|_| seconds > 0.)
+            .map(|(rail, wh)| (rail, wh * 3600. / seconds, r.energy_source))
+    } else {
+        r.latest_power
+    };
+    let Some((rail, watts, source)) = reading else {
+        return say(
+            0,
+            "No matching power reading. Open Power to see which meters are available.",
+        );
+    };
+    let label = if rail == Rail::System {
+        source.unwrap_or("System")
+    } else {
+        rail.label()
+    };
+    let reading = if average {
+        format!("{label} averaged {watts:.1} W over {}.", elapsed(seconds))
+    } else {
+        format!("Latest reading for {label} was {watts:.1} W.")
+    };
+    let note = if rail != Rail::System {
+        " I have no whole-Mac meter for that reading."
+    } else if label.starts_with("SMC ") {
+        " This Mac’s system meter can differ from power at the wall."
+    } else {
+        ""
+    };
+    say(0, format!("{reading}{note}"))
 }
 
 fn disk_leader(r: &Report, topic: Topic) -> Speech {
@@ -692,8 +761,9 @@ fn disk_leader(r: &Report, topic: Topic) -> Speech {
     )
 }
 
-pub(super) fn answer(ask: Ask, r: &Report) -> Speech {
+pub(super) fn answer(ask: Ask, r: &Report, snapshot: Option<&containers::Summary>) -> Speech {
     match ask {
+        Ask::Containers(question) => return say(0, question.answer(snapshot)),
         Ask::Window => {
             return say(
                 0,
@@ -703,7 +773,7 @@ pub(super) fn answer(ask: Ask, r: &Report) -> Speech {
         Ask::Help => {
             return say(
                 1,
-                "Try “What happened?”, “CPU 30m”, “Who was writing?” or “Energy 1h”. I use local readings only.",
+                "Try “Which apps are growing?”, “CPU bursts”, “Who was writing?” or “Container RAM”. I use local readings only.",
             );
         }
         Ask::Unrecognized => {
@@ -723,6 +793,7 @@ pub(super) fn answer(ask: Ask, r: &Report) -> Speech {
     match ask {
         Ask::Load => load(r),
         Ask::Recap => recap(r),
+        Ask::PowerDraw { average } => power_draw(r, average),
         Ask::Resource(topic) => {
             if let Some(f) = r.peak(topic) {
                 return highlight(f);
@@ -770,13 +841,47 @@ pub(super) fn answer(ask: Ask, r: &Report) -> Speech {
         Ask::Temperatures(chip) => temperatures(r, chip),
         Ask::Spikes => r.findings.iter().find(|f|matches!(f.pattern,Pattern::Burst{..}))
             .map_or_else(|| say(1, "No transfer bursts yet. I compare disk and network rates with up to a minute of earlier readings."), highlight),
-        Ask::Help | Ask::Unrecognized | Ask::Window => unreachable!(),
+        Ask::Containers(_) | Ask::Help | Ask::Unrecognized | Ask::Window => unreachable!(),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn power_and_temperature_answers_distinguish_live_window_and_scope() {
+        use crate::telemetry::Sample;
+        let mut s = Sample::default();
+        let mut journal = Journal::default();
+        let start = Instant::now();
+        for (i, temp, watts) in [(0, 47., 150.), (1, 69., 220.), (2, 55., 180.)] {
+            s.power.cpu_temp_c = Some(temp);
+            s.power.total_source = Some("SMC PSTR");
+            s.power.total_watts = Some(watts);
+            journal.push(start + Duration::from_secs(i), &s, i > 0);
+        }
+        let r = journal.report(900);
+        let ask = |q| answer(parse(q).0, &r, None).text;
+        let temperature = ask("CPU temperature");
+        assert!(temperature.contains("55°C") && temperature.contains("69°C"));
+        assert!(ask("total power").contains("180.0 W"));
+        assert!(ask("average watts 15m").contains("200.0 W"));
+        assert!(ask("Mac power").contains("SMC PSTR"));
+        assert!(ask("energy 15m").contains("Wh"));
+        s.power.total_watts = None;
+        s.power.total_source = None;
+        s.power.cpu_watts = Some(42.);
+        journal.push(start + Duration::from_secs(3), &s, true);
+        let r = journal.report(900);
+        let latest = answer(parse("whole Mac power").0, &r, None).text;
+        assert!(latest.contains("CPU only") && latest.contains("no whole-Mac meter"));
+        assert!(
+            answer(parse("power 15m").0, &r, None)
+                .text
+                .contains("200.0 W")
+        );
+    }
+
     #[test]
     fn recap_uses_a_sustained_run_and_separates_leaders_peaks_and_spikes() {
         use crate::telemetry::{Sample, host::ProcessSample};
@@ -808,18 +913,22 @@ mod tests {
             journal.push(at + Duration::from_secs(i), &s, i > 0);
         }
         let r = journal.report(1800);
-        let recap = answer(Ask::Recap, &r);
+        let recap = answer(Ask::Recap, &r, None);
         for snippet in ["10m 00s", "20m ago", "worker.exe"] {
             assert!(recap.text.contains(snippet), "{}", recap.text);
         }
         assert_eq!(recap.pose, 0);
-        assert!(answer(Ask::Resource(Cpu), &r).text.contains("peak.exe"));
         assert!(
-            answer(Ask::Spikes, &r)
+            answer(Ask::Resource(Cpu), &r, None)
+                .text
+                .contains("peak.exe")
+        );
+        assert!(
+            answer(Ask::Spikes, &r, None)
                 .text
                 .starts_with("No transfer bursts")
         );
-        let disk = answer(Ask::DiskLeader(Write), &r).text;
+        let disk = answer(Ask::DiskLeader(Write), &r, None).text;
         assert!(disk.contains("worker.exe") && disk.contains("only counted"));
     }
 

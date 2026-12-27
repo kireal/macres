@@ -1,6 +1,6 @@
 //! Native menu events must wake the view while paused. Cocoa dispatch and
 //! egui frames run on the main thread; no raw pointer to App crosses the ABI.
-use super::{App, Dialog, Instrument, byte, table};
+use super::{App, Dialog, Instrument, byte, containers, table};
 use eframe::egui::Context;
 use std::cell::RefCell;
 
@@ -43,23 +43,38 @@ impl App {
             self.dialog = None;
             ctx.memory_mut(|m| {
                 m.surrender_focus(table::search_id());
+                m.surrender_focus(containers::search_id());
                 m.surrender_focus(byte::input_id());
             });
             match tag {
-                0 => self.table.expanded = false,
+                0 => {
+                    self.table.expanded = false;
+                    self.table.containers = false;
+                }
                 1..=6 => self.dialog = Some(Dialog::Instrument(Instrument::ALL[tag as usize - 1])),
-                7 => self.table.focus(),
-                8 => self.table.expanded = true,
-                9 => {
+                7 => self.focus_filter(),
+                8 => {
+                    self.table.containers = false;
+                    self.table.expanded = true;
+                }
+                13 => self.table.containers = true,
+                9 | 14 => {
                     if ctx.content_rect().width() >= 1300. && !self.table.expanded {
                         self.byte.enabled = true;
                     } else {
                         self.dialog = Some(Dialog::Guide)
                     }
-                    ctx.memory_mut(|m| m.request_focus(byte::input_id()));
+                    if tag == 14 {
+                        self.byte.open_patterns();
+                    } else {
+                        ctx.memory_mut(|m| m.request_focus(byte::input_id()));
+                    }
                 }
                 10 => self.dialog = Some(Dialog::Settings),
-                12 => self.table.toggle_grouping(),
+                12 => {
+                    self.table.containers = false;
+                    self.table.toggle_grouping();
+                }
                 _ => {}
             }
         }
@@ -70,6 +85,34 @@ impl App {
 mod tests {
     use super::*;
     use eframe::egui::vec2;
+    #[test]
+    fn menu_opens_the_correct_list_and_patterns_on_both_layouts() {
+        let (ctx, mut app) = super::super::tests::fixture();
+        let frame = |app: &mut App, width| {
+            let _ = super::super::tests::render(&ctx, app, vec2(width, 800.), vec![]);
+        };
+        frame(&mut app, 1440.);
+        dispatch(13);
+        dispatch(7);
+        frame(&mut app, 1440.);
+        assert!(app.table.containers);
+        assert!(ctx.memory(|m| m.has_focus(containers::search_id())));
+        dispatch(8);
+        frame(&mut app, 1440.);
+        assert!(!app.table.containers && app.table.expanded);
+        dispatch(14);
+        frame(&mut app, 1440.);
+        assert_eq!(app.dialog, Some(Dialog::Guide));
+        dispatch(0);
+        dispatch(14);
+        frame(&mut app, 1440.);
+        assert!(app.byte.enabled && app.dialog.is_none());
+        frame(&mut app, 1100.);
+        dispatch(14);
+        frame(&mut app, 1100.);
+        assert_eq!(app.dialog, Some(Dialog::Guide));
+    }
+
     #[test]
     fn menu_operates_when_paused_and_finds_byte_on_narrow_screens() {
         let (ctx, mut app) = super::super::tests::fixture();

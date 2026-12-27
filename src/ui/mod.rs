@@ -1,5 +1,6 @@
 mod byte;
 mod chart;
+mod containers;
 mod dashboard;
 mod detail;
 mod format;
@@ -32,7 +33,8 @@ use table::Table;
 const LOGO: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mascot.rgba"));
 const SKYLINE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/skyline.rgba"));
 const CADENCES: [u64; 4] = [500, 1000, 2000, 5000];
-const WINDOWS: [u64; 4] = [30, 60, 300, 900];
+const WINDOWS: [u64; 6] = [30, 60, 300, 900, 1800, crate::history::MAX_SECONDS];
+const RANGE_WIDTH: f32 = WINDOWS.len() as f32 * 45.;
 
 pub fn window_icon() -> IconData {
     IconData {
@@ -77,6 +79,8 @@ pub struct App {
     selected_adapter: Option<AdapterId>,
     icons: IconCache,
     table: Table,
+    containers: containers::View,
+    container_feed: crate::containers::Monitor,
     byte: byte::Byte,
     dialog: Option<Dialog>,
     logo: TextureHandle,
@@ -118,12 +122,13 @@ impl App {
         }
         let mut table = Table::default();
         table.expanded = options.view == "processes";
+        table.containers = options.view == "containers";
         table.sort = prefs.sort;
         table.grouped = prefs.grouped;
         let dialog = match options.view.as_str() {
             "settings" => Some(Dialog::Settings),
             "licenses" => Some(Dialog::Licenses),
-            "byte" if options.size[0] < 1300.0 => Some(Dialog::Guide),
+            "byte" | "patterns" if options.size[0] < 1300.0 => Some(Dialog::Guide),
             name => Instrument::ALL
                 .iter()
                 .find(|i| {
@@ -137,6 +142,15 @@ impl App {
                 .copied()
                 .map(Dialog::Instrument),
         };
+        let mut byte = byte::Byte::new(
+            ctx,
+            matches!(options.view.as_str(), "byte" | "patterns")
+                || (options.view != "dashboard" && prefs.byte),
+            prefs.lookback,
+        );
+        if options.view == "patterns" {
+            byte.open_patterns();
+        }
         Ok(Self {
             monitor: start(ctx.clone(), schedule)?,
             sample: Sample::default(),
@@ -146,7 +160,7 @@ impl App {
             preferences: preferences.filter(|_| {
                 !options.counters_only
                     && !options.still
-                    && !matches!(options.view.as_str(), "byte" | "dashboard")
+                    && !matches!(options.view.as_str(), "byte" | "patterns" | "dashboard")
             }),
             motion_override: if options.still {
                 Some(false)
@@ -164,11 +178,9 @@ impl App {
             selected_adapter: None,
             icons: IconCache::new(ctx),
             table,
-            byte: byte::Byte::new(
-                ctx,
-                options.view == "byte" || (options.view != "dashboard" && prefs.byte),
-                prefs.lookback,
-            ),
+            containers: containers::View::default(),
+            container_feed: crate::containers::Monitor::default(),
+            byte,
             dialog,
             logo: load("MacRes", [96, 96], LOGO),
             panorama: load("Night shift", [480, 40], SKYLINE),
@@ -215,9 +227,18 @@ impl App {
             self.byte.enabled = !self.byte.enabled;
         }
     }
+    fn focus_filter(&mut self) {
+        if self.table.containers {
+            self.containers.focus();
+        } else {
+            self.table.focus();
+        }
+    }
     fn keyboard(&mut self, ctx: &egui::Context) {
         if ctx.memory(|m| {
             m.has_focus(table::search_id())
+                || m.has_focus(containers::search_id())
+                || m.had_focus_last_frame(containers::search_id())
                 || m.has_focus(byte::input_id())
                 || m.had_focus_last_frame(byte::input_id())
                 || m.had_focus_last_frame(table::search_id())
@@ -241,17 +262,23 @@ impl App {
         if key(Key::B) {
             self.toggle_byte(ctx);
         }
-        if key(Key::G) {
+        if key(Key::C) {
+            self.table.containers = !self.table.containers;
+        }
+        if !self.table.containers && key(Key::G) {
             self.table.toggle_grouping();
         }
-        if key(Key::W) {
+        if !self.table.containers && key(Key::W) {
             self.table.cycle_power();
         }
-        if key(Key::S) {
-            self.table.cycle_sort(false);
-        }
-        if key(Key::R) {
-            self.table.cycle_sort(true);
+        for (k, reverse) in [(Key::S, false), (Key::R, true)] {
+            if key(k) {
+                if self.table.containers {
+                    self.containers.cycle_sort(reverse);
+                } else {
+                    self.table.cycle_sort(reverse);
+                }
+            }
         }
         if key(Key::P) {
             self.pin(ctx);
@@ -269,25 +296,36 @@ impl App {
             })
         {
             ctx.input_mut(|i| i.events.retain(|e| !matches!(e,Event::Text(t) if t=="/")));
-            self.table.focus();
+            self.focus_filter();
         }
-        if focus_free && key(Key::ArrowUp) {
-            self.table.navigate(-1);
+        for (k, step) in [(Key::ArrowUp, -1), (Key::ArrowDown, 1)] {
+            if focus_free && key(k) {
+                if self.table.containers {
+                    self.containers.navigate(step);
+                } else {
+                    self.table.navigate(step);
+                }
+            }
         }
-        if focus_free && key(Key::ArrowDown) {
-            self.table.navigate(1);
-        }
-        if focus_free
-            && key(Key::Enter)
-            && let Some(id) = self.table.selected()
-        {
-            self.dialog = Some(Dialog::Process(id));
+        if focus_free && key(Key::Enter) {
+            if self.table.containers {
+                self.containers.toggle_details();
+            } else if let Some(id) = self.table.selected() {
+                self.dialog = Some(Dialog::Process(id));
+            }
         }
         if key(Key::Escape) {
-            if !self.table.filter.is_empty() {
+            if self.table.containers
+                && (self.containers.dismiss_details() || self.containers.clear_filter())
+            {
+                return;
+            }
+            if !self.table.containers && !self.table.filter.is_empty() {
                 self.table.search(String::new());
             } else if self.table.expanded {
                 self.table.expanded = false;
+            } else if self.table.containers {
+                self.table.containers = false;
             } else if ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)) {
                 ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
             }
@@ -505,6 +543,16 @@ impl App {
         }
     }
 
+    fn history_picker(&mut self, ui: &Ui, r: Rect, id: &str) {
+        let pitch = r.width() / WINDOWS.len() as f32;
+        for (i, seconds) in WINDOWS.into_iter().enumerate() {
+            let cell = rect(r.left() + pitch * i as f32, r.top(), pitch - 3., r.height());
+            if choice(ui, cell, id, &format::span(seconds), self.window == seconds) {
+                self.window = seconds;
+            }
+        }
+    }
+
     fn footer(&mut self, ui: &Ui, r: Rect) {
         let p = ui.painter();
         let y = r.center().y;
@@ -534,6 +582,7 @@ impl App {
             ui.interact(sampling, ui.scope_id().with("duration"), Sense::hover())
                 .on_hover_text("Elapsed time to collect all counters, including driver calls.");
         }
+        let mut labels_end = x;
         if r.width() > 980.0 {
             let mut x = r.center().x - 137.0;
             for (key, label) in [
@@ -555,36 +604,31 @@ impl App {
                 if click(ui, rect(x, y - 13.0, end - x, 26.0), ("shortcut", key)).clicked() {
                     match key {
                         "Space" => self.toggle_pause(),
-                        "/" => self.table.focus(),
+                        "/" => self.focus_filter(),
                         _ => self.table.expanded = !self.table.expanded,
                     }
                 }
                 x = end + 17.0;
             }
+            labels_end = x;
         }
-        let x = r.right() - 4.0 * 45.0;
+        let x = r.right() - RANGE_WIDTH;
+        let room = x - 10. - labels_end;
         let age = self.history.elapsed_seconds();
-        let caption = if age > 0 && age < self.window && r.width() >= 1090.0 {
+        let caption = if age > 0 && age < self.window && room > 114. {
+            let description = if room > 205. { "Graph history   " } else { "" };
             format!(
-                "Graph history   {} of {}",
+                "{description}{} of {}",
                 format::span(age),
                 format::span(self.window)
             )
-        } else {
+        } else if room >= 90.0 {
             String::from("Graph history")
+        } else {
+            String::from("History")
         };
         right(p, x - 10.0, y, caption, sans(13.0), MUTED);
-        for (i, seconds) in WINDOWS.into_iter().enumerate() {
-            if choice(
-                ui,
-                rect(x + 45.0 * i as f32, y - 14.0, 42.0, 28.0),
-                "duration",
-                &format::span(seconds),
-                seconds == self.window,
-            ) {
-                self.window = seconds;
-            }
-        }
+        self.history_picker(ui, rect(x, y - 14., RANGE_WIDTH, 28.), "duration");
     }
 
     fn transition(&self, ctx: &egui::Context) -> f32 {
@@ -673,11 +717,33 @@ impl eframe::App for App {
         // its own paint, so only submit that one command at the deadline.
         self.screenshot(ctx);
         let inbox = self.monitor.take();
+        let active = self.table.containers
+            && !self.schedule.paused
+            && (self.capture.is_some() || ctx.input(|i| i.viewport().visible() != Some(false)));
+        if !self.table.containers || (!active && !self.schedule.paused) {
+            // A pause preserves only a snapshot of the open view. Never
+            // present readings from an earlier visit as the current list.
+            self.containers.clear_snapshot();
+            self.byte.set_containers(None);
+        }
+        if let Some(engines) =
+            self.container_feed
+                .poll(ctx, active && self.last_read.is_some(), self.private)
+        {
+            self.byte.set_containers(Some(&engines));
+            self.containers.set(engines);
+        }
         if self.schedule.paused {
             return;
         }
         self.history.append(inbox.history);
         self.byte.journal.append(inbox.journal, self.private);
+        // Private snapshots never receive process identities from the tracker.
+        if !self.private
+            && let Some(reports) = inbox.patterns
+        {
+            self.byte.set_patterns(reports);
+        }
         if let Some(mut update) = inbox.latest
             && (update.ready || self.last_read.is_none())
         {
@@ -735,7 +801,10 @@ impl eframe::App for App {
             };
             let side = body.with_min_x(body.right() - width);
             body.set_right(side.left() - gap);
-            if self.byte.draw(ui, side, self.motion, self.schedule.paused) {
+            if self
+                .byte
+                .draw(ui, side, self.motion && !self.private, self.schedule.paused)
+            {
                 self.byte.enabled = false;
             }
         }
@@ -748,7 +817,17 @@ impl eframe::App for App {
             }
             body.set_top(panels.bottom() + gap);
         }
-        if let Some(row) = self.table.show(ui, body, &mut self.icons) {
+        if self.table.containers {
+            if self.containers.show(
+                ui,
+                body,
+                &mut self.table.expanded,
+                self.schedule.paused,
+                self.container_feed.loading(),
+            ) {
+                self.table.containers = false;
+            }
+        } else if let Some(row) = self.table.show(ui, body, &mut self.icons) {
             self.dialog = Some(Dialog::Process(row));
         }
         self.footer(

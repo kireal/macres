@@ -96,7 +96,34 @@ impl From<&macmon::MemMetrics> for MemorySample {
     }
 }
 
+/// Accept the first source immediately. Require a second observation to
+/// switch sources, for example from SMC to HID. A
+/// missed reading always leaves a gap, never a replay of the last value.
+#[derive(Default)]
+struct MeterChoice {
+    current: Option<&'static str>,
+    candidate: Option<&'static str>,
+}
+
+impl MeterChoice {
+    fn confirm(&mut self, source: &mut Option<&'static str>, value: &mut Option<f32>) {
+        if source.is_none() || value.is_none() {
+            self.candidate = None;
+            return;
+        }
+        if self.current.is_none() || self.current == *source || self.candidate == *source {
+            self.current = *source;
+            self.candidate = None;
+        } else {
+            self.candidate = source.take();
+            *value = None;
+        }
+    }
+}
+
 pub struct Sampler {
+    temperature_meter: MeterChoice,
+    system_meter: MeterChoice,
     activity: Option<SamplingActivity>,
     hardware: Option<macmon::Sampler>,
     retry: Option<Instant>,
@@ -112,6 +139,8 @@ pub struct Sampler {
 impl Sampler {
     pub fn new() -> Self {
         Self {
+            temperature_meter: MeterChoice::default(),
+            system_meter: MeterChoice::default(),
             activity: None,
             hardware: None,
             retry: None,
@@ -242,6 +271,10 @@ impl Sampler {
             (host.memory.swap_used, host.memory.swap_total) =
                 macmon::sources::libc_swap().unwrap_or_default();
         }
+        self.temperature_meter
+            .confirm(&mut power.temp_source, &mut power.cpu_temp_c);
+        self.system_meter
+            .confirm(&mut power.total_source, &mut power.total_watts);
         if host.cores.is_empty() {
             host.cores = fallback;
         }
@@ -268,6 +301,22 @@ impl Sampler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn single_provider_miss_cannot_replace_the_active_meter() {
+        let mut choice = MeterChoice::default();
+        let mut read = |mut source: Option<&'static str>, mut value| {
+            choice.confirm(&mut source, &mut value);
+            (source, value)
+        };
+        assert_eq!(read(Some("die"), Some(52.)), (Some("die"), Some(52.)));
+        assert_eq!(read(Some("zone"), Some(37.)), (None, None));
+        assert_eq!(read(Some("die"), Some(54.)), (Some("die"), Some(54.)));
+        assert_eq!(read(Some("zone"), Some(37.)), (None, None));
+        assert_eq!(read(None, None), (None, None));
+        assert_eq!(read(Some("zone"), Some(39.)), (None, None));
+        assert_eq!(read(Some("zone"), Some(40.)), (Some("zone"), Some(40.)));
+    }
+
     #[test]
     fn mach_ticks_wrap_and_ignore_idle() {
         assert_eq!(cpu_load(&[u32::MAX, 0, 0, 0], &[0, 1, 6, 0]), vec![25.]);

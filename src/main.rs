@@ -1,9 +1,11 @@
 #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
 compile_error!("MacRes requires an Apple silicon Mac.");
 
+mod containers;
 mod history;
 mod icons;
 mod insights;
+mod patterns;
 mod process;
 mod telemetry;
 
