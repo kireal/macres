@@ -46,13 +46,28 @@ MacRes uses the Docker Engine’s container list and [one-shot statistics](https
 
 If the initial API version is rejected, MacRes asks that engine for its supported version. The local Engine API can include command lines, labels and mount details in its list response. MacRes extracts only the ID, names, image and status for display, plus resource counters from the stats endpoint. The rest of each response is discarded. It never requests logs, executes container commands or sends management actions. Only the open view keeps the current snapshot and the baseline for rates. The host journal has no container history.
 
+## Swarm
+
+[Swarm](Guide.md#swarm) keeps **This Mac** on the same local counters as the main dashboard. Other rows use a [short shell program](../src/swarm/collect.zsh) running in an SSH session on each selected Mac. It reads `top` in delta mode with zero process rows and `vm_stat` at roughly two-second intervals. The local interval selector has no effect on these sessions.
+
+| Remote value | How to read it |
+| --- | --- |
+| CPU | 100% minus the idle percentage across the whole Mac. |
+| Memory | Used and total physical RAM. The calculation adds active, inactive, wired, speculative and compressed physical pages, subtracts purgeable and file-backed pages, then multiplies by the Mac’s page size. |
+| Disk I/O | Bytes read and written per second across the drives reported by `top`. |
+| Network | Bytes received and sent per second across the interfaces reported by `top`. Interface coverage can differ from the local panel. |
+
+Remote I/O rates are approximate. The system tool rounds byte counts before MacRes divides by elapsed time on the sending Mac. The first reading, a skipped interval or a remote interval outside 1–3.5 seconds sets a new baseline. If an acknowledgement is late, the collector skips measurements until the receiver is ready. An arrival at least four seconds after the previous one also sets a baseline. The last valid values stay in place with their original age during a brief delay. The clocks on the two computers need no synchronization. Graphs use a clock on the viewing Mac that includes time spent asleep. Readings older than seven seconds are marked **Delayed** and omitted from live comparisons.
+
+Remote history stays in memory for up to one hour. Leaving Swarm or disconnecting a Mac clears the corresponding history. The remote sampler stops when the session closes and also has a timeout if the receiver stops acknowledging readings. No helper is installed.
+
 ## Byte and privacy
 
 Byte summarizes up to one hour of local measurements. It can identify spikes, sustained activity, leading processes, memory changes and energy use. The energy figure integrates watts over the observed time in watt-hours. A reading includes its coverage and power scope. Measurements from incompatible power scopes stay separate. A process leading at a peak is a clue to investigate, and other processes can contribute too.
 
 [App Patterns](Guide.md#app-patterns) tracks live processes by PID and start time. It checks for increasing CPU and RAM use, sustained CPU or GPU activity, repeated CPU bursts, heavy writes and network transfers. Quitting a process removes it from the tracker on the next complete samples. The host journal can still name a past leader.
 
-The app keeps the sample history and Byte questions in memory. It requests no account credentials and sends no measurements to a server. It uses executable paths for names and app icons, without requesting process command lines or environments. The preferences file only holds display and sampling choices. The optional snapshot command writes a PNG at the path you supply. Use `--private` to replace process names, process IDs, container identifiers and selected device labels. This mode omits App Patterns. Review the remaining hardware and activity details before sharing.
+The app keeps the sample history and Byte questions in memory. Byte uses only this Mac’s local readings. MacRes has no central reporting service. Opening Swarm lets you receive aggregate measurements from the Macs you have added. It uses executable paths for names and app icons, without requesting process command lines or environments. The preferences file only holds display and sampling choices. Saved Swarm destinations and display names are kept separately. Snapshot mode skips SSH and the saved list. The optional snapshot command writes a PNG at the path you supply. Use `--private` to replace process names, process IDs, container identifiers and selected device labels. This mode omits App Patterns. Review the remaining hardware and activity details before sharing.
 
 ## Sources
 

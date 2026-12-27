@@ -8,13 +8,16 @@ use crate::telemetry::{
 use eframe::App as _;
 
 pub(super) fn fixture() -> (egui::Context, App) {
+    fixture_with_still(true)
+}
+fn fixture_with_still(still: bool) -> (egui::Context, App) {
     let ctx = egui::Context::default();
     let opts = Launch {
         size: [1760., 930.],
         view: String::new(),
         snapshot: Some("unused".into()),
         after: Duration::from_secs(30),
-        still: true,
+        still,
         counters_only: true,
         private: false,
     };
@@ -117,7 +120,7 @@ fn render_at_dpi(
     output
 }
 
-fn key(k: Key) -> Event {
+pub(super) fn key(k: Key) -> Event {
     Event::Key {
         key: k,
         physical_key: Some(k),
@@ -261,7 +264,7 @@ fn container_shortcuts_are_scoped_and_leave_process_state_intact() {
     let grouped = app.table.grouped;
     let _ = render(&ctx, &mut app, size, vec![]);
     let _ = render(&ctx, &mut app, size, vec![key(Key::C)]);
-    assert!(app.table.containers);
+    assert!(app.table.pane == Pane::Containers);
     for k in [Key::S, Key::R, Key::G, Key::W, Key::ArrowDown, Key::Enter] {
         let _ = render(&ctx, &mut app, size, vec![key(k)]);
     }
@@ -281,15 +284,15 @@ fn container_shortcuts_are_scoped_and_leave_process_state_intact() {
         size,
         vec![key(Key::C), Event::Text("cache".into())],
     );
-    assert!(app.table.containers && app.containers.clear_filter());
+    assert!(app.table.pane == Pane::Containers && app.containers.clear_filter());
     let _ = render(&ctx, &mut app, size, vec![key(Key::Escape)]);
     let _ = render(&ctx, &mut app, size, vec![]);
     let _ = render(&ctx, &mut app, size, vec![key(Key::F)]);
     assert!(app.table.expanded);
     let _ = render(&ctx, &mut app, size, vec![key(Key::Escape)]);
-    assert!(!app.table.expanded && app.table.containers);
+    assert!(!app.table.expanded && app.table.pane == Pane::Containers);
     let _ = render(&ctx, &mut app, size, vec![key(Key::Escape)]);
-    assert!(!app.table.containers);
+    assert!(app.table.pane == Pane::Processes);
     assert_eq!(app.table.filter, "Worker");
 }
 
@@ -585,7 +588,7 @@ fn live_container_view() {
         }
         std::thread::sleep(Duration::from_millis(40));
     }
-    assert!(app.table.containers && observed);
+    assert!(app.table.pane == Pane::Containers && observed);
     app.schedule.paused = true;
     app.logic(&ctx, &mut frame);
     assert!(app.container_feed.loading());
@@ -663,11 +666,11 @@ fn changing_to_processes_while_paused_clears_the_container_snapshot() {
         ..Default::default()
     }]);
     app.schedule.paused = true;
-    app.table.containers = true;
+    app.table.pane = Pane::Containers;
     let mut frame = eframe::Frame::_new_kittest();
     app.logic(&ctx, &mut frame);
     assert_eq!(app.containers.snapshot_counts(), (1, 0));
-    app.table.containers = false;
+    app.table.pane = Pane::Processes;
     app.logic(&ctx, &mut frame);
     assert_eq!(app.containers.snapshot_counts(), (0, 0));
 }
@@ -684,8 +687,133 @@ fn readout_bounds(frame: &FullOutput) -> Rect {
         })
 }
 
-fn labels(frame: &FullOutput) -> impl Iterator<Item = (&str, Rect)> {
+pub(super) fn labels(frame: &FullOutput) -> impl Iterator<Item = (&str, Rect)> {
     text_in(&frame.shapes)
+}
+
+// Inspect the rendered sprite and its overlay in the full window. A test of
+// the portrait alone would miss a switch disabled by the enclosing panel.
+fn portrait(frame: &FullOutput) -> (Rect, usize, usize) {
+    let (area, pose) = frame
+        .shapes
+        .iter()
+        .find_map(|item| {
+            let Shape::Mesh(mesh) = &item.shape else {
+                return None;
+            };
+            if mesh.texture_id == TextureId::default() || mesh.vertices.len() != 4 {
+                return None;
+            }
+            let r = mesh.calc_bounds();
+            (r.width() >= 280. && (r.height() - r.width() * 56. / 160.).abs() < 1.)
+                .then(|| (r, (mesh.vertices[0].uv.y * 5.).round() as usize))
+        })
+        .expect("Byte's portrait should be on screen");
+    let overlay = frame
+        .shapes
+        .iter()
+        .filter_map(|item| match &item.shape {
+            Shape::Mesh(m) if item.clip_rect == area && m.texture_id == TextureId::default() => {
+                Some(m.vertices.len())
+            }
+            _ => None,
+        })
+        .sum();
+    (area, pose, overlay)
+}
+
+#[test]
+fn byte_reacts_independently_of_smooth_charts_in_both_layouts() {
+    for size in [vec2(1510., 1220.), vec2(960., 630.)] {
+        let (ctx, mut app) = fixture_with_still(false);
+        app.motion = false;
+        app.byte_reactions = true;
+        app.schedule.millis = 5000;
+        app.window = 3600;
+        app.byte.enabled = true;
+        if size.x < 1300. {
+            app.dialog = Some(Dialog::Guide);
+        }
+        for _ in 0..3 {
+            let _ = render(&ctx, &mut app, size, vec![Event::PointerGone]);
+        }
+        let (area, _, idle) = portrait(&render(&ctx, &mut app, size, vec![]));
+        let pos = area.center();
+        let moved = |p| vec![Event::PointerMoved(p)];
+        let (_, pose, waving) = portrait(&render(&ctx, &mut app, size, moved(pos)));
+        assert_eq!(pose, 1, "Byte should wave at {size:?}");
+        assert!(waving > idle);
+        let press = |pressed| {
+            vec![Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            }]
+        };
+        let _ = render(&ctx, &mut app, size, press(true));
+        let (_, pose, greeting) = portrait(&render(&ctx, &mut app, size, press(false)));
+        assert_eq!(pose, 1);
+        assert!(greeting > waving, "click should add the heart");
+        assert_eq!(app.transition, 1.);
+        assert_eq!(app.schedule.millis, 5000);
+    }
+}
+
+#[test]
+fn byte_reactions_can_be_switched_off_without_changing_charts() {
+    let (ctx, mut app) = fixture_with_still(false);
+    let size = vec2(960., 630.);
+    app.motion = true;
+    app.byte_reactions = true;
+    app.dialog = Some(Dialog::Settings);
+    for _ in 0..3 {
+        let _ = render(&ctx, &mut app, size, vec![]);
+    }
+    let settings = render(&ctx, &mut app, size, vec![]);
+    let line = labels(&settings)
+        .find(|(s, _)| *s == "Byte reactions")
+        .unwrap()
+        .1
+        .center()
+        .y;
+    let pos = labels(&settings)
+        .find(|(s, r)| *s == "Off" && (r.center().y - line).abs() < 2.)
+        .unwrap()
+        .1
+        .center();
+    assert!(app.byte_reactions);
+    for pressed in [true, false] {
+        let _ = render(
+            &ctx,
+            &mut app,
+            size,
+            vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ],
+        );
+    }
+    assert!(app.motion && !app.byte_reactions);
+    app.dialog = Some(Dialog::Guide);
+    for _ in 0..3 {
+        let _ = render(&ctx, &mut app, size, vec![]);
+    }
+    let (area, _, _) = portrait(&render(&ctx, &mut app, size, vec![]));
+    let (_, pose, overlay) = portrait(&render(
+        &ctx,
+        &mut app,
+        size,
+        vec![Event::PointerMoved(area.center())],
+    ));
+    assert_eq!((pose, overlay), (0, 0));
+    let (_, still) = fixture_with_still(true);
+    assert!(!still.motion && !still.byte_reactions);
 }
 
 #[test]
@@ -694,6 +822,7 @@ fn byte_keeps_the_selected_app_when_greeted_and_can_return_to_highlights() {
     let (ctx, mut app) = fixture();
     let size = vec2(1300., 630.);
     app.motion = true;
+    app.byte_reactions = true;
     app.byte.enabled = true;
     populate(&mut app, 122);
     let mut reports = Reports::default();

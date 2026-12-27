@@ -7,6 +7,7 @@ mod icons;
 mod insights;
 mod patterns;
 mod process;
+mod swarm;
 mod telemetry;
 
 mod ui;

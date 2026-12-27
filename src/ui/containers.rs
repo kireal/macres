@@ -340,7 +340,7 @@ impl View {
         expanded: &mut bool,
         paused: bool,
         loading: bool,
-    ) -> bool {
+    ) -> super::Pane {
         let p = ui.painter().clone();
         let y = r.center().y;
         let x = r.left() + 16.;
@@ -377,7 +377,14 @@ impl View {
             sans(13.),
             if hot { BRIGHT } else { INK },
         );
-        let switch = response.on_hover_text("Show processes  [C]").clicked();
+        let swarm = rect(back.right() + 8., y - 15., 96., 30.);
+        let switch = if response.on_hover_text("Show processes  [C]").clicked() {
+            super::Pane::Processes
+        } else if super::swarm::tab(ui, swarm) {
+            super::Pane::Swarm
+        } else {
+            super::Pane::Containers
+        };
 
         let toggle = rect(r.right() - 47., y - 15., 32., 30.);
         let icon = if *expanded {
@@ -395,16 +402,18 @@ impl View {
         ) {
             *expanded = !*expanded;
         }
-        let w = (r.width() * 0.27).clamp(264., 380.);
+        let w = (r.width() * 0.27)
+            .clamp(264., 380.)
+            .min(toggle.left() - swarm.right() - 18.);
         let search = rect(toggle.left() - 8. - w, y - 15., w, 30.);
-        if (paused || loading) && search.left() - back.right() > 110. {
+        if (paused || loading) && search.left() - swarm.right() > 110. {
             let (icon, title, color) = if paused {
                 (Glyph::Pause, "Paused", GOLD)
             } else {
                 (Glyph::Time, "Checking…", MUTED)
             };
-            icon.paint(&p, pos2(back.right() + 22., y), 14., color);
-            left(&p, back.right() + 34., y, title, sans(12.5), color);
+            icon.paint(&p, pos2(swarm.right() + 22., y), 14., color);
+            left(&p, swarm.right() + 34., y, title, sans(12.5), color);
         }
         let focused = self.focus || ui.memory(|m| m.has_focus(search_id()));
         field(&p, search, if focused { MINT } else { EDGE }, INSET);
@@ -524,7 +533,7 @@ impl View {
         expanded: &mut bool,
         paused: bool,
         loading: bool,
-    ) -> bool {
+    ) -> super::Pane {
         if self.details_open
             && ui.input(|i| i.pointer.any_pressed() || i.smooth_scroll_delta.y != 0.)
         {

@@ -113,17 +113,21 @@ pub struct Inbox {
     pub history: History,
     pub journal: Journal,
     pub patterns: Option<patterns::Reports>,
+    baseline: Option<Instant>,
 }
 
 impl Inbox {
     fn publish(&mut self, stamp: Instant, update: Update) {
         self.journal.push(stamp, &update.data, update.ready);
         if update.ready {
+            if let Some(at) = self.baseline.take() {
+                // Publish both ends of the new interval together. While
+                // waiting, hold the graph at the last measured value.
+                self.history.push(at, &Sample::default());
+            }
             self.history.push(stamp, &update.data);
         } else {
-            // Mark the baseline explicitly. The short interval after resume
-            // contributes to rates; the whole paused span is a chart gap.
-            self.history.push(stamp, &Sample::default());
+            self.baseline = Some(stamp);
         }
         self.latest = Some(update);
     }
@@ -150,7 +154,7 @@ impl Clock {
         }
     }
 
-    fn stamp(self, origin: Self) -> Instant {
+    pub(crate) fn stamp(self, origin: Self) -> Instant {
         origin.at + self.continuous.saturating_sub(origin.continuous)
     }
 
@@ -159,7 +163,7 @@ impl Clock {
             > self.at.saturating_duration_since(prior.at) + Duration::from_millis(300)
     }
 
-    fn interrupted_since(self, prior: Self) -> bool {
+    pub(crate) fn interrupted_since(self, prior: Self) -> bool {
         self.continuous
             .saturating_sub(prior.continuous)
             .as_secs_f32()
@@ -300,7 +304,10 @@ impl Monitor {
     pub fn take(&self) -> Inbox {
         // Only the most recent process table is needed. Preserve the complete
         // rolling chart window even when the UI hasn't painted for minutes.
-        std::mem::take(&mut *self.inbox.lock().unwrap())
+        let mut inbox = self.inbox.lock().unwrap();
+        let mut updates = std::mem::take(&mut *inbox);
+        inbox.baseline = updates.baseline.take();
+        updates
     }
     pub fn change(&self, schedule: Schedule) {
         let _ = self.commands.send(Some(schedule));
@@ -407,8 +414,9 @@ mod tests {
     }
 
     #[test]
-    fn short_pause_breaks_the_trace_and_never_weights_paused_time() {
-        let mut inbox = Inbox::default();
+    fn resume_holds_the_graph_and_excludes_paused_time() {
+        let monitor = Monitor::detached();
+        let mut history = History::default();
         let t = Instant::now();
         for (offset, ready, cpu) in [
             (0, false, 0.0),
@@ -419,7 +427,7 @@ mod tests {
             let mut data = Sample::default();
             data.host.cpu_valid = true;
             data.host.cpu_pct = cpu;
-            inbox.publish(
+            monitor.inbox.lock().unwrap().publish(
                 t + Duration::from_secs(offset),
                 Update {
                     at: t + Duration::from_secs(offset),
@@ -428,8 +436,13 @@ mod tests {
                     ready,
                 },
             );
+            history.append(monitor.take().history);
+            if offset == 6 {
+                let frozen = history.series(crate::history::Metric::Cpu, 60);
+                assert_eq!(frozen.points.last(), Some(&(0., Some(25.))));
+            }
         }
-        let series = inbox.history.series(crate::history::Metric::Cpu, 60);
+        let series = history.series(crate::history::Metric::Cpu, 60);
         assert_eq!(series.points[2].1, None);
         assert_eq!(series.stats.avg, 50.0);
     }

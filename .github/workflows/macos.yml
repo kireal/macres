@@ -115,11 +115,12 @@ jobs:
 
           **New in this release**
 
-          - Follow up to one hour on wider charts. Move across a graph to compare an earlier sample with the latest reading.
-          - Inspect individual core loads above Power. Press **1** for clocks and a separate CPU temperature chart when your Mac reports it.
-          - Press **Command-9** to explore Byte’s App Patterns. Look for rising memory use, repeated bursts and sustained load. Try **CPU for Final Cut Pro** or a PID.
-          - Press **C** for a read-only view of local Docker containers from OrbStack, Docker Desktop or Colima. Use **Command-F** to filter either list.
-          - Click Byte to say hello. Click the speech bubble to resume automatic observations.
+          - Press **Command-K** or **M** for Swarm. Compare this Mac with up to 12 other Macs by CPU, memory, disk I/O and network activity. Select a row for its four charts.
+          - Open **Settings → Swarm** to add a trusted SSH alias, hostname or IP. The remote Mac needs Remote Login and key-based SSH access. No installation is required on that Mac.
+          - Pause or leave Swarm to close SSH sessions. Remote readings stay in memory. Dashboard panels, processes and Byte remain local.
+          - Charts connect measured points across pauses. Hover still reports **No sample** for missing data. Paused time stays out of averages.
+          - Control **Byte reactions** separately from **Smooth updates**. Set either to **System** to follow Reduce Motion in macOS.
+          - Install from the [Homebrew tap](https://github.com/kireal/homebrew-tap) with `brew install --cask kireal/tap/macres`.
 
           [Read the guide](https://github.com/kireal/macres/blob/main/docs/Guide.md) for shortcuts, data sources and privacy. History stays in memory. Sensor availability depends on your Mac. Per-process watts are estimates.
 

@@ -9,6 +9,7 @@ mod menu;
 mod preferences;
 use preferences::Preferences;
 mod style;
+mod swarm;
 mod table;
 #[cfg(test)]
 mod tests;
@@ -46,11 +47,21 @@ pub fn window_icon() -> IconData {
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Dialog {
+    Swarm,
+    Mac(usize),
     Instrument(Instrument),
     Process(Identity),
     Settings,
     Licenses,
     Guide,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Pane {
+    #[default]
+    Processes,
+    Containers,
+    Swarm,
 }
 
 struct Capture {
@@ -68,6 +79,8 @@ pub struct App {
     preferences: Option<Preferences>,
     motion_override: Option<bool>,
     motion: bool,
+    reactions_override: Option<bool>,
+    byte_reactions: bool,
     transition: f32,
     prior_cores: Vec<f32>,
     private: bool,
@@ -79,6 +92,7 @@ pub struct App {
     selected_adapter: Option<AdapterId>,
     icons: IconCache,
     table: Table,
+    swarm: swarm::View,
     containers: containers::View,
     container_feed: crate::containers::Monitor,
     byte: byte::Byte,
@@ -122,11 +136,16 @@ impl App {
         }
         let mut table = Table::default();
         table.expanded = options.view == "processes";
-        table.containers = options.view == "containers";
+        table.pane = match options.view.as_str() {
+            "containers" => Pane::Containers,
+            "swarm" | "swarm-settings" => Pane::Swarm,
+            _ => Pane::Processes,
+        };
         table.sort = prefs.sort;
         table.grouped = prefs.grouped;
         let dialog = match options.view.as_str() {
             "settings" => Some(Dialog::Settings),
+            "swarm-settings" => Some(Dialog::Swarm),
             "licenses" => Some(Dialog::Licenses),
             "byte" | "patterns" if options.size[0] < 1300.0 => Some(Dialog::Guide),
             name => Instrument::ALL
@@ -168,6 +187,15 @@ impl App {
                 prefs.motion
             },
             motion: !options.still && prefs.motion.unwrap_or_else(preferences::system_motion),
+            reactions_override: if options.still {
+                Some(false)
+            } else {
+                prefs.byte_reactions
+            },
+            byte_reactions: !options.still
+                && prefs
+                    .byte_reactions
+                    .unwrap_or_else(preferences::system_motion),
             transition: 1.0,
             prior_cores: Vec::new(),
             private: options.private && options.snapshot.is_some(),
@@ -178,6 +206,7 @@ impl App {
             selected_adapter: None,
             icons: IconCache::new(ctx),
             table,
+            swarm: swarm::View::new(options.snapshot.is_none()),
             containers: containers::View::default(),
             container_feed: crate::containers::Monitor::default(),
             byte,
@@ -220,6 +249,14 @@ impl App {
     fn byte_docked(&self, ctx: &egui::Context) -> bool {
         self.byte.enabled && ctx.content_rect().width() >= 1300.0 && !self.table.expanded
     }
+    fn draw_byte(&mut self, ui: &mut Ui, area: Rect) -> bool {
+        self.byte.draw(
+            ui,
+            area,
+            self.byte_reactions && !self.private,
+            self.schedule.paused,
+        )
+    }
     fn toggle_byte(&mut self, ctx: &egui::Context) {
         if ctx.content_rect().width() < 1300.0 || self.table.expanded {
             self.dialog = Some(Dialog::Guide);
@@ -228,15 +265,16 @@ impl App {
         }
     }
     fn focus_filter(&mut self) {
-        if self.table.containers {
-            self.containers.focus();
-        } else {
-            self.table.focus();
+        match self.table.pane {
+            Pane::Swarm => self.swarm.focus(),
+            Pane::Containers => self.containers.focus(),
+            Pane::Processes => self.table.focus(),
         }
     }
     fn keyboard(&mut self, ctx: &egui::Context) {
         if ctx.memory(|m| {
-            m.has_focus(table::search_id())
+            swarm::typing(m)
+                || m.has_focus(table::search_id())
                 || m.has_focus(containers::search_id())
                 || m.had_focus_last_frame(containers::search_id())
                 || m.has_focus(byte::input_id())
@@ -263,20 +301,31 @@ impl App {
             self.toggle_byte(ctx);
         }
         if key(Key::C) {
-            self.table.containers = !self.table.containers;
+            self.table.pane = if self.table.pane == Pane::Containers {
+                Pane::Processes
+            } else {
+                Pane::Containers
+            };
         }
-        if !self.table.containers && key(Key::G) {
+        if key(Key::M) {
+            self.table.pane = if self.table.pane == Pane::Swarm {
+                Pane::Processes
+            } else {
+                Pane::Swarm
+            };
+        }
+        if self.table.pane == Pane::Processes && key(Key::G) {
             self.table.toggle_grouping();
         }
-        if !self.table.containers && key(Key::W) {
+        if self.table.pane == Pane::Processes && key(Key::W) {
             self.table.cycle_power();
         }
         for (k, reverse) in [(Key::S, false), (Key::R, true)] {
             if key(k) {
-                if self.table.containers {
-                    self.containers.cycle_sort(reverse);
-                } else {
-                    self.table.cycle_sort(reverse);
+                match self.table.pane {
+                    Pane::Containers => self.containers.cycle_sort(reverse),
+                    Pane::Processes => self.table.cycle_sort(reverse),
+                    Pane::Swarm => self.swarm.cycle_sort(reverse),
                 }
             }
         }
@@ -300,32 +349,42 @@ impl App {
         }
         for (k, step) in [(Key::ArrowUp, -1), (Key::ArrowDown, 1)] {
             if focus_free && key(k) {
-                if self.table.containers {
-                    self.containers.navigate(step);
-                } else {
-                    self.table.navigate(step);
+                match self.table.pane {
+                    Pane::Containers => self.containers.navigate(step),
+                    Pane::Processes => self.table.navigate(step),
+                    Pane::Swarm => self.swarm.navigate(step),
                 }
             }
         }
         if focus_free && key(Key::Enter) {
-            if self.table.containers {
+            if self.table.pane == Pane::Swarm {
+                if let Some(idx) = self.swarm.selection() {
+                    self.dialog = Some(Dialog::Mac(idx));
+                } else {
+                    self.swarm.edit(None);
+                    self.dialog = Some(Dialog::Swarm);
+                }
+            } else if self.table.pane == Pane::Containers {
                 self.containers.toggle_details();
             } else if let Some(id) = self.table.selected() {
                 self.dialog = Some(Dialog::Process(id));
             }
         }
         if key(Key::Escape) {
-            if self.table.containers
+            if self.table.pane == Pane::Swarm && self.swarm.clear_filter() {
+                return;
+            }
+            if self.table.pane == Pane::Containers
                 && (self.containers.dismiss_details() || self.containers.clear_filter())
             {
                 return;
             }
-            if !self.table.containers && !self.table.filter.is_empty() {
+            if self.table.pane == Pane::Processes && !self.table.filter.is_empty() {
                 self.table.search(String::new());
             } else if self.table.expanded {
                 self.table.expanded = false;
-            } else if self.table.containers {
-                self.table.containers = false;
+            } else if self.table.pane != Pane::Processes {
+                self.table.pane = Pane::Processes;
             } else if ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)) {
                 ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
             }
@@ -697,11 +756,13 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
+        self.swarm.stop();
         let prefs = Preferences {
             millis: self.schedule.millis,
             history: self.window,
             sensors: self.schedule.gpu_sensors,
             motion: self.motion_override,
+            byte_reactions: self.reactions_override,
             byte: self.byte.enabled,
             lookback: self.byte.window,
             grouped: self.table.grouped,
@@ -717,10 +778,12 @@ impl eframe::App for App {
         // its own paint, so only submit that one command at the deadline.
         self.screenshot(ctx);
         let inbox = self.monitor.take();
-        let active = self.table.containers
+        self.swarm
+            .sync(ctx, self.table.pane == Pane::Swarm, self.schedule.paused);
+        let active = self.table.pane == Pane::Containers
             && !self.schedule.paused
             && (self.capture.is_some() || ctx.input(|i| i.viewport().visible() != Some(false)));
-        if !self.table.containers || (!active && !self.schedule.paused) {
+        if self.table.pane != Pane::Containers || (!active && !self.schedule.paused) {
             // A pause preserves only a snapshot of the open view. Never
             // present readings from an earlier visit as the current list.
             self.containers.clear_snapshot();
@@ -747,8 +810,10 @@ impl eframe::App for App {
         if let Some(mut update) = inbox.latest
             && (update.ready || self.last_read.is_none())
         {
-            if self.motion_override.is_none() {
-                self.motion = preferences::system_motion();
+            if self.motion_override.is_none() || self.reactions_override.is_none() {
+                let system = preferences::system_motion();
+                self.motion = self.motion_override.unwrap_or(system);
+                self.byte_reactions = self.reactions_override.unwrap_or(system);
             }
             if self.private {
                 anonymize(&mut update.data);
@@ -760,6 +825,7 @@ impl eframe::App for App {
                 self.waiting_since = None;
                 self.prior_cores = std::mem::take(&mut self.sample.host.cores);
             }
+            self.swarm.record_local(&update.data.host, update.ready);
             self.sampled_at = update.time;
             self.sample = update.data;
         }
@@ -801,10 +867,7 @@ impl eframe::App for App {
             };
             let side = body.with_min_x(body.right() - width);
             body.set_right(side.left() - gap);
-            if self
-                .byte
-                .draw(ui, side, self.motion && !self.private, self.schedule.paused)
-            {
+            if self.draw_byte(ui, side) {
                 self.byte.enabled = false;
             }
         }
@@ -817,18 +880,34 @@ impl eframe::App for App {
             }
             body.set_top(panels.bottom() + gap);
         }
-        if self.table.containers {
-            if self.containers.show(
-                ui,
-                body,
-                &mut self.table.expanded,
-                self.schedule.paused,
-                self.container_feed.loading(),
-            ) {
-                self.table.containers = false;
+        match self.table.pane {
+            Pane::Containers => {
+                self.table.pane = self.containers.show(
+                    ui,
+                    body,
+                    &mut self.table.expanded,
+                    self.schedule.paused,
+                    self.container_feed.loading(),
+                )
             }
-        } else if let Some(row) = self.table.show(ui, body, &mut self.icons) {
-            self.dialog = Some(Dialog::Process(row));
+            Pane::Processes => {
+                if let Some(row) = self.table.show(ui, body, &mut self.icons) {
+                    self.dialog = Some(Dialog::Process(row));
+                }
+            }
+            Pane::Swarm => {
+                let (color, status) = self.status(&ctx);
+                let local = (status, color);
+                match self
+                    .swarm
+                    .show(ui, body, &mut self.table.expanded, local, &self.history)
+                {
+                    swarm::Action::Pane(pane) => self.table.pane = pane,
+                    swarm::Action::Manage => self.dialog = Some(Dialog::Swarm),
+                    swarm::Action::Inspect(idx) => self.dialog = Some(Dialog::Mac(idx)),
+                    swarm::Action::None => (),
+                }
+            }
         }
         self.footer(
             ui,
@@ -840,6 +919,10 @@ impl eframe::App for App {
             ),
         );
         self.dialogs(&ctx);
+        // Act on a pause, a host edit or a tab switch in the same frame,
+        // including the final visible frame before the app is covered.
+        self.swarm
+            .sync(&ctx, self.table.pane == Pane::Swarm, self.schedule.paused);
     }
     fn clear_color(&self, _: &Visuals) -> [f32; 4] {
         BASE.to_normalized_gamma_f32()

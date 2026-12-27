@@ -1,6 +1,6 @@
 //! Native menu events must wake the view while paused. Cocoa dispatch and
 //! egui frames run on the main thread; no raw pointer to App crosses the ABI.
-use super::{App, Dialog, Instrument, byte, containers, table};
+use super::{App, Dialog, Instrument, Pane, byte, containers, swarm, table};
 use eframe::egui::Context;
 use std::cell::RefCell;
 
@@ -45,19 +45,21 @@ impl App {
                 m.surrender_focus(table::search_id());
                 m.surrender_focus(containers::search_id());
                 m.surrender_focus(byte::input_id());
+                swarm::surrender(m);
             });
             match tag {
                 0 => {
                     self.table.expanded = false;
-                    self.table.containers = false;
+                    self.table.pane = Pane::Processes;
                 }
                 1..=6 => self.dialog = Some(Dialog::Instrument(Instrument::ALL[tag as usize - 1])),
                 7 => self.focus_filter(),
                 8 => {
-                    self.table.containers = false;
+                    self.table.pane = Pane::Processes;
                     self.table.expanded = true;
                 }
-                13 => self.table.containers = true,
+                13 => self.table.pane = Pane::Containers,
+                15 => self.table.pane = Pane::Swarm,
                 9 | 14 => {
                     if ctx.content_rect().width() >= 1300. && !self.table.expanded {
                         self.byte.enabled = true;
@@ -72,7 +74,7 @@ impl App {
                 }
                 10 => self.dialog = Some(Dialog::Settings),
                 12 => {
-                    self.table.containers = false;
+                    self.table.pane = Pane::Processes;
                     self.table.toggle_grouping();
                 }
                 _ => {}
@@ -95,11 +97,15 @@ mod tests {
         dispatch(13);
         dispatch(7);
         frame(&mut app, 1440.);
-        assert!(app.table.containers);
+        assert!(app.table.pane == Pane::Containers);
         assert!(ctx.memory(|m| m.has_focus(containers::search_id())));
+        dispatch(15);
+        frame(&mut app, 1440.);
+        assert_eq!(app.table.pane, Pane::Swarm);
+        assert!(!ctx.memory(|m| m.has_focus(containers::search_id())));
         dispatch(8);
         frame(&mut app, 1440.);
-        assert!(!app.table.containers && app.table.expanded);
+        assert!(app.table.pane == Pane::Processes && app.table.expanded);
         dispatch(14);
         frame(&mut app, 1440.);
         assert_eq!(app.dialog, Some(Dialog::Guide));

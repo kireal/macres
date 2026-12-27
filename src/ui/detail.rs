@@ -62,10 +62,7 @@ impl App {
                 .show(ctx, |ui| {
                     let (r, _) =
                         ui.allocate_exact_size(vec2(340.0, dims.y.min(835.)), Sense::hover());
-                    if self
-                        .byte
-                        .draw(ui, r, self.motion && !self.private, self.schedule.paused)
-                    {
+                    if self.draw_byte(ui, r) {
                         ui.close();
                     }
                 });
@@ -86,6 +83,13 @@ impl App {
                 Glyph::Settings,
                 MINT,
             ),
+            Dialog::Mac(_) => (
+                vec2(900., 645.).min(dims),
+                "MACHINE",
+                Glyph::Computer,
+                VIOLET,
+            ),
+            Dialog::Swarm => (vec2(700., 530.).min(dims), "SWARM", Glyph::Swarm, VIOLET),
             Dialog::Licenses => (vec2(830., 620.).min(dims), "LICENSES", Glyph::List, MINT),
             Dialog::Process(_) => (
                 vec2(710.0, 478.0).min(dims),
@@ -130,10 +134,39 @@ impl App {
                         }
                         licenses(ui, content.with_min_y(content.top() + 5.));
                     }
+                    Dialog::Mac(idx) => {
+                        self.history_picker(
+                            ui,
+                            rect(inner.right() - RANGE_WIDTH - 50., y - 14., RANGE_WIDTH, 28.),
+                            "swarm-history",
+                        );
+                        if matches!(
+                            self.swarm
+                                .details(ui, content, *idx, &self.history, self.window),
+                            swarm::Action::Manage
+                        ) {
+                            self.dialog = Some(Dialog::Swarm);
+                        }
+                    }
+                    Dialog::Swarm => {
+                        if self.swarm.editor(ui, content, self.schedule.paused) {
+                            self.table.pane = Pane::Swarm;
+                            ui.close();
+                        }
+                    }
                     Dialog::Settings => {
                         if action(
                             ui,
-                            rect(title.right() + 18., y - 14., 112., 29.),
+                            rect(title.right() + 18., y - 14., 104., 29.),
+                            "Swarm",
+                            Glyph::Swarm,
+                        ) {
+                            self.swarm.edit(None);
+                            self.dialog = Some(Dialog::Swarm);
+                        }
+                        if action(
+                            ui,
+                            rect(title.right() + 130., y - 14., 112., 29.),
                             "Licenses",
                             Glyph::List,
                         ) {
@@ -287,27 +320,42 @@ impl App {
             self.schedule.gpu_sensors = !self.schedule.gpu_sensors;
             self.monitor.change(self.schedule);
         }
-        row("Smooth updates", y + 210.);
+        for (line, name, setting, enabled) in [
+            (
+                y + 207.,
+                "Smooth updates",
+                &mut self.motion_override,
+                &mut self.motion,
+            ),
+            (
+                y + 247.,
+                "Byte reactions",
+                &mut self.reactions_override,
+                &mut self.byte_reactions,
+            ),
+        ] {
+            row(name, line);
+            for (i, (label, value)) in [("System", None), ("On", Some(true)), ("Off", Some(false))]
+                .into_iter()
+                .enumerate()
+            {
+                let item = rect(r.right() - 215. + i as f32 * 73., line - 15., 68., 30.);
+                if choice(ui, item, name, label, *setting == value) {
+                    *setting = value;
+                    *enabled = value.unwrap_or_else(super::preferences::system_motion);
+                }
+            }
+        }
         left(
             p,
             x,
-            y + 230.,
+            y + 275.,
             "System follows Reduce Motion in macOS.",
             sans(12.7),
             MUTED,
         );
-        for (i, (label, value)) in [("System", None), ("On", Some(true)), ("Off", Some(false))]
-            .into_iter()
-            .enumerate()
-        {
-            let item = rect(r.right() - 215.0 + i as f32 * 73.0, y + 202., 68., 30.);
-            if choice(ui, item, "motion", label, self.motion_override == value) {
-                self.motion_override = value;
-                self.motion = value.unwrap_or_else(super::preferences::system_motion);
-            }
-        }
-        let y = y + 54.0;
-        hline(p, x, y + 193.0, r.width(), LINE);
+        hline(p, x, y + 292., r.width(), LINE);
+        let y = y + 94.;
         let connected = self.sample.power.sensors;
         let status = if connected {
             "macmon  •  Metal"
@@ -325,17 +373,8 @@ impl App {
             mono(13.0),
             if connected { MINT } else { MUTED },
         );
-        left(
-            p,
-            x,
-            y + 242.0,
-            "Readings stay on this Mac. Dashes mark unavailable or protected counters.",
-            sans(13.0),
-            MUTED,
-        );
-
-        hline(p, x, y + 266.0, r.width(), LINE);
-        left(p, x, y + 293.0, "SHORTCUTS", pixel(21.0), BRIGHT);
+        hline(p, x, y + 240., r.width(), LINE);
+        left(p, x, y + 262., "SHORTCUTS", pixel(21.), BRIGHT);
         for (i, (key, action)) in [
             ("Space", "Pause or resume"),
             ("1–6", "Open a panel"),
@@ -344,7 +383,7 @@ impl App {
             ("G", "Group by name"),
             ("F", "Full list"),
             ("S / R", "Sort / reverse"),
-            ("C", "Containers"),
+            ("C / M", "Containers / Swarm"),
             ("Enter", "Details"),
             ("P", "Always on top"),
             ("Ctrl Cmd F", "Full screen"),
@@ -354,7 +393,7 @@ impl App {
         .enumerate()
         {
             let x = x + (i % 3) as f32 * (r.width() / 3.0);
-            let y = y + 323.0 + (i / 3) as f32 * 28.0;
+            let y = y + 287.0 + (i / 3) as f32 * 26.0;
             left(p, x, y, key, mono(12.0), MINT);
             let indent = if key.len() > 8 { 82.0 } else { 57.0 };
             left(p, x + indent, y, action, sans(12.8), INK);

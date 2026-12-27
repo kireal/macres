@@ -10,6 +10,26 @@ MacRes runs on Apple silicon Macs with macOS 13 or later. It uses Metal to draw 
 
 For a portable copy, expand the **[Apple silicon ZIP](https://github.com/kireal/macres/releases/latest/download/MacRes-apple-silicon.zip)** in Finder and open the app in a writable folder. Both packages contain the same app.
 
+### Homebrew
+
+Install from the project’s [public tap](https://github.com/kireal/homebrew-tap). Homebrew checks the disk image against the SHA-256 pinned in the [cask](https://github.com/kireal/homebrew-tap/blob/main/Casks/macres.rb).
+
+```sh
+brew install --cask kireal/tap/macres
+open -a MacRes
+```
+
+If you already installed manually, quit MacRes and move any existing copy in the destination folder aside first. Keep the copy you intend to use. A second installation in your own Applications directory can make it difficult to tell which version opened.
+
+To update a Homebrew installation, quit the app and run both commands.
+
+```sh
+brew update
+brew upgrade --cask kireal/tap/macres
+```
+
+To remove it, run `brew uninstall --cask kireal/tap/macres`. Your preferences and saved Mac addresses stay in your Library.
+
 ## Check your download
 
 Releases are ad hoc signed and have no Apple notarization. macOS may show a warning. See [Apple’s instructions for apps from unidentified developers](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac). Open the app only if you trust its source.
@@ -28,7 +48,9 @@ Hover over a graph to see the value at the pointer. The readout stays in one pla
 
 Choose **30s**, **1m**, **5m**, **15m**, **30m** or **1h** below the dashboard, inside a panel or in Settings. Until the range fills up, the footer shows how much history is available. The graph range and Byte’s lookback period are independent.
 
-- **CPU** shows a strip of core meters just above Power. Hover for the load on one core. In the detail view, hover over a core for its active clock when available. E, P and S indicate efficiency, performance and super cores. When the Mac reports temperature, the panel adds a gold graph in degrees Celsius. The two graphs share the sample column. One missed reading leaves a gap. A second hides the temperature graph.
+When sampling pauses, the graph holds its position until a fresh reading arrives. The line then connects the measurements on either side. Hover over an interval with no data to see **No sample**. Paused time stays out of the averages.
+
+- **CPU** shows a strip of core meters just above Power. Hover for the load on one core. In the detail view, hover over a core for its active clock when available. E, P and S indicate efficiency, performance and super cores. When the Mac reports temperature, the panel adds a gold graph in degrees Celsius. The two graphs share the sample column. One missed reading leaves the current temperature blank. A second hides the temperature graph.
 - **GPU** shows graphics activity, clocks and memory. GPU memory comes from the same unified RAM as app memory. The panel separates GPU device load from time spent in active frequency states.
 - **Memory** shows pressure, wired and compressed memory, and swap.
 - **Power** shows available meters, fans and battery readings. The label beside the main number shows its scope. Fanless Macs have no fan reading.
@@ -74,6 +96,37 @@ CPU uses **100% per virtual CPU**. A container using two cores can show 200%. Me
 
 Keep the view open and try `Container CPU`, `OrbStack RAM` or `Docker disk writes` in Byte. Byte uses the latest snapshot, with a separate answer for each engine. Pausing freezes it. Leaving the view clears it. See [container data and limits](Measurements.md#containers).
 
+## Swarm
+
+Press `⌘K` or `M` to compare **This Mac** with up to 12 other Macs. Click **Add Mac** or open **Settings → Swarm**. Only the Mac showing the dashboard needs MacRes.
+
+1. On the other Mac, check [Remote Login](https://support.apple.com/guide/mac-help/allow-a-remote-computer-to-access-your-mac-mchlp1066/mac) under **System Settings → General → Sharing**. Limit access to the intended account. Ordinary read access is enough.
+2. From this Mac, check that you can log in from Terminal using a trusted SSH key or agent. For example, use `ssh alex@studio.local`. Verify the host fingerprint independently before trusting a new key, then type `exit` to end that session.
+3. Enter the same destination in MacRes, such as `alex@studio.local`, `studio` or `192.0.2.10`. An IPv6 address also works. Use an alias in `~/.ssh/config` for a custom port or identity. A display name is optional.
+4. Click **Add & connect**. Approve your SSH agent if prompted. When monitoring a nearby Mac, macOS may ask you to allow [local network access](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy). Check **System Settings → Privacy &amp; Security → Local Network** if you previously declined. The first sample sets a baseline. New readings arrive about every two seconds.
+
+![Swarm comparing This Mac with three other Macs](Swarm.png)
+
+*The machine names and readings in this example are simulated.*
+
+The local row stays visible while you scroll. Filter remote rows by address or display name with `⌘F`. Click a heading to sort and a row to inspect its four charts. Hover over a graph to read an earlier sample. Press `F` for a larger list. The six dashboard panels, processes and Byte continue to describe this Mac.
+
+Choose **Disconnect** in a Mac’s detail view to stop that connection for the session. Use **Connect** to resume. **Edit** opens the list of saved Macs. To forget one, choose **Remove**, then **Remove Mac**. Pausing the app freezes the display and closes SSH connections. Leaving Swarm closes them and clears remote history. The next time you open Swarm, saved Macs can reconnect. Your SSH agent may request approval again. While Swarm is selected, monitoring continues in the background, including when MacRes is hidden.
+
+### If a Mac has no readings
+
+| Status | What to do |
+| --- | --- |
+| Connecting or Sampling | Allow time for your agent and the first two readings. |
+| Delayed or Offline | Check sleep, DNS, network or VPN, and Local Network permission for MacRes. Temporary connection failures retry with increasing delays, up to one minute. |
+| Slow link | Several intervals were missed in a row. Check the network or VPN and choose **Retry** when the connection stabilizes. |
+| SSH refused or No address | Check Remote Login and the SSH name from Terminal. |
+| Verify key or Key changed | Confirm the Mac’s identity with its owner before updating trust in Terminal. |
+| Key locked, Login failed or No response | Check the account and SSH agent, then choose **Retry**. MacRes cannot answer password prompts. |
+| Unsupported or Unreadable | Check that SSH can run the standard macOS shell and tools. See [Swarm measurements](Measurements.md#swarm). |
+
+MacRes uses the system SSH client and your existing [SSH configuration](https://man.openbsd.org/ssh_config). Use only trusted destinations and configurations. There is no network scan or broadcast. The other Mac runs a temporary read-only sampler. It returns aggregate counters without process names or arguments. MacRes saves addresses and labels in `~/Library/Application Support/MacRes/swarm.json`. Passwords, keys and remote readings are never saved by MacRes. If the file cannot be read, check it and reopen MacRes. The app leaves unreadable files untouched.
+
 ## Ask Byte
 
 Press `⌘B` to ask a question. Try “What happened in the last 30 minutes?”, “Who was writing to disk?”, “RAM change”, “Energy 1h” or “GPU temperature”. Click **Recap**, **I/O bursts**, **Top apps**, a highlighted event or a summary reading for more detail. Type `help` for examples.
@@ -108,13 +161,14 @@ Byte checks about every ten seconds. Some findings can appear after 15–30 seco
 | Space or Command-P | Pause or resume sampling |
 | 1–6 or Command-1–6 | CPU, GPU, memory, power, network or disk |
 | Command-0 / Command-7 | Dashboard / full process list |
-| C / Command-8 | Switch lists / open Containers |
+| C / Command-8 | Toggle Containers / open Containers |
+| M / Command-K | Toggle Swarm / open Swarm |
 | Command-9 | Open App Patterns |
 | B / Command-B | Toggle Byte / ask a question |
 | F / G | Toggle full list / group by name |
 | S / R | Cycle sort key / reverse order |
 | W | Cycle estimated CPU, GPU and combined watts |
-| Up, Down, Return | Select a process or inspect a container |
+| Up, Down, Return | Select a process, container or Mac and inspect it |
 | / or Command-F | Filter the active list |
 | P / Control-Command-F | Always on top / full screen |
 | Command-comma or F1 | Settings, shortcuts and license notices |
@@ -123,7 +177,7 @@ Byte checks about every ten seconds. Some findings can appear after 15–30 seco
 
 ## Settings
 
-Choose a sample interval of 0.5, 1, 2 or 5 seconds. Smooth updates follow the Mac’s Reduce Motion preference by default. Choose Off for fewer redraws. MacRes keeps sampling in the background while the computer is awake. Pause to stop sampling and the network helper. On resume, a fresh pair of samples supplies the first rates.
+Choose a sample interval of 0.5, 1, 2 or 5 seconds. **Smooth updates** animates charts and meters. **Byte reactions** controls the portrait separately. Both follow the Mac’s Reduce Motion preference when set to **System**. Turn smooth updates off and leave reactions on to keep Byte responsive between readings, even at five-second intervals. MacRes keeps sampling in the background while the computer is awake. Pause to stop sampling, the network helper and any Swarm connections. On resume, a fresh pair of samples supplies the first rates.
 
 MacRes saves preferences on normal exit in `~/Library/Application Support/MacRes/preferences.ini`. The file holds only display and sampling choices.
 
@@ -140,8 +194,8 @@ app=/Applications/MacRes.app/Contents/MacOS/MacRes
 
 Adjust the path if you installed the app in your own Applications folder. For a local build, set `app=dist/MacRes.app/Contents/MacOS/MacRes`.
 
-- `--view` accepts `dashboard`, `byte`, `patterns`, `processes`, `containers`, `cpu`, `gpu`, `memory`, `power`, `network`, `disk`, `settings` and `licenses`.
+- `--view` accepts `dashboard`, `byte`, `patterns`, `processes`, `containers`, `swarm`, `swarm-settings`, `cpu`, `gpu`, `memory`, `power`, `network`, `disk`, `settings` and `licenses`.
 - `--size WIDTHxHEIGHT` uses logical points. PNGs use the display’s backing resolution.
-- `--still` disables motion. `--counters-only` skips optional Apple silicon sensors for that session.
-- `--snapshot PATH` saves a PNG and closes the window. `--after` accepts 1–900 seconds and defaults to 10. Choose an existing folder you can write to. If macOS asks for access to an external drive, you can save the snapshot in your home folder instead.
+- `--still` starts with chart motion and Byte reactions off. `--counters-only` skips optional Apple silicon sensors for that session.
+- `--snapshot PATH` saves a PNG and closes the window. Snapshots always skip saved Swarm hosts and SSH connections, even without `--private`. `--after` accepts 1–900 seconds and defaults to 10. Choose an existing folder you can write to. If macOS asks for access to an external drive, you can save the snapshot in your home folder instead.
 - `--private` masks process names, PIDs, container and engine identifiers, image names, status messages and selected hardware labels in snapshots. It omits App Patterns. Inspect the image before sharing. Capacities, uptime, CPU layout and activity can still be visible.

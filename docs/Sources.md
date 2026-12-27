@@ -2,7 +2,7 @@
 
 ## From WinRes to MacRes
 
-MacRes adapts the [WinRes dashboard, process explorer, Byte and artwork](https://github.com/kireal/winres/tree/5f9ae139f9fd1bd9085b70211468227b9d74f52e) for Apple silicon. [Rust and egui](../src/ui) prepare the display. [wgpu](../src/main.rs) draws it with Metal. The [native bridge](../native/mac.m) provides AppKit menus, application icons, motion preferences and access to macOS counters.
+MacRes adapts the [WinRes dashboard, process explorer, Byte and artwork](https://github.com/kireal/winres/tree/7b2aa2bfa52b2f098bb55a55135a4d7904712dd7) for Apple silicon. [Rust and egui](../src/ui) prepare the display. [wgpu](../src/main.rs) draws it with Metal. The [native bridge](../native/mac.m) provides AppKit menus, application icons, motion preferences and access to macOS counters.
 
 The [art generators](../assets) create the skyline, pixel-art mascot and Byte’s poses at build time. [Byte’s desk](../src/ui/byte/scene.rs) adds motion and reacts to the pointer. The app bundles Jersey 10, Geist and JetBrains Mono. Their Open Font Licenses are included with the [fonts](../assets/fonts) and in the [third-party notices](../THIRD-PARTY.txt).
 
@@ -13,6 +13,8 @@ The [art generators](../assets) create the skyline, pixel-art mascot and Byte’
 - [Graphics sampling](../src/telemetry/gpu.rs) joins GPU queue observations by registry entry and owner. [Process sampling](../src/telemetry/processes.rs) checks PID and creation time before calculating rates. [Network attribution](../src/telemetry/nettop.rs) uses the built-in nettop tool.
 - [Device sampling](../src/telemetry/io.rs) tracks physical disk counters and interfaces independently. It associates APFS capacity with the physical storage driver and avoids adding shared volumes twice.
 - The [container worker](../src/containers.rs) allows one pending snapshot. Each [local engine](../src/containers/docker.rs) has a two-second budget. The [native transport](../native/docker.c) uses the system [libcurl Unix socket option](https://curl.se/libcurl/c/CURLOPT_UNIX_SOCKET_PATH.html), with proxies and redirects disabled. The reader requests v1.44 first and checks the local engine’s advertised API on a version rejection. One-shot stats require v1.41 or later. Each request has an 800 ms limit. The list is capped at 4 MiB and each stats response at 512 KiB. See [Docker’s API version matrix](https://docs.docker.com/reference/api/engine/#api-version-matrix).
+- The [Swarm worker](../src/swarm/mod.rs) owns one [OpenSSH child](../src/swarm/ssh.rs) per active host. It uses nonblocking pipes and a bounded line parser. The host is a validated argument. [OpenSSH options](https://man.openbsd.org/ssh_config) require a trusted host key, use batch mode and disable forwarding. The [collector](../src/swarm/collect.zsh) receives an empty acknowledgement after each sample. The shell keeps draining the counters while waiting for the reply. At the next check after a 12-second timeout it stops collecting if the reply is still missing.
+- The [Swarm decoder](../src/swarm/protocol.rs) checks sequence and interval before converting rounded byte counts to per-second rates. Each host keeps a separate [history](../src/ui/swarm.rs). A paused or closed pane has no active sessions. [Saved hosts](../src/swarm/config.rs) are limited to 12 destinations and a 16 KiB file written with owner-only permissions.
 
 Read [How readings work](Measurements.md) for the meaning of the numbers, meter selection and limitations.
 
@@ -44,13 +46,13 @@ For growth, the middle third must account for 20–80% of the rise and the recen
 
 ## Drawing charts
 
-The rolling [history](../src/history.rs) can show an hour at a half-second cadence. It keeps boundary samples for transitions. The [chart renderer](../src/ui/chart.rs) preserves local highs and lows in time order within each display pixel and respects gaps. Hover inspection uses the visible time axis. Statistics use the original samples. Metal draws the resulting geometry. The process list lays out only visible rows.
+The rolling [history](../src/history.rs) can show an hour at a half-second cadence. It keeps boundary samples for transitions. The [chart renderer](../src/ui/chart.rs) preserves local highs and lows in time order within each display pixel. It joins measured endpoints across missed updates, while hover inspection uses only the measured samples on the visible time axis. Statistics use the original samples. Metal draws the resulting geometry. The process list lays out only visible rows.
 
 ## Testing and benchmarks
 
-The regular tests exercise process grouping, filters, power estimates, device identity, counter resets, sampling gaps, a simulated hour of activity, display scaling, chart geometry and keyboard navigation. CI runs the regular tests and verifies packaging without opening a window. Use a Mac with a working Metal display for the full [smoke test](../scripts/smoke.sh).
+The regular tests exercise Swarm host editing, SSH failure handling, counter parsing, pause and reconnect state, process grouping, filters, power estimates, device identity, counter resets, sampling gaps, a simulated hour of activity, display scaling, chart geometry and keyboard navigation. CI runs the regular tests and verifies packaging without opening a window. Use a Mac with a working Metal display for the full [smoke test](../scripts/smoke.sh).
 
-The optional tests check available local Docker sockets, read the local counters, exercise pause and sensor opt-out, check Mach host reference counts and measure CPU-side display work. Run them one at a time because the live benchmark measures CPU time for the entire test process.
+The optional tests run the Swarm collector locally without SSH, check available local Docker sockets, read the local counters, exercise pause and sensor opt-out, check Mach host reference counts and measure CPU-side display work. Run them one at a time because the live benchmark measures CPU time for the entire test process.
 
 ```sh
 cargo test --release --locked -- --ignored --test-threads=1 --nocapture

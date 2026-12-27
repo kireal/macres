@@ -6,7 +6,15 @@ A pixel-art resource monitor for **Apple silicon Macs**, written in Rust and ren
 
 **[Download MacRes for Apple silicon](https://github.com/kireal/macres/releases/latest/download/MacRes-apple-silicon.dmg)** · [Portable ZIP](https://github.com/kireal/macres/releases/latest/download/MacRes-apple-silicon.zip) · [Releases and checksums](https://github.com/kireal/macres/releases/latest)
 
-Open the disk image and drag **MacRes** to **Applications**. Requires an M-series Mac with macOS 13 or later. No Homebrew, extra sensor tools or account needed. Tested on an M4 running macOS 15.8.3. The app is ad hoc signed and has no Apple notarization. [Check your download](docs/Guide.md#check-your-download).
+## Install
+
+Open the disk image and drag **MacRes** to **Applications**, or use the [Homebrew tap](https://github.com/kireal/homebrew-tap).
+
+```sh
+brew install --cask kireal/tap/macres
+```
+
+Requires an M-series Mac with macOS 13 or later. Tested on an M4 running macOS 15.8.3. The app is ad hoc signed and has no Apple notarization. [Check your download](docs/Guide.md#check-your-download) or [upgrade with Homebrew](docs/Guide.md#homebrew).
 
 ![MacRes dashboard with six live charts, a sortable process list and Byte explaining a rise in one app’s memory use](docs/MacRes.png)
 
@@ -18,9 +26,10 @@ Open the disk image and drag **MacRes** to **Applications**. Requires an M-serie
 - **Check individual cores.** Hover over a meter above Power for one core’s load. Press `1` to compare CPU load with temperature and see clocks for each core. Press `2` for GPU activity and unified memory.
 - **Find a process.** Press `⌘F`, type `cpu>2 ram>1g` and click a heading to sort. Press `G` to group by name or `W` to compare CPU, GPU and combined power estimates.
 - **Inspect containers.** Press `C` for a read-only view of [local Docker engines](docs/Guide.md#containers), including OrbStack, Docker Desktop and Colima. Filter by name, image, engine or ID.
+- **Compare Macs.** Press `⌘K` for [Swarm](docs/Guide.md#swarm). Choose **Add Mac** and enter an SSH alias, name or IP. Compare CPU, memory, disk activity and network traffic without installing anything on the other Mac.
 - **Ask Byte.** Press `⌘B` and try “What happened in the last 30 minutes?” or “Which apps are growing?” Open [App Patterns](docs/Guide.md#app-patterns) with `⌘9` for rising RAM use, repeated bursts and sustained load. Try `CPU for Final Cut Pro` or `PID 1234`. History stays in memory for up to one hour.
 - **Say hello.** Move across Byte’s desk, hover over the mug or plant, then click Byte for a wave. Click the speech bubble to return to automatic updates.
-- **Tune the display.** Press `⌘,` to choose sampling, motion and sensor options. Press `Space` to pause.
+- **Tune the display.** Press `⌘,` to set the sampling interval, chart motion and Byte reactions independently. Press `Space` to pause.
 
 Temperature, fan and power readings depend on your Mac. Press `4` to see the power source. **SMC** identifies the system meter. **CPU + GPU** covers only those two components. Process watts are estimates. A dash marks a missing reading or a counter that needs another sample.
 

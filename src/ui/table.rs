@@ -16,7 +16,7 @@ pub struct Table {
     power_view: Option<Column>,
     pub grouped: bool,
     pub expanded: bool,
-    pub containers: bool,
+    pub pane: super::Pane,
     pub filter: String,
     pub rows: Vec<Row>,
     groups: Vec<Row>,
@@ -211,12 +211,16 @@ impl Table {
             .on_hover_text("Show running Docker containers on this Mac  [C]")
             .clicked()
         {
-            self.containers = true;
+            self.pane = super::Pane::Containers;
         }
-        if self.stale && !self.rows.is_empty() && r.width() > 970. {
+        let swarm = rect(containers.right() + 8., y - 15., 96., 30.);
+        if super::swarm::tab(ui, swarm) {
+            self.pane = super::Pane::Swarm;
+        }
+        if self.stale && !self.rows.is_empty() && r.width() > 1140. {
             left(
                 &p,
-                containers.right() + 10.0,
+                swarm.right() + 10.0,
                 y,
                 "Last reading",
                 sans(12.5),
@@ -266,7 +270,9 @@ impl Table {
             self.toggle_grouping();
         }
 
-        let w = (r.width() * 0.24).clamp(220.0, 355.0);
+        let w = (r.width() * 0.24)
+            .clamp(220.0, 355.0)
+            .min(group.left() - swarm.right() - 20.);
         let search = rect(group.left() - w - 9.0, y - 15.0, w, 30.0);
         let focused = ui.memory(|m| m.has_focus(search_id()));
         field(

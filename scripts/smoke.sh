@@ -74,4 +74,6 @@ test_view() {
 }
 test_view byte --size 1440x810
 test_view cpu --size 920x610 --counters-only --still
+test_view swarm --size 1100x768 --still
 test ! -e "home/Library/Application Support/MacRes/preferences.ini"
+test ! -e "home/Library/Application Support/MacRes/swarm.json"

@@ -14,6 +14,7 @@ pub(super) struct Preferences {
     pub sensors: bool,
     /// None follows the Mac's Reduce Motion setting across launches.
     pub motion: Option<bool>,
+    pub byte_reactions: Option<bool>,
     pub byte: bool,
     pub lookback: u64,
     pub grouped: bool,
@@ -34,6 +35,7 @@ impl Default for Preferences {
             history: 60,
             sensors: true,
             motion: None,
+            byte_reactions: None,
             byte: true,
             lookback: 900,
             grouped: false,
@@ -74,6 +76,7 @@ impl Preferences {
                 }
                 "gpu_sensors" => p.sensors = val.parse().unwrap_or(p.sensors),
                 "motion" => p.motion = val.parse().ok(),
+                "byte_reactions" => p.byte_reactions = val.parse().ok(),
                 "byte" => p.byte = val.parse().unwrap_or(p.byte),
                 "lookback_s" => {
                     p.lookback = val
@@ -102,11 +105,13 @@ impl Preferences {
     }
     fn encode(self) -> String {
         format!(
-            "interval_ms={}\nhistory_s={}\ngpu_sensors={}\nmotion={}\nbyte={}\nlookback_s={}\ngroup={}\npin={}\nsort={}\ndescending={}\n",
+            "interval_ms={}\nhistory_s={}\ngpu_sensors={}\nmotion={}\nbyte_reactions={}\nbyte={}\nlookback_s={}\ngroup={}\npin={}\nsort={}\ndescending={}\n",
             self.millis,
             self.history,
             self.sensors,
             self.motion
+                .map_or("system", |on| if on { "true" } else { "false" }),
+            self.byte_reactions
                 .map_or("system", |on| if on { "true" } else { "false" }),
             self.byte,
             self.lookback,
@@ -169,6 +174,19 @@ mod tests {
         }
         assert_eq!(Preferences::parse("motion=bad").motion, None);
         assert_eq!(Preferences::parse("motion=system").motion, None);
+    }
+    #[test]
+    fn older_preferences_keep_byte_independent_of_chart_motion() {
+        let mut prefs =
+            Preferences::parse("interval_ms=5000\nhistory_s=3600\nmotion=false\nbyte=true\n");
+        assert_eq!(prefs.motion, Some(false));
+        assert_eq!(prefs.byte_reactions, None);
+        assert!(prefs.byte);
+        assert_eq!((prefs.millis, prefs.history), (5000, 3600));
+        for choice in [None, Some(true), Some(false)] {
+            prefs.byte_reactions = choice;
+            assert_eq!(Preferences::parse(&prefs.encode()), prefs);
+        }
     }
     #[test]
     fn local_settings_round_trip_even_with_sensor_opt_out() {

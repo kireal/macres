@@ -44,6 +44,12 @@ fn fixture(responses: Vec<(String, u16, String)>, check: impl FnOnce(&Path)) {
                 assert!(Instant::now() < until, "Missing GET {target}");
                 thread::sleep(Duration::from_millis(1));
             };
+            // On macOS accepted sockets inherit O_NONBLOCK from the listener.
+            // The client may still be composing its request at accept time.
+            connection.set_nonblocking(false).unwrap();
+            connection
+                .set_write_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
             connection
                 .set_read_timeout(Some(Duration::from_secs(2)))
                 .unwrap();
