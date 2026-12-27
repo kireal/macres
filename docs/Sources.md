@@ -56,21 +56,21 @@ The optional tests check available local Docker sockets, read the local counters
 cargo test --release --locked -- --ignored --test-threads=1 --nocapture
 ```
 
-The [dashboard benchmark](../src/ui/tests.rs) uses synthetic readings for 620 processes and 32 logical cores with Byte open. Each configuration has 12 warm-up frames and 100 measured frames. One local release run on an M4 with macOS 15.8.3 produced these results with chart transitions enabled.
+The [dashboard benchmark](../src/ui/tests.rs) uses synthetic readings for 620 processes and 32 logical cores with Byte open. Each configuration has 12 warm-up frames and 100 measured frames. The benchmark ran five times in release mode with chart transitions enabled on an M4 running macOS 15.8.3. The table shows the median of the five runs’ medians and the median of their 95th percentiles.
 
 | Dashboard | Chart history | Median | 95th percentile |
 | --- | --- | --- | --- |
-| 1760 × 930 | 1 minute | 0.23 ms | 0.25 ms |
-| 1760 × 930 | 15 minutes | 0.94 ms | 2.05 ms |
-| 1760 × 930 | 30 minutes | 0.88 ms | 1.30 ms |
-| 1760 × 930 | 1 hour | 1.48 ms | 2.90 ms |
-| 3840 × 2160 | 1 minute | 0.30 ms | 0.91 ms |
-| 3840 × 2160 | 15 minutes | 1.03 ms | 1.56 ms |
-| 3840 × 2160 | 30 minutes | 1.66 ms | 3.76 ms |
-| 3840 × 2160 | 1 hour | 1.66 ms | 2.47 ms |
+| 1760 × 930 | 1 minute | 0.25 ms | 0.45 ms |
+| 1760 × 930 | 15 minutes | 0.80 ms | 1.96 ms |
+| 1760 × 930 | 30 minutes | 0.90 ms | 1.85 ms |
+| 1760 × 930 | 1 hour | 1.22 ms | 2.62 ms |
+| 3840 × 2160 | 1 minute | 0.28 ms | 0.85 ms |
+| 3840 × 2160 | 15 minutes | 1.15 ms | 2.50 ms |
+| 3840 × 2160 | 30 minutes | 1.64 ms | 3.35 ms |
+| 3840 × 2160 | 1 hour | 2.13 ms | 3.94 ms |
 
 These timings cover layout and tessellation. They exclude collection, native window handling, the graphics driver and presentation. They vary with the workload and cannot predict frame rate.
 
-In the [app tracker benchmark](../src/patterns.rs), 512 simulated processes ran for one hour of sample time at two samples per second. Updating the tracker took 14.6 µs per tick on average. Its bins reserved 4.5 MiB. Preparing reports for all three windows together took 0.77 ms on average.
+In the [app tracker benchmark](../src/patterns.rs), 512 simulated processes ran for one hour of sample time at two samples per second. Updating the tracker took 15.4 µs per tick on average. Its bins reserved 4.5 MiB. Preparing reports for all three windows together took 0.93 ms on average.
 
-A separate headless check with live M4 counters, motion and Byte took 0.3738 CPU seconds in 20.01 seconds, or 0.187% of total ten-core capacity. It collected 20 samples and prepared 140 frames. The measurement covers the test process only. It excludes the external network helper, the native window and Metal presentation.
+A separate headless check with live M4 counters, motion and Byte took 0.3787 CPU seconds in 20.02 seconds, or 0.189% of total ten-core capacity. It collected 20 samples and prepared 135 frames. The measurement covers the test process only. It excludes the external network helper, the native window and Metal presentation.

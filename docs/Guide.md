@@ -60,7 +60,9 @@ Press `G` to group executables with the same name. Press `W` to cycle the estima
 
 ## Containers
 
-Press `C` to switch between Processes and Containers or `⌘8` to open Containers directly. MacRes looks for a running local Docker engine using the usual sockets for OrbStack, Docker Desktop and Colima’s default profile. No Docker CLI is required. MacRes never starts an engine or changes a container.
+Press `C` to switch between Processes and Containers or `⌘8` to open Containers directly. MacRes looks for a running local Docker engine using the usual sockets for OrbStack, Docker Desktop and Colima’s default profile. No Docker CLI is required.
+
+MacRes only reads data from existing local sockets. It sends no commands to start, stop or change engines or containers. The engine decides whether a request wakes its virtual machine. See [Docker Desktop Resource Saver](https://docs.docker.com/desktop/use-desktop/resource-saver/) for details. Switch back to Processes to stop polling.
 
 Use `⌘F` or `/` to filter by container name, image, engine or the beginning of an ID. Click a heading to sort within each engine. Hover over a row for its full ID, memory limit and available counters. Use the arrow keys and Return to keep its details open. Press `F` to expand the list. The process filter and sort order are preserved when you switch back.
 
@@ -141,5 +143,5 @@ Adjust the path if you installed the app in your own Applications folder. For a 
 - `--view` accepts `dashboard`, `byte`, `patterns`, `processes`, `containers`, `cpu`, `gpu`, `memory`, `power`, `network`, `disk`, `settings` and `licenses`.
 - `--size WIDTHxHEIGHT` uses logical points. PNGs use the display’s backing resolution.
 - `--still` disables motion. `--counters-only` skips optional Apple silicon sensors for that session.
-- `--snapshot PATH` saves a PNG and closes the window. `--after` accepts 1–900 seconds and defaults to 10.
+- `--snapshot PATH` saves a PNG and closes the window. `--after` accepts 1–900 seconds and defaults to 10. Choose an existing folder you can write to. If macOS asks for access to an external drive, you can save the snapshot in your home folder instead.
 - `--private` masks process names, PIDs, container and engine identifiers, image names, status messages and selected hardware labels in snapshots. It omits App Patterns. Inspect the image before sharing. Capacities, uptime, CPU layout and activity can still be visible.
