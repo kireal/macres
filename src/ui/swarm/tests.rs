@@ -333,7 +333,31 @@ fn a_held_reading_matches_the_row_in_the_machine_dialog_without_filling_chart_ga
     }
     let out = render(&ctx, &mut app, size, vec![]);
     let expected = fmt::percent(Some(47.5));
-    assert!(labels(&out).filter(|(name, _)| *name == expected).count() >= 2);
+    let cpu_card = Rect::from_min_max(pos2(150., 180.), pos2(585., 430.));
+    assert!(labels(&out).any(|(name, r)| name == expected && cpu_card.contains(r.center())));
+    assert!(labels(&out).any(|(name, r)| name == expected && r.center().y > 430.));
     let history = app.swarm.peers[0].history.series(Metric::Cpu, 60);
     assert_eq!(history.points.last().unwrap().1, None);
+}
+
+#[test]
+fn a_stopped_local_sampler_cannot_show_old_values_as_latest_in_its_dialog() {
+    let (ctx, mut app) = fixture();
+    let size = vec2(1180., 766.);
+    app.table.pane = Pane::Swarm;
+    app.swarm.local = reading(47.5);
+    for status in ["STOPPED", "STARTING", "DELAYED", "RESUMING"] {
+        assert!(app.swarm.local_data(status).is_none());
+    }
+    for status in ["LIVE", "PAUSED"] {
+        assert_eq!(app.swarm.local_data(status), Some(reading(47.5)));
+    }
+    app.dialog = Some(Dialog::Mac(0));
+    for _ in 0..3 {
+        render(&ctx, &mut app, size, vec![]);
+    }
+    let out = render(&ctx, &mut app, size, vec![]);
+    assert_eq!(app.status(&ctx).1, "STOPPED");
+    assert_eq!(labels(&out).filter(|(s, _)| *s == "Waiting").count(), 4);
+    assert!(!labels(&out).any(|(s, _)| s == fmt::percent(Some(47.5))));
 }

@@ -302,6 +302,10 @@ impl View {
         }
     }
 
+    fn local_data(&self, status: &str) -> Option<Reading> {
+        matches!(status, "LIVE" | "PAUSED").then_some(self.local)
+    }
+
     pub fn sync(&mut self, ctx: &Context, visible: bool, paused: bool) {
         // The selected pane continues monitoring while the window is covered,
         // just like the dashboard. Use the same sleep-inclusive history clock.

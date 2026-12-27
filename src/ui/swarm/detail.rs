@@ -79,6 +79,7 @@ impl View {
         idx: usize,
         history: &History,
         window: u64,
+        local: (Color32, &str),
     ) -> Action {
         let p = ui.painter();
         let x = r.left();
@@ -91,8 +92,8 @@ impl View {
         );
         let now = Instant::now();
         let state = peer.map(|p| p.state(now, self.paused));
-        let current = peer.map_or(Some(self.local), |p| p.data(now, self.paused));
-        let color = state.map_or(MINT, |s| s.1);
+        let current = peer.map_or_else(|| self.local_data(local.1), |p| p.data(now, self.paused));
+        let color = state.map_or(local.0, |s| s.1);
         fill(p, rect(x, y - 4., 8., 8.), color);
         fit(
             p,

@@ -140,9 +140,16 @@ impl App {
                             rect(inner.right() - RANGE_WIDTH - 50., y - 14., RANGE_WIDTH, 28.),
                             "swarm-history",
                         );
+                        let local = self.status(ctx);
                         if matches!(
-                            self.swarm
-                                .details(ui, content, *idx, &self.history, self.window),
+                            self.swarm.details(
+                                ui,
+                                content,
+                                *idx,
+                                &self.history,
+                                self.window,
+                                local
+                            ),
                             swarm::Action::Manage
                         ) {
                             self.dialog = Some(Dialog::Swarm);

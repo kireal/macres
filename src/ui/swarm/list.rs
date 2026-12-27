@@ -525,11 +525,7 @@ impl View {
                 }
             }
         } else {
-            let data = if matches!(local.0, "DELAYED" | "STOPPED" | "RESUMING" | "STARTING") {
-                Reading::default()
-            } else {
-                self.local
-            };
+            let data = self.local_data(local.0).unwrap_or_default();
             counters(p, &cells, data, history);
             if response
                 .on_hover_text("Local readings. Click to compare all four graphs.")
