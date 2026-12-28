@@ -39,6 +39,8 @@ For a private HTTPS address, sign in at the root of the site first. Add that cle
 
 The browser Swarm shows only This Mac and saved hosts. Agent-reported fleets stay on the Mac. Explore uses the app’s existing measurements, including at most five minutes of chart data per monitored machine. Other machines remain **Not monitoring** unless Swarm is open or the owner enabled background monitoring. An authenticated viewer can keep top-process reporting active on existing samplers. It sees up to 32 local leaders, five per reporting remote host and the combined ranking. The Mac controls whether local process groups are combined.
 
+**Tasks** and process trees are desktop views. Opening one pauses desktop mirroring. The browser cannot request a full process scan or read launch links, command hints or task descriptions. The existing top-process ranking in Explore uses its own data.
+
 Containers are available only when the Mac is already collecting them. Open Containers on the Mac for its local engines, or enable the per-machine switch and keep that machine’s detail open on the Mac. The combined view has no independent container collector. Readings can be absent during warm-up, a pause, a gap or a disconnect.
 
 ## Configure from a local agent or Terminal

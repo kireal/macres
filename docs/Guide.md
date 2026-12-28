@@ -102,6 +102,14 @@ Use `app:Codex` to match the exact group. For names with spaces, put the app fir
 
 Press `W` to cycle the estimated power column. CPU percentages use total machine capacity. On a ten-core Mac, one completely busy core accounts for 10%. GPU clients can overlap, and process percentages can differ from the device total. macOS may restrict counters for protected tasks.
 
+### Follow a process tree
+
+Choose **Tree** in Processes or press `T`. The charts stay in place. **List** returns to the same list and grouping, and `F` makes the table larger. **Show tree** in a process inspector opens that branch. Use **Agent tools** to find known launchers such as Claude or Codex with their parents and children. Open **Tasks** to summarize their work.
+
+Click the small plus or minus to open or close a branch. Click a process name to focus its ancestry and children. **Back** or `Esc` restores the previous view. Search by name, PID or activity such as `Build`. Paths to matches stay open. **Freeze** holds the current view while the monitor continues collecting other readings.
+
+A branch includes its own usage and the usage of all visible and folded descendants. A PID identifies a process on one host at a particular start time. A detached child can lose its parent, and several logical agents inside one process share one set of measurements.
+
 ## Containers
 
 Press `C` to switch between Processes and Containers or `⌘8` to open Containers directly. MacRes looks for a running local Docker engine using the usual sockets for OrbStack, Docker Desktop and Colima’s default profile. No Docker CLI is required.
@@ -132,6 +140,34 @@ To compare machines while keeping the local charts, press `⌘K` or `M` from Pro
 
 ![List of hosts with per-machine CPU, memory, disk and network activity](Swarm.png)
 
+### Tasks across machines
+
+Choose **Tasks** in the top-process card on the Swarm dashboard, or press `G` there. The busiest tasks appear first. Each row names the work, the agent and the machines involved. The totals at the bottom cover the listed tasks. Click **CPU cores** or **RAM** to change the order.
+
+![A synthetic Swarm dashboard showing three tasks with their CPU and RAM totals](SwarmTasks.png)
+
+Click **Load training data** in this example. The GPU worker uses 16.78 cores and This Mac uses 0.15. The green bars beside the machine names show each machine’s share of this task’s measured CPU. In the full table, bars beneath the numbers compare a task with the displayed total. Filter by task, activity, agent, session or host. A host match keeps the whole task together.
+
+![The two simulated machines contributing to one task](TaskBreakdown.png)
+
+**Reported** means the launcher supplied the task name through the [agent board](CLI.md#link-an-ssh-job) or a [fleet report](CLI.md#report-worker-processes). **Inferred** means MacRes recognized a tool or command hint. A bare interpreter can appear as **Python job** with **Unknown purpose**. Grouping runs locally in Rust and needs no model login. MacRes does not send process data to an AI service.
+
+**Shared overhead** covers a launcher or shell that supports several assignments. **Other agent use** combines assistants and helpers with no clear assignment. Both contribute to the totals and stay out of the task count. Open **Process trees** for individual helpers and idle SSH connections.
+
+The totals cover active, measured work. A core is one logical CPU at full load. `~` marks incomplete readings and `—` means no measurement. [Measurement details](Measurements.md#processes) explain memory limitations.
+
+### Trace a run between machines
+
+Choose **Tree** on an expanded task to see the underlying run, then **Back to tasks** to restore the breakdown. The Swarm dashboard also has a **Tree** shortcut for paths to the five CPU leaders. Switch to **Groups** to see the global tree. Use **Trees** above the host list for the full browser, or **Process tree** in one machine’s details.
+
+In **By launcher**, every row carries its host. In this simulated fleet, follow the coordinator’s `ssh` to `sshd-session` on the GPU worker. Folding `ssh` hides that branch and keeps the total. The dashboard tree shows a share of Swarm CPU. The full grouped tree shows branch cores and RAM, and the CPU column for a process is relative to its own host.
+
+![A simulated agent dispatch from a coordinator through SSH to a remote Python job](ProcessTrees.png)
+
+A shared agent and session put reported branches together. **Linked** means the agent supplied a matching SSH label. **Inferred** marks one possible hop when a reported run contains one unambiguous client and server branch. With several candidates the branches stay side by side. An unreported SSH session stays separate. Identical process names and PIDs on other machines never establish a link. Use a unique session per run.
+
+These desktop views pause browser mirroring. Opening them requests the current tree over the existing sampler connection. The tree itself is held in memory. The [recording setting](#connections-and-recording) still controls sampled leader history.
+
 ### Monitor a fleet
 
 Choose **Swarm → Fleets** to see separate groups reported by agents. **Personal** opens the combined dashboard for This Mac and saved SSH hosts. Select a fleet on the left to inspect its latest report. The most recently updated fleet opens first. Switch between fleets without changing your saved hosts.
@@ -141,6 +177,8 @@ Choose **Swarm → Fleets** to see separate groups reported by agents. **Persona
 *In this simulation, 15 workers last reported running. One report expired, so 14 workers contribute CPU and memory.*
 
 Click **Stale** to find overdue workers, or choose a state and sort by **Age**, **Progress**, **CPU** or **Memory**. The sheet checks for updates every two seconds. A dash means a reading is unavailable. A stale row keeps its last state and measurements for reference. Only fresh running workers contribute to totals. A stale worker may still be running.
+
+Choose **Tasks** on a fleet that [reports worker processes](CLI.md#report-worker-processes). The same summary and tree controls work inside the selected fleet. Only fresh running workers contribute to task costs. **Back to fleet** restores the worker list.
 
 Ask the agent supervising your launcher to [publish a snapshot](CLI.md#monitor-a-fleet) on each successful status check. MacRes keeps the latest report until the agent replaces or forgets it. These workers stay out of personal charts, history, Byte, job placement and the browser viewer. Opening Fleets pauses viewer sharing.
 
@@ -241,7 +279,9 @@ Byte checks about every ten seconds. Some findings can appear after 15–30 seco
 | Command-R | Open the Swarm report |
 | Command-9 | Open App Patterns |
 | B / Command-B | Toggle Byte / ask a question |
-| F / G | Toggle full list / group by application |
+| F / G | Toggle full list / group by application in Processes |
+| T | Toggle list and tree in Processes or the Swarm dashboard, or open trees from the Swarm host list |
+| G in Swarm | Open Tasks from the CPU ranking or toggle launcher grouping in a tree |
 | S / R | Cycle sort key / reverse order |
 | W | Cycle estimated CPU, GPU and combined watts |
 | Up, Down, Return | Select a process, container or host and inspect it |
@@ -276,9 +316,9 @@ app=/Applications/MacRes.app/Contents/MacOS/MacRes
 
 Adjust the path if you installed the app in your own Applications folder. For a local build, set `app=dist/MacRes.app/Contents/MacOS/MacRes`.
 
-- `--view` accepts `dashboard`, `byte`, `patterns`, `processes`, `groups`, `containers`, `swarm`, `swarm-overview`, `swarm-settings`, `history`, `report`, `agents`, `fleets`, `cpu`, `gpu`, `memory`, `power`, `network`, `disk`, `settings` and `licenses`.
+- `--view` accepts `dashboard`, `byte`, `patterns`, `processes`, `groups`, `tree`, `tasks`, `containers`, `swarm`, `swarm-overview`, `swarm-tree`, `swarm-groups`, `swarm-tasks`, `swarm-settings`, `history`, `report`, `agents`, `fleets`, `fleet-tree`, `fleet-launchers`, `fleet-tasks`, `cpu`, `gpu`, `memory`, `power`, `network`, `disk`, `settings` and `licenses`.
 - `--view groups` opens the dashboard with application grouping on for this launch.
 - `--size WIDTHxHEIGHT` uses logical points. PNGs use the display’s backing resolution.
 - `--still` starts with chart motion and Byte reactions off. `--counters-only` skips optional Apple silicon sensors for that session.
-- `--snapshot PATH` saves a PNG and closes the window. Snapshots always skip history recording, saved Swarm hosts and SSH connections, even without `--private`. Explicit `--view report`, `--view agents` and `--view fleets` snapshots read the selected local data and omit the dashboard. Use `--private` to hide identifying labels, processes and job details. `--after` accepts 1–900 seconds and defaults to 10. Choose an existing folder you can write to. If macOS asks for access to an external drive, you can save the snapshot in your home folder instead.
+- `--snapshot PATH` saves a PNG and closes the window. Snapshots always skip history recording, saved Swarm hosts and SSH connections, even without `--private`. Explicit `--view report`, `--view agents` and fleet snapshots (including `fleet-tasks`, `fleet-tree` and `fleet-launchers`) read the selected local data and omit the dashboard. Process and task snapshots skip the personal agent board. Use `--private` to hide identifying labels, processes and job details. `--after` accepts 1–900 seconds and defaults to 10. Choose an existing folder you can write to. If macOS asks for access to an external drive, you can save the snapshot in your home folder instead.
 - `--private` masks app and process names, PIDs, fleet names and worker identities, container and engine identifiers, image names, status messages and selected hardware labels in snapshots. It preserves group counts and totals and omits App Patterns. Inspect the image before sharing. Capacities, uptime, CPU layout and activity can still be visible.

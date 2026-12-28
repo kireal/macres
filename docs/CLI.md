@@ -107,6 +107,41 @@ def publish(observed_ms, instances, *, preview=True):
 
 Check `added`, `removed` and `would_change` in the preview. Apply the same observation with `preview=False`, then publish a new snapshot on each successful poll. A preview never writes. A successful apply returns `changed`. Replaying identical content in any worker order leaves the observation time intact. A different report needs a strictly newer timestamp. MacRes rejects observations over 30 seconds ahead of this Mac.
 
+### Report worker processes
+
+A worker may include a `processes` array for [Tasks and process trees](Guide.md#tasks-across-machines). Report only the jobs you supervise. Keep the whole snapshot within 64 KiB, with at most 256 processes per worker. The receiver sorts them by PID. Omit the field for a status-only worker.
+
+The following two worker objects belong in the same `workers` array. The first dispatches the second, which is loading data. Their costs add up to 12.04 CPU cores and 2 GiB of RAM.
+
+```json
+[
+  {
+    "id": "driver", "state": "running", "cpus": 4,
+    "processes": [
+      {"pid": 42, "ppid": 0, "start_ticks": 110, "name": "ssh",
+       "cpu_pct": 1, "memory_bytes": 16777216,
+       "launcher": {"agent": "Claude", "session": "build-47"},
+       "task": "Load training data", "ssh_link": "gpu-1"}
+    ]
+  },
+  {
+    "id": "gpu-1", "state": "running", "cpus": 24,
+    "processes": [
+      {"pid": 42, "ppid": 0, "start_ticks": 34, "name": "python3",
+       "cpu_pct": 50, "memory_bytes": 2130706432,
+       "launcher": {"agent": "Claude", "session": "build-47"},
+       "task": "Load training data", "ssh_link": "gpu-1", "command_hint": "load_data.py"}
+    ]
+  }
+]
+```
+
+- Give every process a positive unique `pid`, `ppid` (0 for a root or unknown parent), positive `start_ticks` and an executable basename `name` up to 63 bytes. Keep the start value stable for a process's lifetime. Use a single comparable clock within a worker. A new process reusing a PID needs a new start value.
+- Optional `cpu_pct` is a percentage of the entire worker. Include worker `cpus` to convert it to cores. Report `memory_bytes` for the process itself. Do not include its children in either measurement.
+- Put `launcher` on the root of the work you report. Use 1–48 printable characters per field without leading or trailing whitespace, slashes, backslashes or vertical bars. The same agent and session identify a run inside this fleet only. Add a printable `task` label up to 120 characters to distinguish assignments. Use the same label on every contributing branch.
+- `ssh_link` requires a launcher on the same process. Use one distinct label per SSH dispatch as described [below](#link-an-ssh-job). A known `command_hint` can identify an operation. The [accepted executable and token pairs](../src/process/activity.rs) are deliberately limited. Never send raw commands, environment variables, paths or credentials.
+- `swarm show NAME --json` includes the submitted rows and a process count. `--private` keeps only the count. The next complete snapshot replaces the rows. Process reports do not change worker-level utilization or placement.
+
 ### Read and retire reports
 
 - `list` returns `fleets[]` summaries. `show NAME` adds `fleet.workers[]`. Check `fresh` on both the fleet and its rows. `states` includes the last reported states of stale workers. Only `fresh_running` workers can contribute to load. `contributors.cpu` and `contributors.ram` count the workers measured for each total. Missing readings are null.
@@ -245,6 +280,27 @@ macres swarm finish "$JOB" --json
 - **Sharing.** `board --private` omits personal fields, IDs of jobs, process names, PIDs and host labels. A successful write returns its `job_id` even in private output so the agent can finish it. The browser viewer never receives the agent board.
 
 If the board cannot be read, MacRes refuses to place new work. Check the CLI version and the owner and permissions of the History folder before retrying. Keep `leases.json` intact. Replacing it would lose all active holds, and recorded processes could still be running.
+
+### Link an SSH job
+
+Check that `macres swarm --help` includes `--ssh-link`. Use the same monitoring Mac and user profile for both declarations. After launching a job, record the actual SSH client and the actual supervised worker on its own host. The example assumes `CLIENT_PID` and `WORKER_PID` are known and `#2` is the intended destination in `macres swarm now --json`.
+
+```sh
+macres swarm start --host 'This Mac' --process ssh --pid "$CLIENT_PID" \
+  --agent Claude --session build-47 --task 'Load training data' \
+  --ssh-link gpu-1 --why 'Dispatch the training input job' --json
+macres swarm start --host '#2' --process python3 --pid "$WORKER_PID" \
+  --agent Claude --session build-47 --task 'Load training data' \
+  --ssh-link gpu-1 --command-hint load_data.py --why 'Prepare input batches' --json
+```
+
+Keep both returned job IDs private. Renew each every 45 seconds while supervising it, then finish it when that process ends. Use `swarm start "$JOB"` with the process and optional hints instead of a duplicate declaration for a reserved job.
+
+The desktop matches an active declaration by stable host, PID and exact executable name. It pins the first matching process start while the view is open. The agent and session identify the run. Use the same `--task` to sum one assignment across machines. Use different task names for different assignments within a run. Give every independent run a unique session. Labels are advisory and do not authenticate a caller.
+
+`--ssh-link` is optional and needs `--pid`. Match a 1–48 character label of ASCII letters, digits, dots, dashes or underscores on exactly one outgoing `ssh` client and one supervised remote process. Different parallel dispatches need different labels. If the exact pairing is unknown, leave it out. The grouping uses an explicit shared ID, following the [context propagation principle](https://opentelemetry.io/docs/concepts/context-propagation/). [OpenSSH connection sharing](https://man.openbsd.org/ssh_config.5#ControlMaster) allows several sessions to use one transport.
+
+`--command-hint` also needs `--pid`. Use one recognized token such as `test` for `cargo` or `train.py` for `python3`. Omit it when uncertain. The board includes accepted hints, activity labels and link IDs in ordinary JSON. Private output omits them. Use a matching app and CLI build for these optional fields because older readers can reject unknown fields in the local files.
 
 ## Query history
 
