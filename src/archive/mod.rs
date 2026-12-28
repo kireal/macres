@@ -59,9 +59,7 @@ impl Mode {
 }
 
 fn location() -> Option<PathBuf> {
-    let home = PathBuf::from(std::env::var_os("HOME")?);
-    home.is_absolute()
-        .then(|| home.join("Library/Application Support/MacRes/History/swarm.sqlite3"))
+    Some(crate::support_dir().ok()?.join("History/swarm.sqlite3"))
 }
 
 fn utc() -> i64 {

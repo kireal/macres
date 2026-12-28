@@ -191,15 +191,15 @@ impl Machine {
         batch: &mut Batch<'_>,
     ) -> Result<(), Fault> {
         let d = self.latest;
-        let platform = match d.platform {
-            crate::swarm::Platform::Mac => "macos",
-            crate::swarm::Platform::Linux => "linux",
-            crate::swarm::Platform::LinuxGroup => "linux_cgroup",
-            crate::swarm::Platform::Windows => "windows",
-        };
         let id = match self.id {
             Some(id) => id,
             None => {
+                let platform = match d.platform {
+                    crate::swarm::Platform::Mac => "macos",
+                    crate::swarm::Platform::Linux => "linux",
+                    crate::swarm::Platform::LinuxGroup => "linux_cgroup",
+                    crate::swarm::Platform::Windows => "windows",
+                };
                 let id=tx.query_row("INSERT INTO hosts(token,name,platform,model,first_ms)
                     VALUES(?1,?2,?3,?4,?5) ON CONFLICT(token) DO UPDATE SET
                     name=excluded.name, platform=excluded.platform, model=excluded.model RETURNING id",
@@ -399,8 +399,8 @@ impl Writer {
         }
         if now - self.last_prune >= 60 * MINUTE {
             tx.execute(
-                "DELETE FROM processes WHERE bucket_ms < ?1 AND last_ms < ?2",
-                params![now - 7 * DAY, now - 7 * DAY],
+                "DELETE FROM processes WHERE bucket_ms < ?1 AND last_ms < ?1",
+                [now - 7 * DAY],
             )?;
             self.last_prune = now;
         }

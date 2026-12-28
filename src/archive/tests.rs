@@ -301,7 +301,9 @@ fn clear_rejects_queued_samples_and_intervals_spanning_the_reset() {
     assert_eq!(load["hosts"][0]["load"]["peak_cpu_pct"], 18.);
     let top = f.query("top", now, 0);
     assert_eq!(top["hosts"][0]["processes"][0]["appearances"], 1);
+    assert!(top["hosts"][0].get("latest").is_none());
     let sessions = f.query("sessions", now, 0);
+    assert!(sessions["hosts"][0].get("latest").is_none());
     assert_eq!(
         sessions["hosts"][0]["sessions"][0]["started_ms"],
         cut + 1000
@@ -418,6 +420,7 @@ fn aggregate_weights_observed_capacity_and_excludes_offline_hosts_from_now() {
     assert_eq!(q["swarm"]["avg_cpu_pct"], 33.333333);
     assert_eq!(q["swarm"]["avg_ram_used_pct"], 20.);
     let r = f.query("report --since 1m --by minute", BASE + 2_000, 0);
+    assert!(r["hosts"][0].get("latest").is_none());
     assert_eq!(q["swarm"], r["swarm"]);
     assert_eq!(r["swarm_buckets"][0]["avg_cpu_pct"], 33.333333);
     let p = f.query("place --cores 6 --since 1m", BASE + 2_000, 0);

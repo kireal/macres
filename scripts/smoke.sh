@@ -44,11 +44,13 @@ test "$(xcrun vtool -show-build "$bin" | awk '$1 == "minos" {print $2}')" = "$mi
 otool -L "$bin" | awk 'NR > 1 && $1 !~ /^\/(usr\/lib|System\/Library)\// {print; bad=1} END {exit bad}'
 # Optional hardware interfaces must not become launch-time dependencies.
 nm -u "$bin" | awk '/_IOReport|_IOHIDEvent|_IOHIDService/ {print; bad=1} END {exit bad}'
+# Exercise a symlinked CLI on PATH, including a directory with a space.
 # The CLI must work without Metal, a recorded database or an SSH login.
-mkdir home
+mkdir home "CLI bin"
+ln -s "$PWD/$bin" "CLI bin/macres"
 cli_home=home
 cli() {
-  env -i HOME="$tmp/$cli_home" PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="$tmp" "$bin" "$@"
+  env -i HOME="$tmp/$cli_home" PATH="$tmp/CLI bin:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$tmp" macres "$@"
 }
 version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
 test "$(cli --version)" = "MacRes $version"
@@ -97,7 +99,7 @@ assert "example.invalid" not in json.dumps(load("saved"))
 assert load("removed")["changed"] and not load("removed")["hosts"]
 PY
 cli_home=home
-echo "CLI $version can run headlessly, manage a saved host and leave no history."
+echo "Linked CLI $version can run headlessly, manage a saved host and leave no history."
 # A hosted macOS VM can verify the complete package without a Metal device.
 if (( package_only )); then
   echo "Package verified for arm64 macOS $minimum. Skipped the interactive Metal launches."

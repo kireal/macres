@@ -20,6 +20,8 @@ cargo run --release --locked
 
 Close the app before running the next command. The build script checks formatting, runs Clippy and the MacRes and macmon test suites, then creates `dist/MacRes.app`, the portable ZIP and checksums. Add `--dmg` to create a disk image using [uv](https://docs.astral.sh/uv/) and the pinned packages in [package_dmg.py](scripts/package_dmg.py). Without uv, install those packages in a Python 3.11 or newer environment first.
 
+`--check` also runs the [WebKit viewer tests](scripts/viewer-cases.js) offscreen at widths of 320, 390, 1024 and 1440 pixels. They use synthetic readings and exercise host selection, touch, keyboard navigation, missing samples and clearing the dashboard. They open no listener and need no account.
+
 The smoke test verifies the archives, deployment target, linked libraries and code signatures. It checks the headless CLI, previews and applies host and container choices in a throwaway profile, verifies that settings and viewer commands cannot start the app and opens Byte, CPU, Groups, both Swarm views, History and Viewer in short-lived windows using a temporary home directory. Use `./scripts/smoke.sh --package-only` on a build machine without a Metal display. Keep [the collector protocol](docs/SwarmProtocol.md), [CLI contract](docs/CLI.md), [agent skill](.agents/skills/macres/SKILL.md) and [viewer behavior](docs/Viewer.md) in sync with their parsers and tests. The [technical notes](docs/Sources.md#testing-and-benchmarks) cover the opt-in hardware tests and benchmarks.
 
 ## Send a change
@@ -28,20 +30,24 @@ The smoke test verifies the archives, deployment target, linked libraries and co
 2. Keep device queries off the UI thread. Treat missing readings as unavailable and reset baselines when device or process identity changes. Add tests for changes to counter math or behavior.
 3. For interface work, test compact and large layouts. Check both reduced motion and animated updates. Keep Byte local and base its answers on recorded observations.
 4. Update `Cargo.lock` when dependencies change. After building, run `python3 scripts/notices.py` and review any changes to `THIRD-PARTY.txt`. The [macmon notes](vendor/macmon/README.md) describe the local patches.
-5. Open a pull request against `main`. Include your test results and a privacy-reviewed screenshot when appropriate. [macOS CI](https://github.com/kireal/macres/actions/workflows/macos.yml) uploads a disk image for testing.
+5. Open a pull request against `main`. Include your test results and a privacy-reviewed screenshot when appropriate. [macOS CI](https://github.com/kireal/macres/actions/workflows/macos.yml) uploads the test packages as **release-files**.
 
 ## Releases
+
+Only run builds from branches you trust. Download **release-files** from the pull request’s macOS CI run, unpack it and run `shasum -a 256 -c SHA256SUMS.txt` in that folder. The checksums confirm the files match that build. The DMG, portable ZIP and source ZIP correspond to GitHub’s test merge of the pull request into `main`. Run `unzip -z MacRes-source.zip` to see that merge commit’s ID.
+
+CI checks the source file list, contents and executable bits against Git and runs the packaged CLI through a temporary symlink. Only a release tag publishes these files to GitHub Releases.
 
 Keep the versions in `Cargo.toml`, `Cargo.lock` and `native/Info.plist` in sync. Increment the bundle build number for each release. Test a local build with `./build.sh --check --dmg` and `./scripts/smoke.sh` on a physical Mac.
 
 Push a stable tag matching the package version, such as `v0.4.0`, from a reviewed commit on `main`. The tagged workflow verifies the release files and publishes the disk image, portable ZIP, source ZIP and SHA-256 checksums. Only the tag publication job has write access. A local build can use a signing certificate by setting `SIGN_IDENTITY`. Notarization is a separate step.
 
-After publication, verify the downloadable files, then follow the [tap’s release checklist](https://github.com/kireal/homebrew-tap#update-the-cask). In that repository, `python3 scripts/update-macres.py` checks the signed app’s disk image against both published digests before updating the cask. Check the diff, test a clean installation and an upgrade, and publish the cask change.
+After publication, verify the downloadable files, then follow the [tap’s release checklist](https://github.com/kireal/homebrew-tap#update-a-cask). In that repository, `python3 scripts/update-macres.py` checks the signed app’s disk image against both published digests before updating the cask. Check the diff, test a clean installation and an upgrade, and publish the cask change.
 
 
 ## Browser checks
 
-Run this [offline WebKit test](scripts/check-viewer.m) from the repository root after changing the viewer. It exercises the real charts and navigation at four screen widths with [synthetic snapshots](scripts/viewer-cases.js). It opens no listener and needs no viewer link or live host.
+To run the [offline WebKit test](scripts/check-viewer.m) on its own, use these commands from the repository root.
 
 ```sh
 mkdir -p target

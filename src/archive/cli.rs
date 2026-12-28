@@ -109,29 +109,30 @@ fn query(db: &Connection, opt: &Options, now: i64, writer: bool) -> rusqlite::Re
         if !opt.private {
             entry["processor"] = current["model"].take();
         }
-        let age = now.saturating_sub(current["at_ms"].as_i64().unwrap_or_default());
-        let limit = 6_000 + current["period_ms"].as_i64().unwrap_or(5000) * 2;
-        let same_run =
-            writer && current["ended_ms"].is_null() && current["run"].as_i64() == Some(last_run);
-        let fresh = same_run && current["state"] == "live" && (0..=limit).contains(&age);
-        if !same_run {
-            current["state"] = json!("historical");
-        } else if !fresh && current["state"] == "live" {
-            current["state"] = json!("stale");
-        }
-        current["fresh"] = json!(fresh);
-        current["age_seconds"] = json!(age as f64 / 1000.);
-        if let Some(v) = current["cpu_pct"].as_f64().zip(current["cpus"].as_f64()) {
-            current["spare_cores"] = json!(((100. - v.0) * v.1 * 10.).floor() / 1000.);
-        } else {
-            current["spare_cores"] = Value::Null;
-        }
-        if let Some(map) = current.as_object_mut() {
-            for key in ["name", "id", "platform", "model", "ended_ms", "nested"] {
-                map.remove(key);
+        if matches!(opt.action, Action::Now | Action::Load | Action::Place) {
+            let age = now.saturating_sub(current["at_ms"].as_i64().unwrap_or_default());
+            let limit = 6_000 + current["period_ms"].as_i64().unwrap_or(5000) * 2;
+            let same_run = writer
+                && current["ended_ms"].is_null()
+                && current["run"].as_i64() == Some(last_run);
+            let fresh = same_run && current["state"] == "live" && (0..=limit).contains(&age);
+            if !same_run {
+                current["state"] = json!("historical");
+            } else if !fresh && current["state"] == "live" {
+                current["state"] = json!("stale");
             }
-        }
-        if !matches!(opt.action, Action::Report | Action::Top) {
+            current["fresh"] = json!(fresh);
+            current["age_seconds"] = json!(age as f64 / 1000.);
+            let spare = current["cpu_pct"]
+                .as_f64()
+                .zip(current["cpus"].as_f64())
+                .map(|(load, cores)| ((100. - load) * cores * 10.).floor() / 1000.);
+            current["spare_cores"] = json!(spare);
+            if let Some(map) = current.as_object_mut() {
+                for key in ["name", "id", "platform", "model", "ended_ms", "nested"] {
+                    map.remove(key);
+                }
+            }
             entry["latest"] = current;
         }
         if opt.action == Action::Sessions {
@@ -150,9 +151,6 @@ fn query(db: &Connection, opt: &Options, now: i64, writer: bool) -> rusqlite::Re
                 }
             }
             entry["sessions"] = Value::Array(sessions);
-            if let Some(e) = entry.as_object_mut() {
-                e.remove("latest");
-            }
         } else if opt.action == Action::Top {
             let mut top = rows(db, TOP, params![id, from, now])?;
             if top.is_empty() {
@@ -197,7 +195,7 @@ fn query(db: &Connection, opt: &Options, now: i64, writer: bool) -> rusqlite::Re
                 }
                 entry["buckets"] = Value::Array(load);
             } else {
-                if load.is_empty() && !fresh {
+                if load.is_empty() && entry["latest"]["fresh"] != true {
                     continue;
                 }
                 entry["load"] = load.pop().unwrap_or_default();

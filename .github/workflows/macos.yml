@@ -63,11 +63,12 @@ jobs:
           python3 scripts/notices.py
           git diff --exit-code -- THIRD-PARTY.txt
           git archive --format=zip --prefix=MacRes/ -o dist/MacRes-source.zip HEAD
-          unzip -tq dist/MacRes-source.zip
+          python3 scripts/check-source.py dist/MacRes-source.zip
           (cd dist && shasum -a 256 MacRes-source.zip >> SHA256SUMS.txt)
           ./scripts/smoke.sh --package-only
 
       - name: Upload Apple silicon disk image
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           path: dist/MacRes-apple-silicon.dmg
@@ -75,11 +76,12 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Stage verified release files
-        if: github.event_name == 'push' && github.ref_type == 'tag'
+      - name: Stage verified release files for review or publication
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'tag')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-files
+          compression-level: 0 # The DMG and both ZIPs are already compressed.
           path: |
             dist/MacRes-apple-silicon.dmg
             dist/MacRes-apple-silicon.zip

@@ -18,7 +18,17 @@ mod viewer;
 mod ui;
 
 use eframe::egui;
-use std::{path::PathBuf, time::Duration};
+use std::{io, path::PathBuf, time::Duration};
+
+// The GUI and headless commands share one profile. Never resolve it relative
+// to the working directory when a launcher supplies a missing or invalid HOME.
+fn support_dir() -> io::Result<PathBuf> {
+    let home = PathBuf::from(std::env::var_os("HOME").ok_or(io::ErrorKind::NotFound)?);
+    if !home.is_absolute() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    Ok(home.join("Library/Application Support/MacRes"))
+}
 
 struct Launch {
     size: [f32; 2],
