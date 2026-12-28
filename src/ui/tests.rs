@@ -124,6 +124,33 @@ fn render_at_dpi(
     output
 }
 
+pub(super) fn click_label(ctx: &Context, app: &mut App, size: Vec2, label: &str) {
+    render(ctx, app, size, vec![]);
+    render(ctx, app, size, vec![]);
+    let out = render(ctx, app, size, vec![]);
+    let pos = labels(&out)
+        .filter(|(text, _)| *text == label)
+        .map(|(_, r)| r.center())
+        .last()
+        .unwrap_or_else(|| panic!("Missing {label} in {:?}", app.dialog));
+    for pressed in [true, false] {
+        render(
+            ctx,
+            app,
+            size,
+            vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ],
+        );
+    }
+}
+
 pub(super) fn key(k: Key) -> Event {
     Event::Key {
         key: k,
@@ -230,6 +257,68 @@ fn covered_export_requests_one_screenshot_at_its_deadline_and_ignores_late_input
     raw.events.push(Event::PointerMoved(pos2(123., 456.)));
     app.raw_input_hook(&ctx, &mut raw);
     assert!(raw.events.is_empty());
+}
+
+// Exercise only the covered window's logic, and drop the callback without
+// delivering a real image or creating a file.
+pub(super) fn check_delayed_snapshot(ctx: &Context, app: &mut App, finish: impl FnOnce()) {
+    let mut raw = RawInput::default();
+    raw.viewports.entry(ViewportId::ROOT).or_default().occluded = Some(true);
+    app.capture = Some(Capture {
+        deadline: Instant::now(),
+        destination: Some("unused".into()),
+    });
+    let mut tick = || {
+        let out = ctx.run_logic(&raw, |ctx| app.screenshot(ctx));
+        out.viewport_commands
+            .values()
+            .flatten()
+            .filter(|cmd| matches!(cmd, ViewportCommand::Screenshot(_)))
+            .count()
+    };
+    assert_eq!(tick(), 0);
+    finish();
+    assert_eq!(tick(), 1);
+    assert_eq!(tick(), 0);
+}
+
+#[test]
+fn a_swarm_draft_pasted_and_submitted_in_one_frame_stays_private() {
+    let (ctx, mut app) = launch_fixture(true, "swarm-overview");
+    let size = vec2(1760., 930.);
+    render(&ctx, &mut app, size, vec![]);
+    assert!(app.can_mirror());
+    ctx.memory_mut(|m| m.request_focus(byte::input_id()));
+    render(
+        &ctx,
+        &mut app,
+        size,
+        vec![Event::Paste("headroom".into()), key(Key::Enter)],
+    );
+    assert!(!app.byte.archive_visible());
+    assert!(!app.can_mirror());
+    render(&ctx, &mut app, size, vec![]);
+    assert!(app.can_mirror());
+}
+
+#[test]
+fn byte_handles_a_live_app_question_without_waiting_for_another_frame_of_telemetry() {
+    let (ctx, mut app) = launch_fixture(true, "swarm-overview");
+    let size = vec2(1760., 930.);
+    render(&ctx, &mut app, size, vec![]);
+    ctx.memory_mut(|m| m.request_focus(byte::input_id()));
+    render(
+        &ctx,
+        &mut app,
+        size,
+        vec![Event::Paste("CPU for Python now".into()), key(Key::Enter)],
+    );
+    let result = render(&ctx, &mut app, size, vec![]);
+    assert!(app.byte.archive_visible());
+    assert!(!app.can_mirror());
+    assert!(
+        labels(&result).any(|(s, _)| s.contains("No live leaders") && s.contains("wider window"))
+    );
 }
 
 #[test]

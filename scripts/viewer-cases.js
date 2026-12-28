@@ -121,8 +121,69 @@
   click("#resume");
   show({...partial, paused:true});
   check([...document.querySelectorAll("#prompts button")].every(b=>b.disabled), "paused questions");
+
+  // Replay compares absolute sample times, even when hosts report at
+  // different times. Guests and missing values cannot become leaders.
+  const offset=host(10,31,"Offset"), hole=host(11,44,"Hole");
+  const guest={...host(12,99,"Guest"),guest:true};
+  const late={...host(13,26,"Late"),live:false};
+  offset.plot.stamp-=5000;
+  late.plot.stamp-=8000;
+  hole.plot.points=hole.plot.points.filter(p=>p[0]<18000 || p[0]>43000);
+  const history=data(offset,guest,late,hole);
+  history.hosts[0].plot.points.forEach(p=>p[4]=0);
+  show(history);
+  check(find("#replayToggle").hidden, "Replay is a Swarm view");
+  click('[data-scope="swarm"]');
+  click("#replayToggle");
+  const slider=find("#playhead");
+  const values=()=>[...document.querySelectorAll("#tracks output")].map(n=>n.textContent).join(",");
+  check(find("#cards").hidden && find("#list").hidden && find("#leaders").hidden &&
+    !find("#replay").hidden && slider.max==="600", "five-minute Replay replaces live tables");
+  check(find("main").scrollWidth<=innerWidth, "Replay fits without horizontal scroll");
+  check(values()==="10.0%,44.0%,—,—" && !find("#tracks").textContent.includes("Guest"),
+    "old readings stop at their last sample and guests are excluded");
+  click('[data-range="60"]');
+  const track=find("#tracks canvas"), rect=track.getBoundingClientRect();
+  track.dispatchEvent(new PointerEvent("pointerdown",{
+    pointerType:"touch", clientX:rect.left+2+(rect.width-4)*31/60
+  }));
+  check(values()==="10.0%,—,26.0%,83.0%" && find("#speech").textContent.includes("3 of 4"),
+    "Replay touch at a fixed instant aligns clocks and preserves gaps");
+  const selected=find("#replayTime").textContent;
+  history.hosts[0].plot.stamp+=500;
+  show(history);
+  check(find("#replayTime").textContent===selected && values().endsWith("83.0%"), "Replay time stays pinned");
+  click('[data-metric="disk"]');
+  check(values().endsWith(",—") && values().startsWith("1.0 KiB/s"), "disk needs both read and write");
+  click('[data-metric="network"]');
+  check(values().startsWith("2.0 KiB/s"), "network adds up and down");
+  click('[data-metric="memory"]');
+  check(values()==="50.0%,—,50.0%,50.0%", "Replay RAM coverage");
+  slider.value="0"; slider.dispatchEvent(new Event("input"));
+  check(!find("#latest").disabled && find("#replayTime").textContent!==selected,"slider moves Replay");
+  click("#latest");
+  check(find("#latest").disabled, "Latest follows the newest sample");
+  show(data(hole));
+  check(!find("#tracks").textContent.includes("Offset") && find("#tracks").children.length===2,
+    "removed hosts leave Replay");
+  const recovering=host(14,65);
+  recovering.plot.points=recovering.plot.points.filter(p=>p[0]===0 || p[0]>22000);
+  recovering.plot.stamp-=200;
+  show(data(recovering));
+  click('[data-metric="cpu"]');
+  check(values()==="10.0%,65.0%", "a fresh sample after an outage appears across clock offsets");
+  click('[data-range="300"]');
+  slider.value="0"; slider.dispatchEvent(new Event("input"));
+  check(values()==="—,—" && find("#speech").textContent.includes("No readings"),
+    "Replay leaves the time before collection blank");
+  window.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape"}));
+  check(find("#replay").hidden && !find("#cards").hidden && !find("#list").hidden &&
+    !find("#tracks").children.length, "Escape returns to Swarm");
+  click("#replayToggle");
   inspector.clear();
   check(!find("canvas") && !find("#rows").textContent && !find("#ranking").textContent &&
-    !find("#headline").title, "private mode clears the dashboard");
+    !find("#headline").title && !find("#tracks").textContent && !find("#replayTime").textContent &&
+    !slider.hasAttribute("aria-valuetext"), "private mode clears the dashboard");
   return "pass";
 })()

@@ -7,6 +7,7 @@ case "$#:${1:-}" in
   *) echo 'Usage: ./scripts/smoke.sh [--package-only]' >&2; exit 2 ;;
 esac
 cd "$(dirname "$0")/../dist"
+project_root="$(cd .. && pwd)"
 shasum -a 256 -c SHA256SUMS.txt
 tmp="$(mktemp -d)"
 volume="$tmp/volume"
@@ -61,6 +62,9 @@ cli swarm load --since 1m --json > empty.json || rc=$?
 test "$rc" = 3
 python3 -c 'import json; assert json.load(open("empty.json"))["exit_code"] == 3'
 test ! -e "home/Library/Application Support/MacRes/History"
+cli swarm board --json | python3 -c 'import json,sys; assert json.load(sys.stdin)["jobs"] == []'
+test ! -e "home/Library/Application Support/MacRes/History"
+python3 "$project_root/scripts/check-jobs.py" "$bin"
 cli settings --help > settings.txt
 grep -q 'macres settings configure' settings.txt
 rc=0
@@ -132,6 +136,8 @@ test_view cpu --size 920x610 --counters-only --still
 test_view groups --size 1120x716 --still
 test_view swarm --size 1100x768 --still
 test_view swarm-overview --size 740x480 --still
+test_view report --size 740x480 --counters-only --still
+test_view agents --size 1100x720 --counters-only --still
 test_view history --size 1080x720 --still
 test_view viewer --size 1080x720 --still
 test ! -e "home/Library/Application Support/MacRes/IPC"

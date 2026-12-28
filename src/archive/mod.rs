@@ -1,5 +1,6 @@
 //! Persistent history for the local, read-only CLI. Producers never touch
 //! SQLite, wait for disk I/O, or buffer a backlog of process tables.
+pub mod analysis;
 pub mod cli;
 mod stats;
 mod store;
@@ -58,8 +59,37 @@ impl Mode {
     }
 }
 
+// Reserve # followed by digits for numeric selection, including leading
+// zeroes. Another host can have a literal "#1" as its display name.
+fn matches_host(filter: &str, id: i64, name: &str) -> bool {
+    if let Some(n) = filter.strip_prefix('#')
+        && !n.is_empty()
+        && n.bytes().all(|c| c.is_ascii_digit())
+    {
+        return n.parse::<i64>() == Ok(id);
+    }
+    filter == name.to_lowercase()
+}
+
 fn location() -> Option<PathBuf> {
     Some(crate::support_dir().ok()?.join("History/swarm.sqlite3"))
+}
+
+pub(crate) fn local_stamp(ms: i64, date: bool) -> String {
+    let seconds = ms.div_euclid(1000);
+    let mut t = std::mem::MaybeUninit::<libc::tm>::uninit();
+    // SAFETY: localtime_r initializes this stack value on success. Convert each
+    // instant separately so a DST change cannot shift earlier cursor positions.
+    if unsafe { libc::localtime_r(&seconds, t.as_mut_ptr()) }.is_null() {
+        return "—".into();
+    }
+    let t = unsafe { t.assume_init() };
+    let clock = format!("{:02}:{:02}", t.tm_hour, t.tm_min);
+    if date {
+        format!("{:02}/{:02} {clock}", t.tm_mon + 1, t.tm_mday)
+    } else {
+        clock
+    }
 }
 
 fn utc() -> i64 {

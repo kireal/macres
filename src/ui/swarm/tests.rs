@@ -2,7 +2,7 @@
 use super::*;
 use crate::ui::{
     App, Dialog,
-    tests::{fixture, key, labels, render},
+    tests::{click_label, fixture, key, labels, render},
 };
 
 fn host(name: &str, label: &str) -> Peer {
@@ -144,33 +144,6 @@ fn keyboard_changes_panes_and_never_toggles_swarm_while_typing() {
     frame(&mut app, vec![key(Key::M)]);
     frame(&mut app, vec![key(Key::M)]);
     assert_eq!(app.table.pane, Pane::Processes);
-}
-
-fn click_label(ctx: &Context, app: &mut App, size: Vec2, label: &str) {
-    render(ctx, app, size, vec![]);
-    render(ctx, app, size, vec![]);
-    let out = render(ctx, app, size, vec![]);
-    let pos = labels(&out)
-        .filter(|(text, _)| *text == label)
-        .map(|(_, r)| r.center())
-        .last()
-        .unwrap_or_else(|| panic!("Missing {label} in {:?}", app.dialog));
-    for pressed in [true, false] {
-        render(
-            ctx,
-            app,
-            size,
-            vec![
-                Event::PointerMoved(pos),
-                Event::PointerButton {
-                    pos,
-                    button: PointerButton::Primary,
-                    pressed,
-                    modifiers: Modifiers::NONE,
-                },
-            ],
-        );
-    }
 }
 
 #[test]
@@ -703,6 +676,41 @@ fn byte_snapshot_uses_weighted_totals_and_excludes_missing_and_overlapping_hosts
 }
 
 #[test]
+fn byte_live_cpu_uses_one_denominator_for_different_host_capacities() {
+    let ctx = Context::default();
+    let mut view = View::new(false);
+    view.peers = vec![host("small", "Small"), host("large", "Large")];
+    view.enter_combined(Pane::Processes);
+    view.rankings(true);
+    view.sync(&ctx, true, false, 5000, None);
+    for (index, (capacity, cpu)) in [(2., 50.), (8., 25.)].into_iter().enumerate() {
+        view.peers[index].watch.send_test_ranking(
+            Status::Live(
+                Instant::now(),
+                Reading {
+                    capacity: Some(capacity),
+                    ..reading(75.)
+                },
+            ),
+            crate::swarm::TopProcess {
+                pid: 99,
+                name: "python".into(),
+                cpu,
+                rss: 100,
+            },
+        );
+    }
+    view.sync(&ctx, true, false, 5000, None);
+    // 1 + 2 logical cores over a total of 10 reporting cores.
+    assert_eq!(
+        view.byte_app_share(false, |name| name == "python"),
+        (Some(30.), 2)
+    );
+    view.peers[1].held = true;
+    assert_eq!(view.byte_app_share(false, |_| true), (None, 0));
+}
+
+#[test]
 fn byte_private_snapshot_and_pause_never_expose_process_identities() {
     let ctx = Context::default();
     let mut view = View::new(false);
@@ -729,11 +737,18 @@ fn byte_private_snapshot_and_pause_never_expose_process_identities() {
             .contains("Secret task on Secret host")
     );
     assert!(!snapshot.process.unwrap().contains("999"));
+    assert_eq!(
+        view.byte_app_share(false, |n| n == "Secret task"),
+        (Some(20.), 1)
+    );
+    assert_eq!(view.byte_app_share(false, |_| false), (None, 1));
+    assert_eq!(view.byte_app_share(true, |_| true), (None, 0));
     let private = view.byte_snapshot(true);
     assert!(private.process.is_none());
     assert_eq!(private.contributors, "Host 1");
     assert_eq!(private.hosts[0].name, "Host 1");
     view.sync(&ctx, true, true, 500, None);
+    assert_eq!(view.byte_app_share(false, |_| true), (None, 0));
     assert!(view.byte_snapshot(false).process.is_none());
     assert_eq!(view.byte_snapshot(false).totals.coverage.active, 2);
 }
@@ -762,7 +777,7 @@ fn byte_follows_top_switch_in_dock_and_dialog_with_reactions_disabled() {
             labels(&frame).any(|(s, _)| s == "Swarm guide"),
             "missing Swarm guide at {size:?}"
         );
-        assert!(labels(&frame).any(|(s, _)| s == "SWARM · CURRENT READINGS"));
+        assert!(labels(&frame).any(|(s, _)| s == "LIVE READINGS"));
         assert!(!labels(&frame).any(|(s, _)| s == "APP PATTERNS" || s == "Avg load"));
         assert_eq!(app.schedule.millis, 5000);
         app.dialog = None;

@@ -12,13 +12,16 @@ pub(crate) struct ConfigLock(File);
 
 impl ConfigLock {
     pub fn acquire(dir: &Path) -> io::Result<Self> {
+        // Keep the UI's wait bounded while another window saves settings.
+        Self::acquire_for(dir, Duration::from_millis(12))
+    }
+
+    pub fn acquire_for(dir: &Path, timeout: Duration) -> io::Result<Self> {
         let file = File::options()
             .read(true)
             .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
             .open(dir)?;
-        // A second window may be completing an edit. Keep the UI's wait
-        // bounded even if the writer is paused or the volume is slow.
-        let until = Instant::now() + Duration::from_millis(12);
+        let until = Instant::now() + timeout;
         loop {
             match file.try_lock() {
                 Ok(()) => return Ok(Self(file)),

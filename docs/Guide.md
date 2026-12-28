@@ -10,9 +10,9 @@ MacRes runs on Apple silicon Macs with macOS 13 or later. It uses Metal to draw 
 
 For a portable copy, expand the **[Apple silicon ZIP](https://github.com/kireal/macres/releases/latest/download/MacRes-apple-silicon.zip)** in Finder and open the app in a writable folder. Both packages contain the same app.
 
-### Upgrading to 0.4
+### Upgrading to 0.5
 
-Quit MacRes before replacing the app. Your saved preferences stay in your Library. The first launch of 0.4 starts recording local load. Earlier versions cannot supply past readings. Open **Settings → History** to change recording, opt into sampled process names or keep remote hosts connected in the background. Browser sharing starts off.
+Quit MacRes before replacing the app. Version 0.5 reads your existing 0.4 SQLite archive and keeps your preferences. Open **Swarm → Report** (⌘R) for saved activity or **Swarm → Agents** for job declarations. The board starts empty. Open **Settings → History** to change recording, opt into sampled process names or keep remote hosts connected in the background. Browser sharing starts off.
 
 Swarm, the CLI and the browser viewer need 0.4.0 or later. Check the app version with Finder’s **Get Info**. For a manual installation, follow the [CLI setup instructions](CLI.md#get-started). If you have more than one copy, use `command -v macres` and `macres --version` to check which command runs.
 
@@ -25,7 +25,7 @@ brew install --cask kireal/tap/macres
 open -a MacRes
 ```
 
-The 0.4 cask also installs the `macres` command. Use `macres --version` to confirm the CLI version after installation or upgrade.
+The Homebrew cask also installs the `macres` command. Use `macres --version` to confirm the CLI version after installation or upgrade.
 
 If you already installed manually, quit MacRes and move any existing copy in the destination folder aside first. Keep the copy you intend to use. A second installation in your own Applications directory can make it difficult to tell which version opened.
 
@@ -122,7 +122,7 @@ Keep the view open and try `Container CPU`, `OrbStack RAM` or `Docker disk write
 
 Select **Swarm** at the top of the window to see combined CPU, memory, disk I/O and network activity. The five busiest processes show their host, PID, share of Swarm CPU and memory. Select a process to inspect its host. Select **This Mac** to return to the local dashboard.
 
-Byte switches to the combined readings with the dashboard. Try **Headroom**, **Changes** or a question about network, CPU or memory. Byte checks reporting coverage, spare CPU capacity and sampled process leaders. It waits for comparable readings before describing changes. Switching back restores the conversation for This Mac.
+Byte switches to the combined readings with the dashboard. Choose **Hosts** to check coverage or **Changes** to compare recent activity. Select a reading below Byte to see spare CPU capacity, available memory, transfer rates or the top sampled process. Amber counts flag incomplete coverage. Byte waits for comparable readings before describing changes. Switching back restores the conversation for This Mac.
 
 ![Combined readings and five top processes above the host list](SwarmOverview.png)
 
@@ -131,6 +131,10 @@ Byte switches to the combined readings with the dashboard. Try **Headroom**, **C
 To compare machines while keeping the local charts, press `⌘K` or `M` from Processes. The **Swarm** button beside **Containers** opens the same list. The first row always shows This Mac. Use `⌘F` to filter remote rows, click a heading to sort or press `F` for a larger list. The list shows the processor under each name once the sampler identifies it. Hover for status and freshness.
 
 ![List of hosts with per-machine CPU, memory, disk and network activity](Swarm.png)
+
+### Replay saved activity
+
+Click **Report** in Swarm or press `⌘R`. Compare a shared point in time across hosts, replay the last hour, day or week, jump to a CPU change or disk peak, and see which machines had room for a job. **Agents** opens the local board of reported jobs, with the agent, session, task, reason and optional PID. See [the illustrated report and agent guide](SwarmAnalytics.md).
 
 ### Add a host
 
@@ -188,9 +192,11 @@ Destinations and labels are in `~/Library/Application Support/MacRes/swarm.json`
 
 Press `⌘B` to ask a question. Try “What happened in the last 30 minutes?”, “Who was writing to disk?”, “RAM change”, “Energy 1h” or “GPU temperature”. Click **Recap**, **I/O bursts**, **Top apps**, a highlighted event or a summary reading for more detail. Type `help` for examples.
 
-Byte uses the selected **15 minutes**, **30 minutes** or **1 hour** of local activity. The coverage line shows the observed duration. History begins when you open MacRes. Averages, traffic and energy use elapsed time and exclude pauses and long gaps. **Top apps** counts how long a process led the CPU or GPU readings. That can differ from its total CPU time. A process leading during a spike is a useful place to investigate.
+In the combined **Swarm** dashboard, try **Last hour**, **CPU jumps**, **Fit 4 agents** or type `CPU for Python now`, `Who started Python?`, `Who started Python on Studio?`, `disk peak` or `efficiency 7d`. Byte uses live CPU leaders for current process questions, the local agent board for declarations and the SQLite archive for history. [See how Byte interprets the evidence](SwarmAnalytics.md#ask-byte).
 
-Byte uses local rules without an account or network service. Byte’s journal and questions stay in memory and disappear on exit. The [CLI archive](CLI.md) is separate. A disk leader’s total counts only the intervals it led. An asterisk marks incomplete coverage.
+On **This Mac**, Byte uses the selected **15 minutes**, **30 minutes** or **1 hour** of local activity. The coverage line shows the observed duration. History begins when you open MacRes. Averages, traffic and energy use elapsed time and exclude pauses and long gaps. **Top apps** counts how long a process led the CPU or GPU readings. That can differ from its total CPU time. A process leading during a spike is a useful place to investigate.
+
+Byte uses local rules without an account or network service. Byte’s journal and questions stay in memory and disappear on exit. The [SQLite archive](CLI.md) persists separately from that journal. A disk leader’s total counts only the intervals it led. An asterisk marks incomplete coverage.
 
 Move the pointer across Byte’s desk, hover over the mug or plant, or click Byte to say hello. A selected answer stays on its topic when Byte waves. Click the bubble to return to automatic observations. Set smooth updates to Off if you prefer a still desk.
 
@@ -220,6 +226,7 @@ Byte checks about every ten seconds. Some findings can appear after 15–30 seco
 | Command-0 / Command-7 | Dashboard / full process list |
 | C / Command-8 | Toggle Containers / open Containers |
 | M / Command-K | Toggle Swarm / open Swarm |
+| Command-R | Open the Swarm report |
 | Command-9 | Open App Patterns |
 | B / Command-B | Toggle Byte / ask a question |
 | F / G | Toggle full list / group by application |
@@ -257,9 +264,9 @@ app=/Applications/MacRes.app/Contents/MacOS/MacRes
 
 Adjust the path if you installed the app in your own Applications folder. For a local build, set `app=dist/MacRes.app/Contents/MacOS/MacRes`.
 
-- `--view` accepts `dashboard`, `byte`, `patterns`, `processes`, `groups`, `containers`, `swarm`, `swarm-overview`, `swarm-settings`, `history`, `cpu`, `gpu`, `memory`, `power`, `network`, `disk`, `settings` and `licenses`.
+- `--view` accepts `dashboard`, `byte`, `patterns`, `processes`, `groups`, `containers`, `swarm`, `swarm-overview`, `swarm-settings`, `history`, `report`, `agents`, `cpu`, `gpu`, `memory`, `power`, `network`, `disk`, `settings` and `licenses`.
 - `--view groups` opens the dashboard with application grouping on for this launch.
 - `--size WIDTHxHEIGHT` uses logical points. PNGs use the display’s backing resolution.
 - `--still` starts with chart motion and Byte reactions off. `--counters-only` skips optional Apple silicon sensors for that session.
-- `--snapshot PATH` saves a PNG and closes the window. Snapshots always skip history recording, saved Swarm hosts and SSH connections, even without `--private`. `--after` accepts 1–900 seconds and defaults to 10. Choose an existing folder you can write to. If macOS asks for access to an external drive, you can save the snapshot in your home folder instead.
+- `--snapshot PATH` saves a PNG and closes the window. Snapshots always skip history recording, saved Swarm hosts and SSH connections, even without `--private`. Explicit `--view report` and `--view agents` snapshots read the local archive or board and omit the dashboard. Use `--private` to hide identifying labels, processes and job details. `--after` accepts 1–900 seconds and defaults to 10. Choose an existing folder you can write to. If macOS asks for access to an external drive, you can save the snapshot in your home folder instead.
 - `--private` masks app and process names, PIDs, container and engine identifiers, image names, status messages and selected hardware labels in snapshots. It preserves group counts and totals and omits App Patterns. Inspect the image before sharing. Capacities, uptime, CPU layout and activity can still be visible.

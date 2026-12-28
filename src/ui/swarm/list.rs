@@ -263,7 +263,14 @@ impl View {
             area,
             TextEdit::singleline(&mut self.filter)
                 .id(search_id())
-                .hint_text(RichText::new("Filter remote hosts").color(MUTED))
+                .hint_text(
+                    RichText::new(if area.width() < 126. {
+                        "Filter"
+                    } else {
+                        "Filter remote hosts"
+                    })
+                    .color(MUTED),
+                )
                 .desired_width(area.width())
                 .font(sans(13.5))
                 .text_color(BRIGHT)
@@ -335,10 +342,32 @@ impl View {
             self.edit(None);
             return Action::Manage;
         }
+        let report = rect(add.left() - 99., y - 15., 91., 30.);
+        if pill(
+            ui,
+            report,
+            "Report",
+            Glyph::Time,
+            MINT,
+            "Replay saved activity and compare hosts  [⌘R]",
+        ) {
+            return Action::Report;
+        }
+        let agents = rect(report.left() - 98., y - 15., 90., 30.);
+        if pill(
+            ui,
+            agents,
+            "Agents",
+            Glyph::Group,
+            CYAN,
+            "View self-reported jobs and active reservations",
+        ) {
+            return Action::Agents;
+        }
         let width = (r.width() * 0.22)
             .clamp(195., 310.)
-            .min(add.left() - tabs_end - 20.);
-        self.filter_bar(ui, rect(add.left() - width - 9., y - 15., width, 30.));
+            .min(agents.left() - tabs_end - 20.);
+        self.filter_bar(ui, rect(agents.left() - width - 9., y - 15., width, 30.));
         Action::None
     }
 

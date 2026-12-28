@@ -1,3 +1,4 @@
+mod agents;
 mod byte;
 mod chart;
 mod containers;
@@ -7,6 +8,7 @@ mod format;
 mod glyph;
 mod menu;
 mod preferences;
+mod report;
 use preferences::Preferences;
 mod settings;
 mod style;
@@ -51,6 +53,8 @@ pub fn window_icon() -> IconData {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Dialog {
     Swarm,
+    Report,
+    Agents,
     Recording,
     Viewer,
     Mac(usize),
@@ -107,6 +111,8 @@ pub struct App {
     icons: IconCache,
     table: Table,
     swarm: swarm::View,
+    report: report::State,
+    agents: Option<agents::Board>,
     containers: containers::View,
     container_feed: crate::containers::Monitor,
     byte: byte::Byte,
@@ -162,6 +168,8 @@ impl App {
             "swarm-settings" => Some(Dialog::Swarm),
             "licenses" => Some(Dialog::Licenses),
             "history" => Some(Dialog::Recording),
+            "report" => Some(Dialog::Report),
+            "agents" => Some(Dialog::Agents),
             "viewer" => Some(Dialog::Viewer),
             "byte" | "patterns" if options.size[0] < 1300.0 => Some(Dialog::Guide),
             name => Instrument::ALL
@@ -230,6 +238,8 @@ impl App {
             selected_adapter: None,
             icons: IconCache::new(ctx),
             table,
+            report: report::State::default(),
+            agents: None,
             swarm: {
                 let mut view = swarm::View::new(options.snapshot.is_none());
                 view.sink = recorder.sink.clone();
@@ -284,6 +294,11 @@ impl App {
         self.byte.enabled && ctx.content_rect().width() >= 1300.0 && !self.table.expanded
     }
     fn draw_byte(&mut self, ui: &mut Ui, area: Rect) -> bool {
+        self.byte.archive_enabled = self.capture.is_none()
+            && !matches!(
+                self.recorder.clear_status(),
+                Some(crate::archive::ClearStatus::Clearing)
+            );
         self.byte.set_swarm(
             (self.table.pane == Pane::Swarm && self.swarm.combined()).then_some(&self.swarm),
             self.private,
@@ -477,6 +492,8 @@ impl App {
             .sync_container_detail(ctx, inspecting, self.private);
         if self.table.pane != Pane::Swarm || !self.swarm.combined() {
             self.byte.set_swarm(None, self.private);
+        } else if !self.byte_docked(ctx) && self.dialog != Some(Dialog::Guide) {
+            self.byte.forget_archive();
         }
     }
 
@@ -899,14 +916,37 @@ impl App {
         let Some(capture) = self.capture.as_mut() else {
             return;
         };
+        if capture.destination.is_none() {
+            return;
+        }
         let delay = capture.deadline.saturating_duration_since(Instant::now());
         if !delay.is_zero() {
             ctx.request_repaint_after(delay);
             return;
         }
+        // A covered window may not have painted even once. Start or poll
+        // the initial read here so the PNG never contains a loading screen.
+        let ready = match self.dialog {
+            Some(Dialog::Report) => self.report.snapshot_ready(ctx, self.private),
+            Some(Dialog::Agents) => self
+                .agents
+                .get_or_insert_default()
+                .snapshot_ready(ctx, self.private),
+            _ => true,
+        };
+        if !ready && capture.deadline.elapsed() < Duration::from_secs(10) {
+            ctx.request_repaint_after(Duration::from_millis(100));
+            return;
+        }
         let Some(path) = capture.destination.take() else {
             return;
         };
+        if !ready {
+            eprintln!("Could not save snapshot: timed out reading the selected view.");
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+            ctx.request_repaint();
+            return;
+        }
         let close = ctx.clone();
         ctx.request_screenshot(move |image| {
             let save = || -> Result<(), Box<dyn std::error::Error>> {
@@ -963,7 +1003,7 @@ impl eframe::App for App {
     }
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // Logic runs even when covered. A pending egui screenshot requests
-        // its own paint, so only submit that one command at the deadline.
+        // its own paint, so submit it once the requested view is ready.
         self.screenshot(ctx);
         if let Some(pending) = self
             .control
@@ -1041,6 +1081,7 @@ impl eframe::App for App {
     }
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.byte.swarm_input_changed = false;
         let shareable = self.can_mirror();
         chart::marker::reset(&ctx);
         let r = ui.max_rect();
@@ -1056,6 +1097,12 @@ impl eframe::App for App {
         self.keyboard(&ctx);
         self.transition = self.transition(&ctx);
         fill(ui.painter(), r, BASE);
+        // Explicit report exports contain only the requested archive or
+        // board. Do not include the live process table behind the sheet.
+        if self.capture.is_some() && matches!(self.dialog, Some(Dialog::Report | Dialog::Agents)) {
+            self.dialogs(&ctx);
+            return;
+        }
         let compact = r.height() < 805.0;
         let header_h = if compact { 60.0 } else { 80.0 };
         let margin = if compact { 10.0 } else { 15.0 };
@@ -1127,6 +1174,8 @@ impl eframe::App for App {
                 {
                     swarm::Action::Pane(pane) => self.table.pane = pane,
                     swarm::Action::Manage => self.dialog = Some(Dialog::Swarm),
+                    swarm::Action::Report => self.dialog = Some(Dialog::Report),
+                    swarm::Action::Agents => self.dialog = Some(Dialog::Agents),
                     swarm::Action::Inspect(idx) => self.dialog = Some(Dialog::Mac(idx)),
                     swarm::Action::None => (),
                 }
@@ -1143,6 +1192,12 @@ impl eframe::App for App {
         );
         let shareable = shareable && self.can_mirror();
         self.dialogs(&ctx);
+        if self.dialog != Some(Dialog::Report) {
+            self.report.dismiss();
+        }
+        if self.dialog != Some(Dialog::Agents) {
+            self.agents = None;
+        }
         if let Some(mark) = chart::marker::current(&ctx)
             && (mark.foreground || (dock.is_none() && self.dialog.is_none()))
         {

@@ -90,6 +90,18 @@ impl App {
                 VIOLET,
             ),
             Dialog::Swarm => (vec2(700., 530.).min(dims), "SWARM", Glyph::Swarm, VIOLET),
+            Dialog::Agents => (
+                vec2(1040., 636.).min(dims),
+                "AGENT BOARD",
+                Glyph::Group,
+                CYAN,
+            ),
+            Dialog::Report => (
+                vec2(1136., 724.).min(dims),
+                "SWARM REPORT",
+                Glyph::Time,
+                MINT,
+            ),
             Dialog::Recording => (vec2(688., 538.).min(dims), "HISTORY", Glyph::Time, MINT),
             Dialog::Viewer => (
                 vec2(676., 478.).min(dims),
@@ -170,6 +182,34 @@ impl App {
                         if self.swarm.editor(ui, content, self.schedule.paused) {
                             self.table.pane = Pane::Swarm;
                             ui.close();
+                        }
+                    }
+                    Dialog::Agents => {
+                        self.agents.get_or_insert_with(Default::default).show(
+                            ui,
+                            content,
+                            y,
+                            self.private,
+                            self.logo.id(),
+                        );
+                    }
+                    Dialog::Report => {
+                        if matches!(
+                            self.recorder.clear_status(),
+                            Some(crate::archive::ClearStatus::Clearing)
+                        ) {
+                            center(
+                                &p,
+                                content.center().x,
+                                content.center().y,
+                                "Clearing saved history…",
+                                sans(15.),
+                                MINT,
+                            );
+                            ctx.request_repaint_after(Duration::from_millis(150));
+                        } else {
+                            self.report
+                                .show(ui, content, y, self.logo.id(), self.private);
                         }
                     }
                     Dialog::Recording => self.recording(ui, content),
@@ -478,6 +518,8 @@ impl App {
                 "Delete all",
                 Glyph::Check,
             ) {
+                self.report.dismiss();
+                self.byte.forget_archive();
                 self.recorder.clear();
                 self.confirm_clear = false;
             }

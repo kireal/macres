@@ -117,17 +117,13 @@ jobs:
 
           **New in this release**
 
-          - Switch between **This Mac** and **Swarm** at the top. Compare CPU capacity, memory, disk and network activity, and top processes across this Mac and up to 12 other hosts.
-          - Press **Command-K** to add a Mac, Linux machine or Windows PC via WSL over trusted SSH. A remote Mac runs a temporary sampler. Select a row for its charts and five busiest processes. The interval selector applies to every host. Turn on **Containers** per machine for Docker readings while its detail is open.
-          - Hover over a labeled CPU, GPU, network or disk burst for a quick explanation from Byte. In Swarm, ask Byte about coverage, changes and available capacity.
-          - Query recent headroom or previous sessions with the [Swarm CLI](https://github.com/kireal/macres/blob/main/docs/CLI.md). Try `macres swarm load --since 15m --json`.
-          - Switch between three fixed tabs. Add or remove saved Swarm hosts with `macres swarm add` and `macres swarm remove`. Use `macres settings configure --dry-run` with the proposed options to preview changes to the running app. The [agent skill](https://github.com/kireal/macres/tree/main/.agents/skills/macres) covers load, placement and configuration.
-          - Explore graphs, switch screens independently or mirror the Mac window in a [read-only browser viewer](https://github.com/kireal/macres/blob/main/docs/Viewer.md) from **Settings → Viewer** or `macres viewer`. It starts off, listens on loopback and needs a private connection from another device.
-          - **Settings → History** controls recording. MacRes stores load locally in SQLite by default. Saving sampled process names for seven days and monitoring saved hosts outside Swarm are opt-in.
-          - Press **G** to group apps with their helpers. Codex combines its renderers, CLI and running commands in one row. Click the row and choose **Show processes** to inspect individual members.
-          - Charts connect measured points across pauses. Hover still reports **No sample** for missing data. Paused time stays out of averages.
-          - Control **Byte reactions** separately from **Smooth updates**. Set either to **System** to follow Reduce Motion in macOS.
-          - Install from the [Homebrew tap](https://github.com/kireal/homebrew-tap) with `brew install --cask kireal/tap/macres`.
+          - Open **Swarm → Report** (⌘R) to replay the last hour, day or week. Compare hosts at the same time, inspect sampled CPU and memory by app, or jump to a CPU rise or disk peak. The [report](https://github.com/kireal/macres/blob/v0.5.0/docs/SwarmAnalytics.md) uses your existing local archive.
+          - Ask **Byte** “What happened while I was away?”, “CPU for Python now” or “Who started Python?” Live process answers use up to five sampled CPU leaders per host.
+          - Open **Swarm → Agents** for self-reported jobs, sessions and reasons. An optional hold expires after two minutes without a check-in. A process can keep running after its hold expires.
+          - Run `macres swarm resolve --cores 2 --ram-gib 10 --duration 20h --json` to check current and historical capacity. The resolver declines when the evidence is insufficient. See the [CLI guide](https://github.com/kireal/macres/blob/v0.5.0/docs/CLI.md) and [agent skill](https://github.com/kireal/macres/tree/v0.5.0/.agents/skills/macres).
+          - Scrub the last five minutes in the browser’s **Explore** view. The browser has no access to the agent board or the saved archive.
+
+          To update an existing Homebrew installation, quit MacRes and run `brew update` followed by `brew upgrade --cask kireal/tap/macres` once the [tap](https://github.com/kireal/homebrew-tap) lists 0.5.0. Check `macres --version` in your shell.
 
           [Read the guide](https://github.com/kireal/macres/blob/main/docs/Guide.md) for shortcuts, data sources and privacy. Sensor availability depends on your Mac. Per-process watts are estimates.
 

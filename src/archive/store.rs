@@ -101,7 +101,7 @@ pub(super) fn reader(path: &Path) -> Result<Connection, Fault> {
     connection(path, false)
 }
 
-fn token(key: &str) -> [u8; 32] {
+pub(super) fn token(key: &str) -> [u8; 32] {
     unsafe extern "C" {
         fn CC_SHA256(input: *const u8, len: u32, digest: *mut u8) -> *mut u8;
     }

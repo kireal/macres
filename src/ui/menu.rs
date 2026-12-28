@@ -60,6 +60,7 @@ impl App {
                 }
                 13 => self.table.pane = Pane::Containers,
                 15 => self.table.pane = Pane::Swarm,
+                16 => self.dialog = Some(Dialog::Report),
                 9 | 14 => {
                     if ctx.content_rect().width() >= 1300. && !self.table.expanded {
                         self.byte.enabled = true;

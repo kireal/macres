@@ -16,7 +16,7 @@ brew install --cask kireal/tap/macres
 
 Requires an M-series Mac with macOS 13 or later. Tested on an M4 running macOS 15.8.3. The app is ad hoc signed and has no Apple notarization. [Check your download](docs/Guide.md#check-your-download) or [upgrade with Homebrew](docs/Guide.md#homebrew).
 
-This page follows `main`. **Swarm, the CLI and the browser viewer require MacRes 0.4.0 or later.** Check the [latest release](https://github.com/kireal/macres/releases/latest) for the version in the download. In Finder, select MacRes and press `⌘I` to check your installed version.
+This page follows `main`. **Swarm Report, Replay, the agent board and historical job placement require MacRes 0.5.0 or later.** Check the [latest release](https://github.com/kireal/macres/releases/latest) for the version in the download. In Finder, select MacRes and press `⌘I` to check your installed version.
 
 ![MacRes dashboard with six live charts, a sortable process list and Byte explaining a rise in one app’s memory use](docs/MacRes.png)
 
@@ -30,8 +30,9 @@ This page follows `main`. **Swarm, the CLI and the browser viewer require MacRes
 - **Switch lists.** Processes, Containers and Swarm stay in the same place as you switch tabs. Press `C` for a read-only view of [local Docker engines](docs/Guide.md#containers), including OrbStack, Docker Desktop and Colima. Filter by name, image, engine or ID.
 - **Compare hosts.** Press `⌘K` for [Swarm](docs/Guide.md#swarm) and choose **Add Host**. Use an existing SSH connection to monitor a Mac, a Linux machine or the Windows host behind WSL. Select a machine to see its four charts and top processes. Turn on **Containers** per machine to see its running containers while the detail stays open.
 - **See the whole Swarm.** Switch from **This Mac** to **Swarm** at the top for combined CPU, memory, network and disk I/O, with the busiest processes across hosts. Ask Byte about capacity, coverage and changes.
+- **Replay Swarm history.** Press `⌘R` for the [pixel-art report](docs/SwarmAnalytics.md). Compare host timelines, sampled apps and workload fit over the last hour, day or week. Open **Swarm → Agents** to see who reported each job and why.
 - **Inspect a burst.** Hover over the labeled point on a quiet CPU, GPU, network or disk chart. Byte compares the burst with the quiet level and can identify a local process that was busy at the same time.
-- **Ask Byte.** Press `⌘B` and try “What happened in the last 30 minutes?” or “Which apps are growing?” Open [App Patterns](docs/Guide.md#app-patterns) with `⌘9` for rising RAM use, repeated bursts and sustained load. Try `CPU for Final Cut Pro` or `PID 1234`. Byte uses the last hour of this session.
+- **Ask Byte.** Press `⌘B` and try “What happened in the last 30 minutes?” or “Which apps are growing?” Open [App Patterns](docs/Guide.md#app-patterns) with `⌘9` for rising RAM use, repeated bursts and sustained load. Try `CPU for Final Cut Pro` or `PID 1234`. On This Mac, Byte uses the last hour of this session. In Swarm, try `recap 30m` or `efficiency 7d` against the archive.
 - **Say hello.** Move across Byte’s desk, hover over the mug or plant, then click Byte for a wave. Click the speech bubble to return to automatic updates.
 - **Tune the display.** Press `⌘,` to set the sampling interval, chart motion and Byte reactions independently. Press `Space` to pause.
 
@@ -50,9 +51,14 @@ Launch MacRes to start recording. Homebrew links the `macres` command. For a man
 ```sh
 macres swarm load --since 15m --json
 macres swarm place --cores 4 --ram-gib 8 --disk-gib 20 --since 10m
+macres swarm resolve --cores 2 --ram-gib 10 --duration 20h --json
+macres swarm board --private
+macres swarm explain --since 15m
 macres swarm top --since 60m
 macres swarm report --since 7d --by day
 ```
+
+Use [the agent board](docs/CLI.md#agent-board) to see who started a job, on which host and why. [Install the MacRes skill](docs/CLI.md#use-the-skill-across-projects) to give Codex, Claude Code or Antigravity CLI the same reporting instructions across projects.
 
 **Settings → History** controls the local SQLite archive. By default MacRes saves resource totals, leaves process recording off and connects to saved machines only in Swarm. Choose **Load + processes** for seven days of sampled leaders. Turn on **While MacRes is open** to keep monitoring in other views. History queries work with the app closed. Use `macres swarm hosts` to see saved destinations. The [CLI guide](docs/CLI.md) and [agent skill](.agents/skills/macres/SKILL.md) cover checking capacity, managing hosts and configuring the live dashboard. Try `macres settings status --json` or preview a change with `macres settings configure --interval-ms 5000 --dry-run`.
 

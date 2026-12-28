@@ -27,6 +27,8 @@ const STALE: Duration = Duration::from_secs(7);
 pub(super) enum Action {
     None,
     Manage,
+    Report,
+    Agents,
     Inspect(usize),
     Pane(Pane),
 }
