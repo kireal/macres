@@ -40,6 +40,7 @@
           <button type="button" data-scope="local">This Mac</button>
           <button type="button" data-scope="swarm">Swarm</button>
         </div>
+        <button id="replayToggle" type="button" aria-pressed="false" aria-controls="replay" hidden>Replay</button>
         <button type="button" id="back" hidden>‹ Swarm</button>
         <b id="headline"></b>
         <div id="range" role="group" aria-label="Graph history">
@@ -50,6 +51,24 @@
       </nav>
       <div id="area">
         <div id="cards"></div>
+        <section class="panel" id="replay" aria-label="Compare recent Swarm readings" hidden>
+          <div class="row">
+            <h2>SWARM REPLAY</h2>
+            <div id="metric" role="group" aria-label="Compare">
+              <button type="button" data-metric="cpu">CPU</button>
+              <button type="button" data-metric="memory">RAM</button>
+              <button type="button" data-metric="disk">Disk</button>
+              <button type="button" data-metric="network">Net</button>
+            </div>
+          </div>
+          <div class="axis"><span id="replayScale"></span><span id="replayTime"></span></div>
+          <div id="tracks"></div>
+          <div class="track">
+            <span id="replayFrom"></span>
+            <input id="playhead" aria-label="Replay time" type="range" min="0">
+            <button type="button" id="latest">Latest</button>
+          </div>
+        </section>
         <section class="panel" id="leaders" aria-label="Top processes across Swarm" hidden>
           <div class="row"><h2>TOP PROCESSES</h2><small id="reporters"></small></div>
           <div id="ranking"></div>

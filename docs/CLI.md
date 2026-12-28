@@ -1,10 +1,10 @@
 # MacRes CLI
 
-MacRes lets people, scripts and [local agents](../.agents/skills/macres/SKILL.md) query history, [manage saved hosts](#manage-saved-hosts), [configure the running app](#configure-the-running-app) and [control the browser viewer](#control-the-viewer). History queries read a consistent snapshot of the SQLite database on **this Mac**. Queries start no SSH sessions, GUI, background collector or jobs. Run the app to record data. A query can still read earlier sessions after the app quits.
+MacRes lets people, scripts and [local agents](../.agents/skills/macres/SKILL.md) query history, [coordinate jobs](#agent-board), [manage saved hosts](#manage-saved-hosts), [configure the running app](#configure-the-running-app) and [control the browser viewer](#control-the-viewer). History queries read a consistent snapshot of the SQLite database on **this Mac**. Queries start no SSH sessions, GUI, background collector or jobs. Run the app to record data. A query can still read earlier sessions after the app quits.
 
 ## Get started
 
-The CLI requires MacRes 0.4.0 or later. The [Homebrew cask](Guide.md#homebrew) for 0.4 links `macres` with the app. For a manual install, use the executable inside the app or link it to a directory already on your `PATH`. Adjust `/Applications` to `"$HOME/Applications"` if you installed there. Skip this step for Homebrew.
+The CLI requires MacRes 0.4.0 or later. Agent jobs, workload profiles, `resolve`, `apps`, `explain`, `anomalies` and `efficiency` require 0.5.0. The [Homebrew cask](Guide.md#homebrew) links `macres` with the app. For a manual install, use the executable inside the app or link it to a directory already on your `PATH`. Adjust `/Applications` to `"$HOME/Applications"` if you installed there. Skip this step for Homebrew.
 
 ```sh
 mkdir -p "$HOME/.local/bin"
@@ -87,11 +87,93 @@ macres viewer disable
 Use `place` to shortlist hosts. Each row must have a **fresh** connection and enough spare CPU in both the current reading and the selected period’s average. A four-core requirement means four logical CPUs’ worth of unused capacity. It cannot guarantee four dedicated physical cores or equivalent performance across different chips.
 
 - `--ram-gib` and `--disk-gib` check the smaller of current and minimum observed headroom. A positive requirement excludes machines missing the counter. Disk space covers the system volume. Check a separate working volume independently.
-- `--min-coverage 80` requires at least 80% of the requested duration for CPU and **each requested resource**. Over 15 minutes that means 12 observed minutes. The default is zero so new sessions can return candidates after the first measured interval.
-- Results are sorted by the smaller of current and recent average spare cores. The command does not reserve capacity. Check the operating system, toolchain and access you need before launching a job.
+- `--min-coverage 80` requires at least 80% of the requested duration for CPU and **each requested resource**. Over 15 minutes that means 12 observed minutes. The default for plain `place` without a profile is zero so new sessions can return candidates after the first measured interval.
+- Results are sorted by the smaller of current and recent average spare cores, adjusted for [active holds](#agent-board). The command does not reserve capacity. Check the operating system, toolchain and access you need before launching a job.
 - Known nested guests are excluded from placement unless explicitly selected with `--host`. The [Swarm guide](Guide.md#add-a-host) explains guest detection.
 
 For a quick look at the whole fleet, `load --since 1m` through `load --since 60m` returns both current readings and recent statistics. Use `now` for the smallest current snapshot.
+
+### Resolve a destination
+
+`place` is a shortlist. `resolve` chooses a single destination using **current load, recent load and past intervals of the requested length**. Both are read-only. To check a 20-hour job with two logical CPUs and 10 GiB of available RAM, run the first command below.
+
+```sh
+macres swarm resolve --cores 2 --ram-gib 10 --duration 20h --json
+macres swarm resolve --profile rust-build --duration 45m --json
+macres swarm place --profile python-heavy --cores 6
+macres swarm efficiency --profile local-llm --since 7d
+```
+
+| Preset | Logical CPUs | Available RAM | Free system volume |
+| --- | ---: | ---: | ---: |
+| `rust-build` | 4 | 8 GiB | 20 GiB |
+| `python-heavy` | 4 | 16 GiB | 10 GiB |
+| `local-llm` | 8 | 32 GiB | 40 GiB |
+
+Explicit `--cores`, `--ram-gib` and `--disk-gib` replace the corresponding preset values, including zero. Use `--disk-gib 0` to skip the system volume check. Each profile is a starting estimate. Verify architecture, GPU, software, workspace space and permission to run the job separately.
+
+- **Current check.** Profiles, `resolve` and `reserve` default to 80% recent coverage over 15 minutes. Change that check with `--since` and `--min-coverage`. Resolution requires a positive resource request, a fresh reading and a current saved destination or this Mac. Known guests, removed hosts and stale readings are ineligible. Pin to a specific machine with `--host '#2'`.
+- **Available resources.** `spare_cores`, `available_ram_gib` and `free_disk_gib` reflect live and recent readings after existing holds, before the proposed job. A missing optional resource is null. `place` also includes the raw measurements under `latest`.
+- **Duration check.** Use `--duration` from 1m to 7d. MacRes walks back from the last closed UTC minute across up to 30 days of stored minutes. Non-overlapping intervals stop at the oldest measurement. Only full intervals count. Every minute needs at least 48 observed seconds of CPU and each requested counter. It must meet average spare CPU and minimum available RAM and free disk. An observed failure fails its interval. A gap leaves an otherwise successful interval unknown. Short spikes can still be hidden by a minute average.
+- **Evidence.** A candidate needs at least three assessed intervals and matches in at least 80% of all full intervals, including unknowns in the denominator. `history` reports `matched`, `failed`, `unknown`, `full_windows`, `matched_pct`, `longest_fit_minutes` and `measured_minutes`. With no full interval, `matched_pct` is null. The observed share describes past conditions. It cannot predict or guarantee future capacity. A conservative [ranking score](SwarmAnalytics.md#design-choices-and-references) favors stronger evidence, with current headroom breaking ties.
+- **Result.** Check exit status and `selected`. A match returns `selected.target` and `selected.source`. The source is `local` for this Mac, `ssh` for the configured login or `windows-wsl` for Windows via WSL. A saved login can be an alias or `user@host`. Never interpret the display name as a command. `--private` omits targets. Without a match, exit 2 gives `selected: null`, a reason and any candidate evidence. Possible verdicts include `insufficient_history`, `insufficient_coverage` and `low_fit`. A 20-hour job needs at least 60 hours of evidence before three complete intervals are possible.
+
+### Use the skill across projects
+
+Check `command -v macres`, `macres --version` and `macres swarm --help` in your agent’s shell. Look for `swarm board` and `swarm start`. The CLI ships with the app. The [MacRes skill](../.agents/skills/macres) is an optional set of instructions.
+
+Copy the `macres` skill folder from the matching source release to the location your client reads. If several clients share this Mac, you can keep one copy and link the other paths to it.
+
+| Client | User skill directory |
+| --- | --- |
+| Codex | `~/.agents/skills/macres` |
+| Claude Code | `~/.claude/skills/macres` |
+| Antigravity CLI (agy) | `~/.gemini/config/skills/macres` |
+
+Start a new session in another project and ask “Use MacRes to read the agent board.” Skills give agents instructions. They do not start monitoring or report every process automatically. Agents must use the same monitoring Mac and user profile to coordinate.
+
+### Agent board
+
+Use **Swarm → Agents** or `macres swarm board`. The board belongs to one macOS user profile on the Mac doing the monitoring. Agents on other machines must report through that same profile to coordinate. Every entry is a declaration. MacRes does not verify a PID on a remote host, run commands, suspend jobs or enforce allocations.
+
+**Just record a job.** After launching it, specify its host by archive ID or unique display name. Use the executable name and the PID on that host, if known. The example below is a declaration with no resource hold.
+
+```sh
+macres swarm start --host '#2' --process cargo --pid 4178 \
+  --agent Ada --session build-47 --task "Compile workspace" \
+  --why "Check the macOS build before review" --json
+macres swarm board --json
+```
+
+**Claim first if needed.** Use `reserve` with the same resource options as `place`. Add `--duration` to require historical evidence. An earlier resolution is never a hold. MacRes reads past measurements before locking the board, then rechecks the latest reading, connection session, saved destination and other claims under the lock. If a host changed during the check, retry to use a new snapshot.
+
+```sh
+macres swarm reserve --cores 2 --ram-gib 10 --duration 20h \
+  --agent Rae --session model-8 --task "Score sample set" \
+  --why "Compare two model versions" --json
+```
+
+On success use the returned `selected` destination, save `job_id` as `JOB` and use it for this job only. If launching fails, finish the reservation. When the process starts, attach it once. Use the actual name and PID for the job.
+
+```sh
+macres swarm start "$JOB" --process python --pid 2714 --json
+macres swarm renew "$JOB" --json
+macres swarm finish "$JOB" --json
+```
+
+| State | Meaning |
+| --- | --- |
+| `reserved` | A claim exists but the agent has yet to report a process. |
+| `started` | The agent reported a process. A direct start has zero requested resources. |
+| `unconfirmed` | No check-in for 120 seconds. The hold is gone. The process may still be running. |
+| `finished` | The agent explicitly closed the entry. All holds are released. |
+
+- **Contract.** Supply `--agent` for who, `--session` for a non-secret session label, `--task` for the work and `--why` for its purpose. Each field and the process name accept up to 120 printable characters. Keep credentials, prompts, private paths and command lines out of these labels. The process and optional positive PID cannot be replaced after starting. A reservation with a duration includes `job.duration_minutes` as its planned length. `board --json` includes the nested `job` fields, `host_id_at_claim`, display name when available and lifecycle timestamps. The host ID can be reused after a history clear. MacRes matches holds by a separate stable host key.
+- **Liveness.** Renew every **45 seconds** only while supervising the job. `--duration` is a fit check. It never extends the 120-second lease. Finishing works even for a recently expired entry. An expired job cannot be restarted or renewed. The lease uses elapsed time, including sleep. A different boot identifier invalidates a claim. If a sandbox withholds the identifier, MacRes also checks that elapsed and calendar time agree within five seconds. A large clock adjustment can mark such a job unconfirmed early. The elapsed time limit still applies. If the process is still running, verify it before reporting a new entry. Never launch a duplicate solely because a check-in was missed.
+- **Headroom.** `place`, `resolve`, `reserve` and Byte's placement advice subtract pending claims, including a 30-second startup allowance. After that, MacRes takes the smaller of measured spare capacity minus pending claims and the resource budget minus all active claims. The CPU budget is the logical core count. For RAM and disk, the first active claim on each resource uses the lower of the live amount and recent minimum as its budget. Overlapping claims keep that ceiling until all claims on that resource end. This leaves room for a job that allocates memory gradually and avoids permanently counting the same use twice. An early low reading can limit placement even after other work finishes. External workloads can still compete with a claimed job. Reported history remains unchanged.
+- **Storage.** The owner-only `History/leases.json` is separate from SQLite and survives **Clear history**. Up to 128 entries are retained. Inactive entries disappear after 24 hours or earlier if space is needed. A later write removes old records from disk. Use `macres swarm board --clear-inactive` to remove all finished and unconfirmed records now while keeping active entries. The board is unencrypted. Other programs under your account can read or modify it.
+- **Sharing.** `board --private` omits personal fields, IDs of jobs, process names, PIDs and host labels. A successful write returns its `job_id` even in private output so the agent can finish it. The browser viewer never receives the agent board.
+
 
 ## Query history
 
@@ -101,9 +183,22 @@ For a quick look at the whole fleet, `load --since 1m` through `load --since 60m
 | `load` or no command | 15 minutes | Per-host averages, peaks, headroom, bytes transferred and coverage. Includes current readings and combined totals. |
 | `place` | 15 minutes | Fresh hosts that meet the requested capacity and coverage. |
 | `top` | 60 minutes | Up to ten sampled executable names per host, ordered by accumulated CPU in retained observations. Requires process recording during the selected interval. |
+| `apps` | 1 hour | Eight most frequent saved CPU leaders, with per-host samples, CPU and RAM comparisons. |
+| `explain` | 15 minutes | Short recap, sampled apps and the strongest CPU jump and disk peak per host. |
+| `anomalies` | 24 hours | Each host’s sharpest qualifying one-minute CPU rise above the preceding five minutes. |
+| `efficiency` | 7 days | Observed utilization, spare and busy core-hours and minutes meeting the requested profile, defaulting to `rust-build`. |
 | `report` | 7 days | Per-host and combined results by UTC hour. Choose `--by minute`, `--by hour` or `--by day`. |
 | `runs` | 7 days | Recording runs, version, heartbeat, end time, state and dropped observation count. |
 | `sessions` | 7 days | Per-host monitoring sessions, parent run, last observation, end time and reason. A restart or reconnect can create several sessions within one minute. |
+
+`apps`, `explain`, `anomalies` and `efficiency` use the last closed minute and accept intervals of up to seven days. They exclude nested observations. Each returns `summary`, `swarm` and `hosts[].summary`. See [how to interpret saved names, events and gaps](SwarmAnalytics.md#read-the-report).
+
+```sh
+macres swarm apps --since 1h
+macres swarm explain --since 15m --json
+macres swarm anomalies --since 24h --host '#2'
+macres swarm efficiency --since 7d --profile python-heavy --json
+```
 
 Use `--since` with a whole number and `m`, `h` or `d`. A bare number means minutes. The minimum is one minute and the maximum is 3,650 days. Process queries cover at most seven days. Report intervals are limited to 10,080 bucket widths per host. Minute reports must fit within the recent 30 days. UTC boundaries may create partial first and last buckets.
 
@@ -113,7 +208,7 @@ To reproduce a particular week, supply the **exclusive** end date. For example, 
 macres swarm report --since 7d --until 2026-09-14 --by day --json
 ```
 
-`--host` accepts a case-insensitive display name or a quoted `'#ID'` on every command except `runs`. Use an ID when labels repeat. `--private` masks names and omits processor models in the output. Times, capacities, host IDs and activity can still identify a machine.
+`--host` accepts a case-insensitive display name or a quoted `'#ID'` on the history queries above except `runs`. Use an ID when labels repeat. `--private` masks names and omits processor models in the output. Times, capacities, host IDs and activity can still identify a machine.
 
 ## JSON contract
 
@@ -129,11 +224,11 @@ macres swarm report --since 7d --until 2026-09-14 --by day --json
 | --- | --- |
 | 0 | Results, help or version |
 | 1 | Invalid command, invalid option or rejected host edit, including an ambiguous address or a full list |
-| 2 | Query succeeded with no matching data or placement candidates |
-| 3 | For queries, the archive is unavailable or unreadable. Check recording and retry after a sample. For `hosts`, `add` and `remove`, settings may be unreadable, locked or changed. Reread `macres swarm hosts` before retrying. |
+| 2 | No matching data or placement candidates, or an invalid job transition |
+| 3 | For queries, the archive or board is unavailable, invalid or busy. Check recording and retry after a sample. For `hosts`, `add` and `remove`, settings may be unreadable, locked or changed. Reread `macres swarm hosts` before retrying. |
 | 4 | Unrecognized archive format. Check the installed version before continuing. |
 
-A JSON error includes `error` and `exit_code`. Empty results use the regular structure and an empty list.
+A JSON error includes `error` and `exit_code`. An empty history result uses the regular structure. A successful empty `board` returns exit 0 and `jobs: []`.
 
 ## Storage and privacy
 
@@ -141,6 +236,6 @@ MacRes stores `~/Library/Application Support/MacRes/History/swarm.sqlite3` in an
 
 - **Load only** is the default. One-minute statistics cover the recent 30 days. Older complete UTC days roll up into hourly statistics per session and remain until cleared. Host labels, platform, processor model and a stable digest of the target are recorded. Without a label the displayed name can contain an address.
 - **Load + processes** samples up to five CPU leaders about every five to six seconds and retains up to five names per minute and session. The running recorder prunes old names hourly after seven days. Recording must be active for cleanup to run. No command lines, executable paths, process IDs or SSH keys are written to this archive.
-- **Off** stops recording. **Clear history → Delete all** deletes the archive records for every host. If recording stays on, a new run begins with the next complete sampling interval. Saved SSH destinations, open chart history, exported files and backups remain intact.
+- **Off** stops recording. **Clear history → Delete all** deletes the archive records for every host. If recording stays on, a new run begins with the next complete sampling interval. The separate [agent board](#agent-board), saved SSH destinations, open chart history, exported files and backups remain intact.
 
 The database is local and unencrypted. Other software running as your account can read it. Give agents the CLI output they need. Use the CLI as the stable interface and avoid editing SQLite files, especially while the writer is active. Earlier runs of versions without recording cannot be recovered.

@@ -72,7 +72,7 @@ const MacResCharts = (() => {
     if (canvas.height!==height) canvas.height=height;
     const ctx=canvas.getContext("2d");
     ctx.setTransform(width/w,0,0,height/h,0,0);
-    const max=ceiling(cols,rows), old=cache?.max||max;
+    const max=plot.sharedMax??ceiling(cols,rows), old=cache?.max||max;
     const x=age=>2+(w-4)*(1-age/(seconds*1000));
     const base=h-2;
     const y=v=>base-Math.min(1,Math.max(0,v/max))*(h-5);

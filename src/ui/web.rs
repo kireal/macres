@@ -299,6 +299,8 @@ impl Viewer {
 impl App {
     pub(super) fn can_mirror(&self) -> bool {
         self.capture.is_none()
+            && !self.byte.swarm_input_changed
+            && !self.byte.archive_visible()
             && matches!(
                 self.dialog,
                 None | Some(Dialog::Instrument(_) | Dialog::Mac(_))
@@ -394,6 +396,8 @@ mod tests {
             Dialog::Settings,
             Dialog::Licenses,
             Dialog::Recording,
+            Dialog::Report,
+            Dialog::Agents,
             Dialog::Guide,
         ] {
             app.dialog = Some(d);

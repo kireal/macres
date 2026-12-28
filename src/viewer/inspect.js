@@ -31,7 +31,7 @@ const inspector = (() => {
   const localTime = t => clock.format(t);
   const preference = matchMedia("(prefers-reduced-motion: reduce)");
   let data, machine = 0, tab = "processes", topic = "recap", range = 60, detail;
-  let cursor, timer, frame, models = [], lastLines, priorStamp;
+  let cursor, timer, frame, models = [], lastLines, priorStamp, replay;
   const view = () => machine < 0 ? data.swarm : data.hosts[machine];
   const current = m => m?.plot.points.at(-1);
   const visible = () => view().plot.points.filter(p => p[0] <= range * 1000);
@@ -54,6 +54,7 @@ const inspector = (() => {
   }
   function go(i) {
     if (!data || (i >= 0 && !data.hosts[i])) return;
+    if (replay) setReplay(false);
     clearCursor();
     machine = i;
     tab = i < 0 ? "swarm" : "processes";
@@ -104,19 +105,23 @@ const inspector = (() => {
 
   // Keep the cursor at a measured instant as newer samples arrive. Missing
   // values and a gap between distant endpoints never become interpolated data.
-  function seek(key,age,touch=false) {
-    if (!data) return;
-    const samples = visible();
+  function nearest(samples,age) {
     if (!samples.length) return;
     let idx = samples.findIndex(p => p[0] <= age);
     if (idx === -1) idx = samples.length - 1;
     const a = samples[idx - 1], b = samples[idx];
-    const gap = a && (a[0] - b[0] > data.gap_ms && age !== b[0]);
-    const row = !a || Math.abs(age-b[0]) <= Math.abs(a[0]-age) ? b : a;
-    const missing = gap || age > samples[0][0] + Math.min(300,data.interval/4);
-    const at=view().plot.stamp-(missing ? age : row[0]);
+    const gap = a && age>b[0] && a[0]-b[0]>data.gap_ms;
+    if (gap || age > samples[0][0] + Math.min(300,data.interval/4)) return;
+    return !a || Math.abs(age-b[0]) <= Math.abs(a[0]-age) ? b : a;
+  }
+  function seek(key,age,touch=false) {
+    if (!data || replay) return;
+    const samples=visible();
+    if (!samples.length) return;
+    const row=nearest(samples,age);
+    const at=view().plot.stamp-(row?.[0]??age);
     const same=cursor?.key===key && cursor.at===at;
-    cursor = {key, at, row:missing ? undefined : row};
+    cursor = {key, at, row};
     clearTimeout(timer);
     if (touch) timer = setTimeout(resume,7000);
     if (!same) drawNow();
@@ -187,6 +192,7 @@ const inspector = (() => {
   function drawNow(animate=false) {
     cancelAnimationFrame(frame);
     if (!data) return;
+    if (replay) { drawReplay(); return; }
     const m=view(), rows=visible(), delta=m.plot.stamp-priorStamp;
     const moving=animate && !cursor && !preference.matches && m.live && !data.paused && delta>50 && delta<=data.gap_ms;
     priorStamp=m.plot.stamp;
@@ -282,7 +288,7 @@ const inspector = (() => {
     });
   }
   function ranking() {
-    const active=machine<0 && !detail;
+    const active=machine<0 && !detail && !replay;
     $("area").classList.toggle("ranked",active);
     $("leaders").hidden=!active;
     const ranking=$("ranking");
@@ -355,6 +361,111 @@ const inspector = (() => {
     return [0,...peers.map(p=>p.index)];
   }
 
+  // Replay only uses the plots already shared with this browser. Each
+  // machine's ages are relative to its own last sample, so align by stamp.
+  const slider=$("playhead"), tracks=$("tracks");
+  function setReplay(open) {
+    clearCursor();
+    replay=open?{seconds:300,key:"cpu"}:undefined;
+    $("replayToggle").setAttribute("aria-pressed",String(open));
+    $("replay").hidden=!open;
+    cards.hidden=$("list").hidden=$("prompts").hidden=open;
+    page.querySelector("footer span+span").textContent=open?
+      "Slide across a graph to compare hosts. Esc returns to the dashboard.":
+      "Inspect a graph or select its title for detail.";
+    if (open) {
+      $("rows").replaceChildren();
+      lastLines=undefined;
+    } else {
+      tracks.replaceChildren();
+      for (const id of ["replayTime","replayScale","replayFrom"]) $(id).textContent="";
+      slider.removeAttribute("aria-valuetext");
+      slider.value=0;
+    }
+  }
+  function loadReplay() {
+    const r=replay, [a,b]=spec[r.key][1];
+    const hosts=machineOrder().map(i=>data.hosts[i]).filter(h=>!h.guest);
+    r.end=Math.max(0,...hosts.map(h=>h.plot.stamp));
+    r.span=r.seconds*1000;
+    if (r.at<r.end-r.span || r.at>r.end+5) r.at=undefined;
+    let peak=b?1:100;
+    select("metric","metric",r.key);
+    tracks.className=r.key;
+    const color=getComputedStyle(tracks).getPropertyValue("--color").trim();
+    while (tracks.children.length>hosts.length) tracks.lastChild.remove();
+    r.lanes=hosts.map((host,i)=>{
+      const points=[];
+      for (const p of host.plot.points) {
+        const age=r.end-host.plot.stamp+p[0];
+        if (age>r.span) continue;
+        const v=b?(number(p[a]) && number(p[b]) ? p[a]+p[b] : null):p[a];
+        if (number(v)) peak=Math.max(peak,v);
+        points.push([age,v]);
+      }
+      let node=tracks.children[i];
+      if (!node) {
+        node=document.createElement("div");
+        node.className="track";
+        const canvas=document.createElement("canvas");
+        canvas.setAttribute("aria-hidden","true");
+        canvas.onpointermove=canvas.onpointerdown=e=>{
+          if (!replay) return;
+          const rect=canvas.getBoundingClientRect();
+          const fraction=Math.max(0,Math.min(1,(e.clientX-rect.left-2)/(rect.width-4)));
+          slider.value=Math.round(fraction*slider.max);
+          slider.oninput();
+        };
+        node.append(document.createElement("b"),canvas,document.createElement("output"));
+        tracks.append(node);
+      }
+      node.firstChild.textContent=node.firstChild.title=host.name;
+      return {host,plot:{stamp:r.end,points,bursts:[]},canvas:node.children[1],
+        output:node.lastChild,cols:[1],colors:[color]};
+    });
+    r.format=b?rate:percent;
+    for (const lane of r.lanes) lane.plot.sharedMax=peak;
+    const title={cpu:"CPU",memory:"RAM",disk:"Read + write",network:"Down + up"}[r.key];
+    $("replayScale").textContent=title+" · 0–"+(b?rate(peak):"100%");
+    $("replayFrom").textContent="−"+shortTime(r.seconds);
+    slider.max=r.span/data.interval;
+    slider.disabled=!r.end;
+    $("resume").hidden=true;
+  }
+  function drawReplay() {
+    const r=replay, at=r.at??r.end, age=r.end-at;
+    let count=0, highest, ties=0;
+    for (const lane of r.lanes) {
+      const {host,plot,output}=lane, rows=plot.points;
+      // Never extend a disconnected host's last reading to the cursor.
+      const tolerance=host.live?data.interval:0;
+      const row=age+tolerance>=rows.at(-1)?.[0] ? nearest(rows,age) : undefined;
+      const v=row?.[1];
+      const box=MacResCharts.prepare(lane,plot,rows,r.seconds,data.gap_ms);
+      MacResCharts.paint(lane,box,0,0,{at,row},false,value);
+      const shown=r.format(v);
+      if (output.textContent!==shown) output.textContent=shown;
+      if (number(v)) {
+        count++;
+        if (!highest || v>highest.v) { highest={v,name:host.name}; ties=1; }
+        else if (v===highest.v) ties++;
+      }
+    }
+    slider.value=Math.round((r.span-age)/data.interval);
+    const when=r.end?localTime(at):dash;
+    slider.setAttribute("aria-valuetext",when);
+    $("replayTime").textContent=when;
+    $("latest").disabled=r.at===undefined;
+    $("topic").textContent="Replay";
+    const metric={cpu:"CPU use",memory:"RAM use",disk:"disk I/O",network:"network traffic"}[r.key];
+    const text=highest?
+      (ties>1?ties+" hosts tied for highest "+metric:highest.name+" had the highest "+metric)+
+      " at "+r.format(highest.v)+". "+count+" of "+r.lanes.length+(r.lanes.length===1?" host":" hosts")+" reported.":
+      "No readings here. Try another time or metric.";
+    if ($("speech").textContent!==text) $("speech").textContent=text;
+    page.querySelector(".scene").dataset.pose=highest?"1":"2";
+  }
+
   function table() {
     const panel=$("list"), rows=$("rows"), m=view();
     const machines=tab==="swarm", containers=tab==="containers";
@@ -405,15 +516,18 @@ const inspector = (() => {
   }
   function render(animate=false) {
     const m=view();
+    if (replay && m.state==="Not monitoring") setReplay(false);
+    $("replayToggle").hidden=machine>=0 || m.state==="Not monitoring";
     $("scope").hidden=machine>0;
     $("back").hidden=machine<=0;
     $("headline").textContent=machine>0 ? m.name : m.chip+(m.live?"":" · "+m.state);
     $("headline").title=m.name+" · "+m.chip+" · "+m.state;
     $("foot").textContent=m.name+(machine>0 && m.chip?" · "+m.chip:"")+" · "+m.state+" · "+data.interval/1000+"s sampling";
     select("scope","scope",machine===0?"local":"swarm");
-    select("range","range",range);
+    select("range","range",replay?.seconds??range);
     ranking();
-    table();
+    if (replay) loadReplay();
+    else table();
     drawNow(animate);
   }
   function update(next) {
@@ -439,6 +553,7 @@ const inspector = (() => {
   }
   function clear() {
     cancelAnimationFrame(frame);
+    if (replay) setReplay(false);
     clearCursor();
     if (!data) return;
     data=priorStamp=lastLines=undefined;
@@ -452,10 +567,36 @@ const inspector = (() => {
 
   $("back").onclick=()=>go(-1);
   $("resume").onclick=resume;
+  $("replayToggle").onclick=()=>{
+    if (!data || machine>=0) return;
+    setReplay(!replay);
+    render();
+    page.parentElement.scrollTop=0;
+  };
+  for (const b of $("metric").children) b.onclick=()=>{
+    if (!replay) return;
+    replay.key=b.dataset.metric;
+    render();
+  };
+  slider.oninput=()=>{
+    if (!replay) return;
+    const at=replay.end-replay.span+Number(slider.value)*data.interval;
+    if (replay.at===at) return;
+    replay.at=at;
+    drawReplay();
+  };
+  $("latest").onclick=()=>{
+    if (!replay) return;
+    replay.at=undefined;
+    drawReplay();
+  };
   for (const b of $("scope").children) b.onclick=()=>go(b.dataset.scope==="local"?0:-1);
   for (const b of $("range").children) b.onclick=()=>{
     if (!data) return;
-    clearCursor(); range=Number(b.dataset.range); render();
+    clearCursor();
+    if (replay) replay.seconds=Number(b.dataset.range);
+    else range=Number(b.dataset.range);
+    render();
   };
   for (const b of $("tabs").children) b.onclick=()=>{
     if (!data) return;
@@ -467,11 +608,13 @@ const inspector = (() => {
   };
   addEventListener("keydown",e=>{
     if (!data || e.key!=="Escape") return;
-    if (cursor) resume();
+    if (replay) $("replayToggle").click();
+    else if (cursor) resume();
     else if (detail) cards.querySelector(".heading").click();
     else if (machine>0) go(-1);
   });
   const resize=new ResizeObserver(()=>{ if (data) drawNow(); });
   resize.observe(cards);
+  resize.observe(tracks);
   return {update,clear};
 })();

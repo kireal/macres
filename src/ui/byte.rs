@@ -21,6 +21,26 @@ pub fn input_id() -> Id {
     Id::unique("byte-question")
 }
 
+fn prompt(ui: &Ui, p: &Painter, r: Rect, label: &str, active: bool) -> bool {
+    let res = click(ui, r, ("byte-prompt", label));
+    let hot = active || res.hovered() || res.has_focus();
+    field(
+        p,
+        r,
+        if hot { VIOLET } else { EDGE },
+        if hot { rgb(0x292748) } else { RAISED },
+    );
+    center(
+        p,
+        r.center().x,
+        r.center().y,
+        label,
+        sans(12.),
+        if hot { BRIGHT } else { INK },
+    );
+    res.clicked()
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Conversation {
     Auto,
@@ -41,6 +61,8 @@ fn process_key(f: &ProcessFinding) -> ProcessKey {
 
 pub struct Byte {
     pub enabled: bool,
+    pub(super) archive_enabled: bool,
+    pub(super) swarm_input_changed: bool,
     pub window: u64,
     pub journal: Journal,
     report: Report,
@@ -79,6 +101,8 @@ impl Byte {
     pub fn new(ctx: &Context, enabled: bool, window: u64) -> Self {
         Self {
             enabled,
+            archive_enabled: false,
+            swarm_input_changed: false,
             window,
             journal: Journal::default(),
             report: Report::default(),
@@ -330,9 +354,7 @@ impl Byte {
             return;
         }
         if self.swarm.is_some() {
-            let question = swarm::Question::parse(&self.draft);
-            self.draft.clear();
-            self.speak(Conversation::Swarm(question));
+            self.ask_swarm();
             return;
         }
         let target = patterns::Target::extract(&self.draft, &self.processes);
@@ -366,6 +388,7 @@ impl Byte {
     }
 
     pub fn draw(&mut self, ui: &mut Ui, r: Rect, reactions: bool, paused: bool) -> bool {
+        self.poll_archive(ui.ctx());
         if self.swarm.is_none() && !ui.input(|i| i.pointer.primary_down()) {
             self.refresh();
         }
@@ -385,7 +408,9 @@ impl Byte {
             &p,
             title.right() + 11.,
             y + 1.,
-            heading.as_deref().unwrap_or(if self.swarm.is_some() {
+            heading.as_deref().unwrap_or(if self.archive_visible() {
+                "Private · Swarm"
+            } else if self.swarm.is_some() {
                 "Swarm guide"
             } else {
                 "Activity guide"
@@ -420,7 +445,15 @@ impl Byte {
         {
             self.cycle();
         }
-        let bubble = rect(x, scene.bottom() + 10., w, if tight { 70. } else { 85. });
+        // Leave five live readings in reach, then give longer Swarm answers more room.
+        let bubble_h = if self.swarm.is_some() {
+            (r.height() * 0.18).round().clamp(92., 148.)
+        } else if tight {
+            70.
+        } else {
+            85.
+        };
+        let bubble = rect(x, scene.bottom() + 10., w, bubble_h);
         let next = click(ui, bubble, "next-tip");
         let bg = rgb(0x212442);
         let line = if next.hovered() {
@@ -459,7 +492,7 @@ impl Byte {
         let mut size = if tight { 13. } else { 14. };
         let line = if let Some(mark) = point {
             self.describe(mark)
-        } else if paused {
+        } else if paused && !self.archive_visible() {
             format!(
                 "At pause • {}",
                 self.speech
@@ -481,7 +514,12 @@ impl Byte {
             // Keep the full explanation available on hover.
             let mut job =
                 epaint::text::LayoutJob::simple(line.clone(), sans(size), BRIGHT, area.width());
-            job.wrap.max_rows = if tight { 3 } else { 4 };
+            job.wrap.max_rows = galley
+                .rows
+                .iter()
+                .take_while(|row| row.rect().bottom() <= area.height())
+                .count()
+                .max(1);
             galley = p.layout_job(job);
         }
         p.with_clip_rect(area).galley(
@@ -538,24 +576,13 @@ impl Byte {
             .enumerate()
             {
                 let cell = rect(x + i as f32 * cell_width, y, cell_width - 5., 23.);
-                let res = click(ui, cell, ("prompt", i));
-                let hot =
-                    res.hovered() || res.has_focus() || self.talk == Conversation::Question(ask);
-                field(
+                if prompt(
+                    ui,
                     &p,
                     cell,
-                    if hot { VIOLET } else { EDGE },
-                    if hot { rgb(0x292748) } else { RAISED },
-                );
-                center(
-                    &p,
-                    cell.center().x,
-                    cell.center().y,
                     label,
-                    sans(12.0),
-                    if hot { BRIGHT } else { INK },
-                );
-                if res.clicked() {
+                    self.talk == Conversation::Question(ask),
+                ) {
                     self.show_patterns = false;
                     self.reset_scroll = true;
                     self.speak(Conversation::Question(ask));
@@ -721,11 +748,17 @@ impl Byte {
             rect(r.left() + 10., r.center().y - 10., r.width() - 45., 20.),
             input,
         );
+        // A paste and Enter can edit and clear a draft within one pass.
+        self.swarm_input_changed |= self.swarm.is_some() && response.changed();
         let enter = response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
         if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
             self.draft.clear();
         }
-        response.on_hover_text(if self.swarm.is_some() { "Try “CPU headroom”, “RAM”, “changes”, “processes” or “contributors”. Swarm answers use current readings." } else { "Try “which apps are growing?”, “CPU bursts”, “patterns 30m”, an app name or a PID. Questions stay on this Mac." });
+        response.on_hover_text(if self.swarm.is_some() {
+            "Live · CPU for Python now, headroom, RAM. History · recap 30m, disk peak, efficiency 7d. Agents · who started Python, agent board, where to run 4 agents. Swarm questions and private answers pause viewer sharing."
+        } else {
+            "Try “which apps are growing?”, “CPU bursts”, “patterns 30m”, an app name or a PID. Questions stay on this Mac."
+        });
         let send = click(ui, submit, "ask-byte");
         let color = if send.hovered() || !self.draft.is_empty() {
             MINT
@@ -742,6 +775,7 @@ impl Byte {
                 });
             } else {
                 self.ask();
+                ui.ctx().request_repaint();
             }
             ui.memory_mut(|m| m.surrender_focus(input_id()));
         }

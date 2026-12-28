@@ -1,4 +1,5 @@
-use super::{DAY, MINUTE};
+use super::analysis::Profile;
+use super::{DAY, MINUTE, analysis};
 
 pub(super) const USAGE: &str = "\
 MacRes · Swarm hosts and local history
@@ -10,9 +11,19 @@ MacRes · Swarm hosts and local history
 
   macres swarm [load] [--since 15m] [--host NAME] [--json]
   macres swarm now [--json]
-  macres swarm place [--cores N] [--ram-gib N] [--disk-gib N] [--since 15m]
-                     [--min-coverage PERCENT] [--json]
+  macres swarm place [--profile NAME] [--cores N] [--ram-gib N] [--disk-gib N]
+                     [--since 15m] [--min-coverage PERCENT] [--json]
+  macres swarm resolve --duration 20h --cores 2 --ram-gib 10 [--json]
+  macres swarm reserve [--duration 20h] <placement options> <job details>
+  macres swarm start ID --process NAME [--pid N]
+  macres swarm start --host NAME --process NAME [--pid N] <job details>
+  macres swarm renew ID | finish ID [--json]
+  macres swarm board [--clear-inactive] [--json]
   macres swarm top [--since 60m] [--host NAME] [--json]
+  macres swarm apps [--since 1h] [--host NAME] [--json]
+  macres swarm explain [--since 15m] [--host NAME] [--json]
+  macres swarm anomalies [--since 24h] [--host NAME] [--json]
+  macres swarm efficiency [--since 7d] [--profile NAME] [--host NAME] [--json]
   macres swarm report [--since 7d] [--until YYYY-MM-DD] [--by minute|hour|day] [--json]
   macres swarm runs [--since 7d] [--json]
   macres swarm sessions [--since 7d] [--host NAME] [--json]
@@ -24,9 +35,23 @@ All commands support --json and --private. --host accepts a display name or #ID.
 Use m, h or d for minutes, hours or days. Reports use UTC bucket boundaries.
 --until ends a report just before the specified UTC day.
 Load is weighted by observed time. Coverage excludes pauses and missed intervals.
+Job details: --agent NAME --session ID --task LABEL --why REASON.
+Use short labels without secrets. Start with --host only logs a job.
+Reserve and resolve take place options, default 80% recent coverage.
+A duration also requires 3+ past intervals and 80% sustained matches.
+Renew every 45s. Holds expire after 120s without renewal. Finish releases.
+The board is local and advisory. No command runs or terminates jobs.
+Use board --clear-inactive to delete finished and unconfirmed entries.
 Placement compares fresh CPU and requested RAM and system volume space with
 recent headroom. --min-coverage requires 0–100% observation time for each.
-Top lists sampled leaders only. No query initiates a connection or starts MacRes.
+Profiles set cores, RAM GiB and disk GiB. Placement profiles default to 80%
+minimum coverage. Check GPU, software and OS separately before running work.
+  rust-build 4/8/20       python-heavy 4/16/10       local-llm 8/32/40
+Override resources explicitly with --cores, --ram-gib and --disk-gib.
+Apps, explain, anomalies and efficiency cover up to seven days of history.
+Efficiency shows historical job fit and defaults to rust-build thresholds.
+Process results use sampled CPU leaders. They can miss brief or quiet jobs.
+No query initiates a connection or starts MacRes.
 Run macres settings --help to configure the dashboard, sampling and history.
 
 Viewer controls use the running app. Run macres viewer --help.";
@@ -37,6 +62,10 @@ pub(super) enum Action {
     Now,
     Place,
     Top,
+    Apps,
+    Explain,
+    Anomalies,
+    Efficiency,
     Report,
     Runs,
     Sessions,
@@ -48,10 +77,20 @@ impl Action {
             Self::Now => "now",
             Self::Place => "place",
             Self::Top => "top",
+            Self::Apps => "apps",
+            Self::Explain => "explain",
+            Self::Anomalies => "anomalies",
+            Self::Efficiency => "efficiency",
             Self::Report => "report",
             Self::Runs => "runs",
             Self::Sessions => "sessions",
         }
+    }
+    pub(super) fn analysis(self) -> bool {
+        matches!(
+            self,
+            Self::Apps | Self::Explain | Self::Anomalies | Self::Efficiency
+        )
     }
 }
 
@@ -62,17 +101,34 @@ pub(super) struct Options {
     pub(super) host: Option<String>,
     pub(super) json: bool,
     pub(super) private: bool,
+    pub(super) profile: Option<Profile>,
     pub(super) need: [f64; 3],
     pub(super) coverage: f64,
     pub(super) until: Option<i64>,
 }
 
 impl Options {
+    pub(super) fn requirements(&self) -> serde_json::Value {
+        let [cores, ram_gib, disk_gib] = self.need;
+        let mut fields = serde_json::json!({
+            "cores":cores,"ram_gib":ram_gib,"disk_gib":disk_gib,
+            "min_coverage_pct":self.coverage,
+        });
+        if let Some(profile) = self.profile {
+            fields["profile"] = profile.name().into();
+        }
+        fields
+    }
+
     pub(super) fn parse(args: &[String], now: i64) -> Result<Self, &'static str> {
         let mut input = args.iter().map(String::as_str).peekable();
         let action = match input.peek().copied() {
             Some("now") => Action::Now,
             Some("top") => Action::Top,
+            Some("apps") => Action::Apps,
+            Some("explain") => Action::Explain,
+            Some("anomalies") => Action::Anomalies,
+            Some("efficiency") => Action::Efficiency,
             Some("place") => Action::Place,
             Some("runs") => Action::Runs,
             Some("sessions") => Action::Sessions,
@@ -86,18 +142,23 @@ impl Options {
         let mut opt = Self {
             action,
             since: match action {
-                Action::Runs | Action::Sessions | Action::Report => 7 * DAY,
-                Action::Top => 60 * MINUTE,
+                Action::Runs | Action::Sessions | Action::Report | Action::Efficiency => 7 * DAY,
+                Action::Anomalies => DAY,
+                Action::Top | Action::Apps => 60 * MINUTE,
                 _ => 15 * MINUTE,
             },
             width: 60 * MINUTE,
             host: None,
             json: false,
             private: false,
+            profile: None,
             need: [0.; 3],
             coverage: 0.,
             until: None,
         };
+        let mut needs = [None; 3];
+        let mut coverage = None;
+        let accepts_need = matches!(action, Action::Place | Action::Efficiency);
         while let Some(flag) = input.next() {
             let mut value = || input.next().ok_or("Missing option value.");
             match flag {
@@ -112,19 +173,7 @@ impl Options {
                 }
                 "--since" if action != Action::Now => {
                     let s = value()?;
-                    let (n, unit) = if let Some(v) = s.strip_suffix('d') {
-                        (v, DAY)
-                    } else if let Some(v) = s.strip_suffix('h') {
-                        (v, 60 * MINUTE)
-                    } else {
-                        (s.strip_suffix('m').unwrap_or(s), MINUTE)
-                    };
-                    opt.since = n
-                        .parse::<i64>()
-                        .ok()
-                        .and_then(|n| n.checked_mul(unit))
-                        .filter(|n| (MINUTE..=3650 * DAY).contains(n))
-                        .ok_or("Choose a duration from 1m to 3650d.")?;
+                    opt.since = interval(s).ok_or("Choose a duration from 1m to 3650d.")?;
                 }
                 "--until" if action == Action::Report => {
                     opt.until =
@@ -133,11 +182,25 @@ impl Options {
                         )?);
                 }
                 "--min-coverage" if action == Action::Place => {
-                    opt.coverage = value()?
-                        .parse::<f64>()
-                        .ok()
-                        .filter(|v| (0.0..=100.0).contains(v))
-                        .ok_or("Choose a percentage from 0 to 100 for --min-coverage.")?;
+                    coverage = Some(
+                        value()?
+                            .parse::<f64>()
+                            .ok()
+                            .filter(|v| (0.0..=100.0).contains(v))
+                            .ok_or("Choose a percentage from 0 to 100 for --min-coverage.")?,
+                    );
+                }
+                "--profile" if accepts_need => {
+                    if opt.profile.is_some() {
+                        return Err("Choose one workload profile.");
+                    }
+                    let name = value()?;
+                    opt.profile = Some(
+                        Profile::ALL
+                            .into_iter()
+                            .find(|p| p.name() == name)
+                            .ok_or("Choose rust-build, python-heavy or local-llm.")?,
+                    );
                 }
                 "--by" if action == Action::Report => {
                     opt.width = match value()? {
@@ -147,20 +210,37 @@ impl Options {
                         _ => return Err("Choose minute, hour or day."),
                     }
                 }
-                "--cores" | "--ram-gib" | "--disk-gib" if action == Action::Place => {
+                "--cores" | "--ram-gib" | "--disk-gib" if accepts_need => {
                     let i = match flag {
                         "--cores" => 0,
                         "--ram-gib" => 1,
                         _ => 2,
                     };
-                    opt.need[i] = value()?
-                        .parse::<f64>()
-                        .ok()
-                        .filter(|v| v.is_finite() && (0.0..=1e9).contains(v))
-                        .ok_or("Resource thresholds must be nonnegative finite numbers.")?;
+                    needs[i] = Some(
+                        value()?
+                            .parse::<f64>()
+                            .ok()
+                            .filter(|v| v.is_finite() && (0.0..=1e9).contains(v))
+                            .ok_or("Resource thresholds must be nonnegative finite numbers.")?,
+                    );
                 }
                 _ => return Err("Unknown option for this command. Run macres swarm --help."),
             }
+        }
+        let defaults = match (opt.profile, action) {
+            (Some(profile), _) => profile.need(),
+            (None, Action::Place) => [0.; 3],
+            _ => analysis::DEFAULT_NEED,
+        };
+        opt.need = std::array::from_fn(|i| needs[i].unwrap_or(defaults[i]));
+        opt.coverage =
+            coverage.unwrap_or(if opt.profile.is_some() || action == Action::Efficiency {
+                80.
+            } else {
+                0.
+            });
+        if action.analysis() && opt.since > 7 * DAY {
+            return Err("Choose a window up to 7 days for Swarm analytics.");
         }
         if action == Action::Top && opt.since > 7 * DAY {
             return Err("Process history covers the past 7 days.");
@@ -175,6 +255,20 @@ impl Options {
         }
         Ok(opt)
     }
+}
+
+pub(super) fn interval(s: &str) -> Option<i64> {
+    let (n, unit) = if let Some(v) = s.strip_suffix('d') {
+        (v, DAY)
+    } else if let Some(v) = s.strip_suffix('h') {
+        (v, 60 * MINUTE)
+    } else {
+        (s.strip_suffix('m').unwrap_or(s), MINUTE)
+    };
+    n.parse::<i64>()
+        .ok()
+        .and_then(|n| n.checked_mul(unit))
+        .filter(|n| (MINUTE..=3650 * DAY).contains(n))
 }
 
 // Convert a UTC calendar date without implicitly applying the user's
@@ -211,6 +305,66 @@ fn midnight(s: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse(args: &str) -> Result<Options, &'static str> {
+        Options::parse(
+            &args
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect::<Vec<_>>(),
+            0,
+        )
+    }
+
+    #[test]
+    fn profiles_supply_defaults_but_explicit_zeroes_win_in_any_order() {
+        let plain = parse("place").unwrap();
+        assert_eq!((plain.need, plain.coverage), ([0.; 3], 0.));
+        for (name, resources) in [
+            ("rust-build", [4., 8., 20.]),
+            ("python-heavy", [4., 16., 10.]),
+            ("local-llm", [8., 32., 40.]),
+        ] {
+            let opt = parse(&format!("place --profile {name}")).unwrap();
+            assert_eq!((opt.need, opt.coverage), (resources, 80.));
+            assert_eq!(opt.requirements()["profile"], name);
+        }
+        let flags = "--cores 1.5 --ram-gib 0 --min-coverage 0";
+        for input in [
+            format!("place {flags} --profile local-llm"),
+            format!("place --profile local-llm {flags}"),
+        ] {
+            let opts = parse(&input).unwrap();
+            assert_eq!((opts.need, opts.coverage), ([1.5, 0., 40.], 0.));
+        }
+        let fit = parse("efficiency --disk-gib 0").unwrap();
+        assert_eq!((fit.need, fit.coverage), ([4., 8., 0.], 80.));
+    }
+
+    #[test]
+    fn analytics_use_closed_minute_windows_and_reject_irrelevant_flags() {
+        for (cmd, window) in [
+            ("apps", 60 * MINUTE),
+            ("explain", 15 * MINUTE),
+            ("anomalies", DAY),
+            ("efficiency", 7 * DAY),
+        ] {
+            assert_eq!(parse(cmd).unwrap().since, window);
+            assert!(parse(&format!("{cmd} --since 10081m")).is_err());
+        }
+        for input in [
+            "place --profile",
+            "place --profile gpu",
+            "place --profile rust-build --profile local-llm",
+            "apps --profile rust-build",
+            "load --profile rust-build",
+            "efficiency --min-coverage 1",
+            "efficiency --cores inf",
+            "anomalies --cores 4",
+        ] {
+            assert!(parse(input).is_err(), "{input}");
+        }
+    }
     #[test]
     fn exclusive_dates_reject_invalid_utf8_boundaries_and_bad_leap_days() {
         assert_eq!(midnight("1970-01-01"), Some(0));

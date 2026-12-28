@@ -340,6 +340,7 @@ void mr_menu(void (*dispatch)(uint32_t)) {
         [view addItem:action(@"Full Process List", @"7", 8)];
         [view addItem:action(@"Containers", @"8", 13)];
         [view addItem:action(@"Swarm", @"k", 15)];
+        [view addItem:action(@"Swarm Report…", @"r", 16)];
         [view addItem:action(@"App Patterns", @"9", 14)];
         [view addItem:action(@"Ask Byte…", @"b", 9)];
         [view addItem:NSMenuItem.separatorItem];

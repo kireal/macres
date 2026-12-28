@@ -235,20 +235,22 @@ impl Display<'_> {
         let title = left(p, x + 30., y, title, pixel(23.), BRIGHT);
         let count = mask.count_ones() as usize;
         let all = self.view.coverage().1;
-        let header = rect(
-            title.right() + 5.,
-            y - 12.,
-            (r.right() - title.right() - 5.).max(0.),
-            24.,
-        );
-        fit(
-            p,
-            header,
-            &format!("{count}/{all} hosts"),
-            mono(12.),
-            if count == all { MUTED } else { GOLD },
-            true,
-        );
+        if count != all {
+            let header = rect(
+                title.right() + 5.,
+                y - 12.,
+                (r.right() - title.right() - 5.).max(0.),
+                24.,
+            );
+            fit(
+                p,
+                header,
+                &format!("{count}/{all} hosts"),
+                mono(12.),
+                GOLD,
+                true,
+            );
+        }
         let tip = ui.interact(
             r.with_max_y(y + 12.),
             ui.scope_id().with(("combined", metric)),
@@ -321,13 +323,7 @@ impl Display<'_> {
             } else if metric == Metric::Cpu {
                 d.capacity.map_or_else(
                     || "Waiting".to_owned(),
-                    |n| {
-                        format!("{n:.2}")
-                            .trim_end_matches('0')
-                            .trim_end_matches('.')
-                            .to_owned()
-                            + " CPUs"
-                    },
+                    |n| format!("{} CPUs", fmt::cores(n)),
                 )
             } else {
                 d.memory.map_or_else(
@@ -362,20 +358,22 @@ impl Display<'_> {
         let title = left(p, x + 28., y, "TOP PROCESSES", pixel(22.), BRIGHT);
         let coverage = board.ranked_hosts.count_ones();
         let count = self.view.coverage().1;
-        let header = rect(
-            title.right() + 4.,
-            y - 10.,
-            r.right() - title.right() - 4.,
-            20.,
-        );
-        fit(
-            p,
-            header,
-            &format!("{coverage}/{count} hosts"),
-            mono(12.),
-            MUTED,
-            true,
-        );
+        if coverage as usize != count {
+            let header = rect(
+                title.right() + 4.,
+                y - 10.,
+                r.right() - title.right() - 4.,
+                20.,
+            );
+            fit(
+                p,
+                header,
+                &format!("{coverage}/{count} hosts"),
+                mono(12.),
+                GOLD,
+                true,
+            );
+        }
         let end = r.right();
         let cpu = end - if r.width() > 375. { 116. } else { 88. };
         let h = y + 26.;
@@ -512,6 +510,48 @@ impl View {
         }
     }
 
+    /// Look through the five leaders already available on each contributing
+    /// host, before the dashboard truncates to the five largest Swarm shares.
+    /// Only a live Byte question needs this pass. No extra polling or cache.
+    pub(in crate::ui) fn byte_app_share(
+        &self,
+        private: bool,
+        matches: impl Fn(&str) -> bool,
+    ) -> (Option<f32>, usize) {
+        if private || self.paused || !self.board.ranking_enabled {
+            return (None, 0);
+        }
+        let totals = self.fresh_totals(self.byte_revision(private).3);
+        let mut sum = None;
+        let mut hosts = 0;
+        let mut account = |host, tasks: &[TopProcess]| {
+            if totals.coverage.cpu & (1u16 << host) == 0 || tasks.is_empty() {
+                return;
+            }
+            hosts += 1;
+            // Like the archive, combine helpers of the same name within
+            // this host and bound timer rounding at one host's capacity.
+            let cpu = tasks
+                .iter()
+                .take(5)
+                .filter(|t| t.cpu.is_finite() && matches(&t.name))
+                .map(|t| t.cpu.max(0.))
+                .reduce(|a, b| a + b);
+            if let Some(share) = cpu.and_then(|pct| totals.share(host, pct.min(100.))) {
+                *sum.get_or_insert(0.) += share;
+            }
+        };
+        account(0, &self.board.local_top);
+        for (i, peer) in self.peers.iter().enumerate() {
+            if totals.coverage.cpu & (1 << (i + 1)) != 0
+                && let Some(tasks) = peer.watch.processes()
+            {
+                account(i + 1, &tasks);
+            }
+        }
+        (sum, hosts)
+    }
+
     pub(in crate::ui) fn byte_snapshot(&self, private: bool) -> crate::ui::byte::swarm::Snapshot {
         use crate::ui::byte::swarm::{Host as ByteHost, Snapshot};
         let now = Instant::now();
@@ -575,7 +615,7 @@ impl View {
                         .filter(|c| !c.is_control())
                         .take(48)
                         .collect();
-                    format!("{:.1}% of Swarm CPU · {task} on {}", p.share, name(p.host))
+                    format!("{:.1}% · {task} on {}", p.share, name(p.host))
                 })
         };
         Snapshot {

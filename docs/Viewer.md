@@ -4,6 +4,7 @@ Open the dashboard on a phone, tablet or computer. **Explore** is the initial vi
 
 - Choose **This Mac** or **Swarm**. Use the **Swarm** tab to open a machine. **‹ Swarm** returns to the combined charts.
 - Choose **30s**, **1m** or **5m**. Tap a title to expand its chart, then select it again to return. Slide across a chart to inspect that instant on all charts. A mouse and the arrow keys work too. **Live** or Esc clears the cursor. Byte describes the measured point. The one-minute view labels isolated bursts. Tap a label or its dot to select the recorded peak.
+- Choose **Swarm → Replay** to compare up to five minutes of activity from the existing charts. Tap or slide along any row, or use the slider and arrow keys. All machines share a time cursor and scale. **Disk** adds reads and writes. **Net** adds downloads and uploads. Byte compares the nearest available samples, excludes nested guests and shows how many hosts reported. A dash marks a missing reading. **Latest** follows new samples. Select **Replay** again or press Esc to return to the dashboard.
 - Choose **Processes**, **Containers** or **Swarm** below the graphs. The machine list keeps this Mac first and sorts the remaining hosts by name. Process CPU refers to the selected host, or the entire contributing Swarm in the combined dashboard. A container using one core shows 100%. Select a process in the combined list to open its machine.
 - Use **Mirror** for the exact MacRes window, including the graph range and tabs selected on the Mac. **Full size** lets you pan over small text. **Fit window** shows the entire window. Select **Explore** to return to the interactive charts.
 
@@ -14,6 +15,7 @@ All browser controls affect only that browser. There is no remote keyboard or mo
 <p>
   <img src="ExploreHost.png" width="294" alt="Phone view of one host and its CPU leaders">
   <img src="ExplorePoint.png" width="294" alt="Inspecting a network point with Byte on a phone">
+  <img src="ExploreReplay.png" width="294" alt="Phone replay with a common CPU cursor, a gap and Byte’s comparison of four simulated machines">
 </p>
 
 *These examples use simulated readings in WebKit at desktop and phone sizes.*
@@ -92,6 +94,6 @@ If a sign-in page strips the end of the link, complete sign-in, check the browse
 
 - Treat the entire link as a password. Anyone with the link and network access to the viewer can browse monitored hosts, processor models, recent readings, process and available container names. They can also mirror visible searches and Byte messages. Share it through a trusted private channel. Avoid pasting it into logs, command lines or shared documents.
 - The part after `#` contains a fresh random key. The viewer page removes it from the address bar, keeps it in memory and sends it in a header for `/inspect` and `/frame`. Reloading the page can require the link again. The proxy can see the header, readings and images. Use only a proxy you trust.
-- MacRes reads its own rendered window. No desktop capture or Screen Recording permission is needed. The dashboard, machine details with top processes and instrument charts are visible. Settings, the host editor, process details and the guide pause sharing and clear the server’s cached readings and image. The browser removes the prior view on its next refresh. Data already received by a browser cannot be recalled.
+- MacRes reads its own rendered window. No desktop capture or Screen Recording permission is needed. The dashboard, machine details with top processes and instrument charts are visible. Settings, the host editor, process details, the guide, the archive **Report**, the **Agent Board**, Swarm question drafts and Byte’s archive answers pause sharing and clear the server’s cached readings and image. The browser removes the prior view on its next refresh. Data already received by a browser cannot be recalled.
 - Explore reuses the sampled data without taking a screenshot. Mirror requests a window image only for an authenticated viewer. Each mode shares a snapshot across clients at the chosen sampling interval, at most twice per second. Large images are reduced and PNG encoding runs on a background thread. Hidden tabs clear their view and stop polling.
 - If Mirror is waiting, choose Explore, bring the MacRes window forward or reduce its size. If it shows **Offline**, check the tunnel or proxy. If it shows **Locked**, copy a fresh link from the running MacRes window.
