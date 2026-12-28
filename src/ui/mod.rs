@@ -169,7 +169,7 @@ impl App {
         table.pane = match options.view.as_str() {
             "containers" => Pane::Containers,
             "swarm" | "swarm-settings" | "swarm-overview" | "swarm-tree" | "swarm-groups"
-            | "swarm-tasks" => Pane::Swarm,
+            | "swarm-tasks" | "swarm-usage" => Pane::Swarm,
             _ => Pane::Processes,
         };
         table.sort = prefs.sort;
@@ -261,6 +261,7 @@ impl App {
             },
             tree: None,
             local_tree: match options.view.as_str() {
+                "usage" => Some(tree::Panel::usage()),
                 "tasks" => Some(tree::Panel::tasks()),
                 "tree" => Some(tree::Panel::default()),
                 _ => None,
@@ -268,6 +269,7 @@ impl App {
             card_tree: match options.view.as_str() {
                 "swarm-tree" => Some(tree::Panel::top()),
                 "swarm-groups" => Some(tree::Panel::launchers()),
+                "swarm-usage" => Some(tree::Panel::usage()),
                 "swarm-tasks" => Some(tree::Panel::tasks()),
                 _ => None,
             },
@@ -278,7 +280,11 @@ impl App {
                 view.local_containers = prefs.local_containers;
                 if matches!(
                     options.view.as_str(),
-                    "swarm-overview" | "swarm-tree" | "swarm-groups" | "swarm-tasks"
+                    "swarm-overview"
+                        | "swarm-tree"
+                        | "swarm-groups"
+                        | "swarm-tasks"
+                        | "swarm-usage"
                 ) {
                     view.enter_combined(Pane::Processes);
                 }
@@ -498,7 +504,12 @@ impl App {
             }
         }
         if key(Key::Escape) {
-            if self.local_tree.as_mut().is_some_and(tree::Panel::back) {
+            let active = match self.table.pane {
+                Pane::Swarm => self.card_tree.as_mut(),
+                Pane::Processes => self.local_tree.as_mut(),
+                _ => None,
+            };
+            if active.is_some_and(tree::Panel::back) {
                 return;
             }
             if self.local_tree.take().is_some() || self.card_tree.take().is_some() {
@@ -1261,6 +1272,9 @@ impl eframe::App for App {
                 if let Some(row) = self.table.show(ui, body, &mut self.icons) {
                     self.dialog = Some(Dialog::Process(row));
                 }
+                if std::mem::take(&mut self.table.open_usage) {
+                    self.local_tree = Some(tree::Panel::usage());
+                }
                 if std::mem::take(&mut self.table.open_tree) {
                     self.toggle_tree();
                 }
@@ -1272,7 +1286,14 @@ impl eframe::App for App {
                     .swarm
                     .show(ui, body, &mut self.table.expanded, local, &self.history)
                 {
-                    swarm::Action::Pane(pane) => self.table.pane = pane,
+                    swarm::Action::Pane(pane) => {
+                        if pane == Pane::Processes
+                            && self.card_tree.as_ref().is_some_and(tree::Panel::is_usage)
+                        {
+                            self.local_tree = Some(tree::Panel::usage());
+                        }
+                        self.table.pane = pane;
+                    }
                     swarm::Action::Manage => self.dialog = Some(Dialog::Swarm),
                     swarm::Action::Report => self.dialog = Some(Dialog::Report),
                     swarm::Action::Agents => self.dialog = Some(Dialog::Agents),

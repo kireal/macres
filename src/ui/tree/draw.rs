@@ -38,6 +38,17 @@ impl Panel {
         let p = ui.painter();
         let y = r.bottom() - 10.;
         hline(p, r.left(), y - 16., r.width(), EDGE);
+        if self.filter.usage {
+            let note = if self.groups.failed() {
+                "Agent board unavailable"
+            } else if self.frozen {
+                "Frozen snapshot"
+            } else {
+                "Sampled processes only   ·   ~ partial   ·   — unavailable"
+            };
+            left(p, r.left(), y, note, sans(12.5), MUTED);
+            return;
+        }
         if self.filter.tasks {
             let summary = left(p, r.left(), y, self.groups.tasks.summary(), mono(12.), INK);
             let missing = self.groups.tasks.unavailable;
@@ -135,6 +146,7 @@ impl Panel {
         } else {
             slot(if small { 55. } else { 86. })
         };
+        let usage = was_tasks.then(|| slot(if small { 60. } else { 89. }));
         let search = rect(bar.left(), y - 15., end - bar.left() - 3., 30.);
         let id = search_id();
         if std::mem::take(&mut self.focus_search) {
@@ -207,14 +219,16 @@ impl Panel {
             let area = search.shrink2(vec2(30., 4.));
             let hint = if area.width() < 80. {
                 "Filter"
+            } else if self.filter.usage {
+                "App, agent, task or host"
+            } else if self.filter.tasks {
+                "Task, agent, activity or machine"
             } else if area.width() < 202. {
                 if self.filter.agents {
                     "Agent tools"
                 } else {
                     "Name or PID"
                 }
-            } else if self.filter.tasks {
-                "Task, agent, activity or machine"
             } else if self.filter.agents {
                 "Filtering by agent tool names"
             } else if self.filter.grouped {
@@ -245,6 +259,17 @@ impl Panel {
                     self.filter.query.clear();
                     self.filter.agents = false;
                 }
+            }
+        }
+        if let Some(r) = usage {
+            let (name, hint) = if self.filter.usage {
+                ("Tasks", "See individual agent assignments")
+            } else {
+                ("Usage", "Rank apps and agent sessions by CPU and memory")
+            };
+            if swarm::pill(ui, r, name, Glyph::App, VIOLET, hint) {
+                self.filter.usage = !self.filter.usage;
+                self.filter.query.clear();
             }
         }
         let (label, icon, hint) = if was_tasks {
@@ -554,6 +579,11 @@ impl Panel {
                 self.frozen,
                 board,
             );
+            if self.filter.usage {
+                let reset = std::mem::take(&mut self.reset_scroll);
+                self.groups.usage.show(ui, r, card, &self.machines, reset);
+                return None;
+            }
             if self.filter.tasks {
                 let before = self.filter.order;
                 let reset = std::mem::take(&mut self.reset_scroll)

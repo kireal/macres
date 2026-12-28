@@ -211,6 +211,7 @@ impl Processes {
                 parent_pid: raw.parent,
                 name: name.clone(),
                 application: application.owner.clone(),
+                system_service: application.system_service,
                 started: raw.start,
                 cpu_pct: cpu.unwrap_or_default(),
                 rates_valid: cpu.is_some(),

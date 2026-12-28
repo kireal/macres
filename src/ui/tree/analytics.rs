@@ -37,7 +37,7 @@ pub(super) struct View {
     reveal: bool,
 }
 
-fn measure(t: Cost, partial: bool, cpu: bool) -> String {
+pub(super) fn measure(t: Cost, partial: bool, cpu: bool) -> String {
     let n = if cpu { t.cpu_count } else { t.memory_count };
     if n == 0 {
         return fmt::DASH.to_owned();
@@ -58,7 +58,7 @@ fn measure(t: Cost, partial: bool, cpu: bool) -> String {
     }
 }
 
-fn activity_name(cost: &Assignment, origin: &Origin) -> &'static str {
+pub(super) fn activity_name(cost: &Assignment, origin: &Origin) -> &'static str {
     if cost.background {
         return "Other agent use";
     }
@@ -71,6 +71,24 @@ fn activity_name(cost: &Assignment, origin: &Origin) -> &'static str {
         Work::Unknown if cost.runtime.is_some() => cost.runtime.unwrap(),
         Work::Unknown if matches!(origin, Origin::Ssh(_)) => "SSH session",
         Work::Unknown => "Agent activity",
+    }
+}
+
+pub(super) fn owner_name(origin: &Origin) -> (&str, &str) {
+    match origin {
+        Origin::Reported(run) => (run.agent.as_str(), run.session.as_str()),
+        Origin::Agent(_, agent) => (
+            match agent.to_ascii_lowercase().trim_end_matches(".exe") {
+                "claude" | "claude-agent" | "claude-code" => "Claude",
+                "agy" | "antigravity" => "Agy",
+                "codex" | "codex (aperitif)" | "codex-cli" | "codex-app-server" | "codexcli" => {
+                    "Codex"
+                }
+                _ => agent.as_str(),
+            },
+            "",
+        ),
+        Origin::Ssh(_) => ("SSH", ""),
     }
 }
 
@@ -136,20 +154,7 @@ impl View {
                 }
                 continue;
             }
-            let (owner, session) = match &id.0 {
-                Origin::Reported(run) => (run.agent.as_str(), run.session.as_str()),
-                Origin::Agent(_, agent) => (
-                    match agent.to_ascii_lowercase().as_str() {
-                        "claude" | "claude-agent" | "claude-code" => "Claude",
-                        "agy" | "antigravity" => "Agy",
-                        "codex" | "codex (aperitif)" | "codex-cli" | "codex-app-server"
-                        | "codexcli" => "Codex",
-                        _ => agent.as_str(),
-                    },
-                    "",
-                ),
-                Origin::Ssh(_) => ("SSH", ""),
-            };
+            let (owner, session) = owner_name(&id.0);
             let run = Run::join(parts);
             // A bare, unreported SSH connection or an idle login shell has
             // no identifiable work. It remains visible under Process trees.

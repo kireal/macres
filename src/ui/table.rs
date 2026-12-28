@@ -21,6 +21,7 @@ pub struct Table {
     pub rows: Vec<Row>,
     pub revision: u64,
     pub open_tree: bool,
+    pub open_usage: bool,
     groups: Vec<Row>,
     engines: EngineReadings,
     pub stale: bool,
@@ -251,10 +252,23 @@ impl Table {
             MINT,
             "Follow process parents and compare whole branches  [T]",
         );
+        let mut edge = tree.left();
+        if edge - tabs_end > 174. {
+            let usage = rect(edge - 97., y - 15., 89., 30.);
+            self.open_usage = super::swarm::pill(
+                ui,
+                usage,
+                "Usage",
+                Glyph::App,
+                VIOLET,
+                "See the biggest CPU and memory users",
+            );
+            edge = usage.left();
+        }
         let w = (r.width() * 0.24)
             .clamp(220.0, 355.0)
-            .min(tree.left() - tabs_end - 20.);
-        let search = rect(tree.left() - w - 9.0, y - 15.0, w, 30.0);
+            .min(edge - tabs_end - 20.);
+        let search = rect(edge - w - 9.0, y - 15.0, w, 30.0);
         let focused = ui.memory(|m| m.has_focus(search_id()));
         field(
             &p,

@@ -102,6 +102,18 @@ Use `app:Codex` to match the exact group. For names with spaces, put the app fir
 
 Press `W` to cycle the estimated power column. CPU percentages use total machine capacity. On a ten-core Mac, one completely busy core accounts for 10%. GPU clients can overlap, and process percentages can differ from the device total. macOS may restrict counters for protected tasks.
 
+### See what uses CPU and memory
+
+Choose **Usage** in **Processes** or in the **Top Processes** card on your personal **Swarm** dashboard. Switch between **This Mac** and **Swarm** to compare the same view at both scales.
+
+![A synthetic Swarm with one Claude run using 17.06 CPU cores across two hosts](SwarmUsage.png)
+
+The summary normally shows the five largest groups and combines smaller groups under **Other**. **Top usage** ranks each group by its larger share of measured CPU or RAM. The order changes gradually while the numbers and bars show current readings. Click **CPU cores** or **RAM** to sort by that reading alone. Open a row to see the work on each machine. Click **Other** for the full list.
+
+Workers reporting the same agent and session appear together across machines. Elsewhere, Usage groups related processes by app or tool name and collects local system services under **macOS services**. Two programs with the same name can share a row even if they belong to independent jobs. Choose **Tasks** to inspect individual assignments.
+
+Only live, contributing hosts count toward the totals. The bars show shares of the measured processes in view. Summed process memory can count shared pages more than once.
+
 ### Follow a process tree
 
 Choose **Tree** in Processes or press `T`. The charts stay in place. **List** returns to the same list and grouping, and `F` makes the table larger. **Show tree** in a process inspector opens that branch. Use **Agent tools** to find known launchers such as Claude or Codex with their parents and children. Open **Tasks** to summarize their work.
@@ -316,7 +328,7 @@ app=/Applications/MacRes.app/Contents/MacOS/MacRes
 
 Adjust the path if you installed the app in your own Applications folder. For a local build, set `app=dist/MacRes.app/Contents/MacOS/MacRes`.
 
-- `--view` accepts `dashboard`, `byte`, `patterns`, `processes`, `groups`, `tree`, `tasks`, `containers`, `swarm`, `swarm-overview`, `swarm-tree`, `swarm-groups`, `swarm-tasks`, `swarm-settings`, `history`, `report`, `agents`, `fleets`, `fleet-tree`, `fleet-launchers`, `fleet-tasks`, `cpu`, `gpu`, `memory`, `power`, `network`, `disk`, `settings` and `licenses`.
+- `--view` accepts `dashboard`, `byte`, `patterns`, `processes`, `groups`, `tree`, `tasks`, `usage`, `containers`, `swarm`, `swarm-overview`, `swarm-tree`, `swarm-groups`, `swarm-tasks`, `swarm-usage`, `swarm-settings`, `history`, `report`, `agents`, `fleets`, `fleet-tree`, `fleet-launchers`, `fleet-tasks`, `cpu`, `gpu`, `memory`, `power`, `network`, `disk`, `settings` and `licenses`.
 - `--view groups` opens the dashboard with application grouping on for this launch.
 - `--size WIDTHxHEIGHT` uses logical points. PNGs use the display’s backing resolution.
 - `--still` starts with chart motion and Byte reactions off. `--counters-only` skips optional Apple silicon sensors for that session.

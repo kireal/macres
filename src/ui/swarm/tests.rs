@@ -1189,3 +1189,78 @@ fn a_task_opens_host_costs_before_showing_any_processes() {
     assert!(app.dialog.is_none());
     assert!(app.card_tree.as_ref().unwrap().is_tasks());
 }
+
+#[test]
+fn usage_follows_the_dashboard_scope_and_opens_per_host_costs() {
+    for size in [vec2(960., 630.), vec2(1760., 930.)] {
+        let (ctx, mut app) = fixture();
+        app.private = true;
+        app.swarm.peers = vec![
+            host("gpu", "Worker A"),
+            host("build", "Worker B"),
+            host("dev@orb", "Nested"),
+            host("offline", "Offline"),
+        ];
+        click_label(&ctx, &mut app, size, "Usage");
+        assert!(app.local_tree.as_ref().unwrap().is_usage());
+        app.set_dashboard(true);
+        render(&ctx, &mut app, size, vec![]);
+        assert!(app.local_tree.is_none() && app.card_tree.as_ref().unwrap().is_usage());
+        let send = |peer: &Peer, cores: f32| {
+            let mut sample = reading(60.);
+            sample.capacity = Some(cores);
+            peer.watch.send_test_tree(
+                Status::Live(Instant::now(), sample),
+                "|10,1,10,0,0,claude|11,10,11,50,1073741824,python3",
+            )
+        };
+        assert!(send(&app.swarm.peers[0], 4.));
+        assert!(send(&app.swarm.peers[1], 24.));
+        assert!(!send(&app.swarm.peers[2], 10.));
+        render(&ctx, &mut app, size, vec![]);
+        let out = render(&ctx, &mut app, size, vec![]);
+        for value in [
+            "USAGE",
+            "Claude",
+            "2 hosts",
+            "14.00",
+            "2.00 GiB",
+            "2/4 live hosts",
+        ] {
+            assert!(
+                labels(&out).any(|(s, _)| s == value),
+                "missing {value} at {size:?}"
+            );
+        }
+        assert!(!app.can_mirror());
+        assert!(!labels(&out).any(|(s, _)| s == "python3"));
+        click_label(&ctx, &mut app, size, "Claude");
+        let out = render(&ctx, &mut app, size, vec![]);
+        for value in [
+            "Back",
+            "Worker A",
+            "Worker B",
+            "2.00",
+            "12.00",
+            "Group total",
+        ] {
+            assert!(
+                labels(&out).any(|(s, _)| s == value),
+                "missing {value} at {size:?}"
+            );
+        }
+        click_label(&ctx, &mut app, size, "Back");
+        render(&ctx, &mut app, size, vec![key(Key::Escape)]);
+        assert!(app.dialog.is_none());
+        app.set_dashboard(false);
+        let out = render(&ctx, &mut app, size, vec![]);
+        assert!(app.card_tree.is_none() && app.local_tree.as_ref().unwrap().is_usage());
+        assert!(!labels(&out).any(|(s, _)| s == "Claude"));
+        assert!(!send(&app.swarm.peers[0], 4.));
+        click_label(&ctx, &mut app, size, "List");
+        assert!(app.can_mirror());
+        app.set_dashboard(true);
+        click_label(&ctx, &mut app, size, "Usage");
+        assert!(app.card_tree.as_ref().unwrap().is_usage());
+    }
+}

@@ -92,7 +92,9 @@ impl App {
             Dialog::Swarm => (vec2(700., 530.).min(dims), "SWARM", Glyph::Swarm, VIOLET),
             Dialog::Tree => (
                 vec2(1220., 748.).min(dims),
-                if self.tree.as_ref().is_some_and(|t| t.is_tasks()) {
+                if self.tree.as_ref().is_some_and(|t| t.is_usage()) {
+                    "USAGE"
+                } else if self.tree.as_ref().is_some_and(|t| t.is_tasks()) {
                     "TASKS"
                 } else {
                     "PROCESS TREES"

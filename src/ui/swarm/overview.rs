@@ -377,7 +377,9 @@ impl View {
         let end = r.right();
         let cpu = end - if r.width() > 375. { 116. } else { 88. };
         let h = y + 26.;
-        left(p, x, h, "Process / Host", sans(12.), MUTED);
+        if r.width() > 390. {
+            left(p, x + 74., h, "Process / Host", sans(12.), MUTED);
+        }
         right(p, cpu, h, "Swarm CPU", sans(12.), MUTED);
         right(p, end, h, "Memory", sans(12.), MUTED);
         ui.interact(r.with_min_y(h-10.).with_max_y(h+8.),ui.scope_id().with("rank-hint"),Sense::hover())

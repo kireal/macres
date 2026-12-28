@@ -101,6 +101,16 @@ impl App {
             }
             if swarm::pill(
                 ui,
+                rect(r.left(), y + 16., 64., 22.),
+                "Usage",
+                Glyph::App,
+                VIOLET,
+                "See which apps and agent runs use the most CPU and RAM",
+            ) {
+                self.card_tree = Some(Panel::usage());
+            }
+            if swarm::pill(
+                ui,
                 rect(toggle.left() - 80., y - 13., 74., 26.),
                 "Tasks",
                 Glyph::Group,
@@ -122,7 +132,9 @@ impl App {
             return;
         };
         panel(&p, area, EDGE, PANEL);
-        let (title, icon) = if tree.is_tasks() {
+        let (title, icon) = if tree.is_usage() {
+            ("USAGE", Glyph::App)
+        } else if tree.is_tasks() {
             ("TASKS", Glyph::Group)
         } else if r.width() <= 355. {
             ("TREES", Glyph::Tree)
@@ -146,7 +158,9 @@ impl App {
             "open-full-tree",
             Glyph::Expand,
             false,
-            if tree.is_tasks() {
+            if tree.is_usage() {
+                "Open full usage summary"
+            } else if tree.is_tasks() {
                 "Open task breakdown"
             } else {
                 "Open full process trees"
@@ -158,6 +172,7 @@ impl App {
                     agents: tree.filter.agents,
                     grouped: tree.filter.grouped,
                     tasks: tree.filter.tasks,
+                    usage: tree.filter.usage,
                     order: tree.filter.order,
                     ..Default::default()
                 },
@@ -167,9 +182,10 @@ impl App {
         }
         tree.groups.read_board = !self.private && self.capture.is_none();
         tree.groups.all_hosts = true;
+        tree.groups.usage.expected_hosts = Some(self.swarm.coverage().1);
         let before = tree.filter.clone();
         let mode = rect(full.left() - 67., y - 13., 60., 26.);
-        let (name, icon) = if tree.is_tasks() {
+        let (name, icon) = if tree.is_tasks() && !tree.is_usage() {
             ("Tree", Glyph::Tree)
         } else {
             ("Tasks", Glyph::Group)
@@ -182,7 +198,7 @@ impl App {
             CYAN,
             "Switch between task totals and process trees",
         ) {
-            tree.set_tasks(!tree.is_tasks());
+            tree.set_tasks(!tree.is_tasks() || tree.is_usage());
         }
         let y = y + 30.;
         if !tree.is_tasks() {
@@ -242,6 +258,13 @@ impl App {
             panel.groups = tree.groups.expanded();
             panel.focus_branch(source, key);
             self.tree = Some(panel);
+            self.dialog = Some(Dialog::Tree);
+        }
+        if std::mem::take(&mut tree.groups.usage.inspect) {
+            let mut expanded = Panel::usage();
+            expanded.groups = tree.groups.expanded();
+            tree.groups.usage.back();
+            self.tree = Some(expanded);
             self.dialog = Some(Dialog::Tree);
         }
         if std::mem::take(&mut tree.groups.tasks.inspect) {

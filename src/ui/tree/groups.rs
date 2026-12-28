@@ -40,6 +40,7 @@ pub(super) struct Groups {
     hosts: Vec<(Source, Option<f32>, bool)>,
     pub items: Vec<Group>,
     pub tasks: analytics::View,
+    pub usage: usage::View,
     collapsed: bool,
     compact: bool,
     overrides: HashMap<Id, bool>,
@@ -54,6 +55,7 @@ impl Groups {
             jobs: self.jobs.clone(),
             bound: self.bound.clone(),
             tasks: self.tasks.expanded(),
+            usage: self.usage.expanded(),
             ..Default::default()
         }
     }
@@ -249,7 +251,11 @@ impl Groups {
                     .missing
                     .insert(Some(task));
             }
-            self.tasks.refresh(groups, machines, &needle, filter.order);
+            if filter.usage {
+                self.usage.refresh(groups, machines, &needle);
+            } else {
+                self.tasks.refresh(groups, machines, &needle, filter.order);
+            }
             return;
         }
         let focus = filter.focus.map(|key| {

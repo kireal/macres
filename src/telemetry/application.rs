@@ -33,11 +33,26 @@ fn embedded_codex(rest: &str) -> bool {
 pub(super) struct Label {
     pub owner: Option<Arc<str>>,
     pub tool_of: Option<Arc<str>>,
+    pub system_service: bool,
 }
 
 pub(super) fn label(path: Option<&str>, executable: &str) -> Label {
     let mut result = Label::default();
     result.owner = classify(path, executable, &mut result.tool_of);
+    // Retain only a coarse category for Usage. A bundled app wins, and
+    // an inaccessible path gives no evidence of a system service.
+    result.system_service = result.owner.is_none()
+        && path.is_some_and(|p| {
+            [
+                "/System/Library/",
+                "/usr/libexec/",
+                "/usr/sbin/",
+                "/sbin/",
+                "/usr/lib/",
+            ]
+            .iter()
+            .any(|root| p.starts_with(root))
+        });
     result
 }
 
@@ -130,6 +145,26 @@ mod tests {
 
     fn app(path: &str) -> Option<Arc<str>> {
         label(Some(path), path.rsplit('/').next().unwrap()).owner
+    }
+
+    #[test]
+    fn system_service_requires_an_os_directory_and_no_app_bundle() {
+        assert!(label(Some("/usr/libexec/sample"), "sample").system_service);
+        assert!(
+            label(
+                Some("/System/Library/Frameworks/Sample/XPCServices/service"),
+                "service"
+            )
+            .system_service
+        );
+        for path in [
+            None,
+            Some("/Users/me/usr/libexec/sample"),
+            Some("/usr/local/bin/sample"),
+            Some("/System/Library/CoreServices/Viewer.app/Contents/MacOS/Viewer"),
+        ] {
+            assert!(!label(path, "sample").system_service);
+        }
     }
 
     #[test]

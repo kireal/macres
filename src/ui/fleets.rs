@@ -124,7 +124,9 @@ impl Panel {
                 ),
                 &format!(
                     "{}  ·  {}  ·  Private",
-                    if panel.is_tasks() {
+                    if panel.is_usage() {
+                        "Usage"
+                    } else if panel.is_tasks() {
                         "Tasks"
                     } else {
                         "Process trees"
@@ -186,6 +188,10 @@ impl Panel {
         }
         if let Some(fleet) = fleets.get(&self.selected) {
             let tasks = rect(switch.left() - 105., switch.top(), 96., switch.height());
+            let usage = tasks.translate(vec2(-105., 0.));
+            if action(ui, usage, "Usage", Glyph::App) {
+                self.trees = Some(tree::Panel::usage());
+            }
             if action(ui, tasks, "Tasks", Glyph::Group) {
                 self.trees = Some(tree::Panel::tasks());
             }

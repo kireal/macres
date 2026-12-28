@@ -104,6 +104,7 @@ pub enum Identity {
 pub struct Row {
     pub name: String,
     pub application: Option<std::sync::Arc<str>>,
+    pub system_service: bool,
     pub pid: u32,
     // Only groups have members. Indices point into the same snapshot's raw
     // table so helper names remain searchable without cloning every string.
@@ -248,6 +249,7 @@ pub fn take_rows(data: &mut Sample) -> Vec<Row> {
             Row {
                 name: p.name,
                 application: p.application,
+                system_service: p.system_service,
                 pid: p.pid,
                 members: Vec::new(),
                 started: p.started,

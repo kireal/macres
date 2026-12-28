@@ -115,7 +115,7 @@ pub struct Totals {
 }
 
 impl Totals {
-    fn on_host(node: &Node, factor: Option<f32>, active: bool) -> Self {
+    pub(crate) fn on_host(node: &Node, factor: Option<f32>, active: bool) -> Self {
         let mut t = Self::own(&node.task, node.activity);
         if !active {
             t.memory = 0;

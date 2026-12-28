@@ -5,6 +5,7 @@ mod draw;
 mod groups;
 mod inline;
 mod rows;
+mod usage;
 use super::{Dialog, swarm};
 use crate::swarm::aggregate::Totals;
 
@@ -60,6 +61,8 @@ struct Machine {
     contributes: bool,
     memory: Option<u64>,
     forest: Option<Arc<Forest>>,
+    // Bundle names from the same local sample, indexed like the forest.
+    apps: Vec<Option<Arc<str>>>,
     revision: Option<u64>,
     folds: Folds,
     visible: Vec<Visible>,
@@ -74,6 +77,7 @@ struct Filter {
     top: bool,
     grouped: bool,
     tasks: bool,
+    usage: bool,
     run: Option<groups::Id>,
     focus: Option<Key>,
     order: Order,
@@ -111,6 +115,7 @@ impl Machine {
             memory: None,
             revision: None,
             forest: None,
+            apps: Vec::new(),
             folds: Folds::default(),
             visible: Vec::new(),
             dirty: true,
@@ -134,6 +139,16 @@ impl Machine {
                     return;
                 }
                 self.revision = Some(table.revision);
+                let system = Arc::<str>::from("macOS services");
+                self.apps = table
+                    .rows
+                    .iter()
+                    .map(|row| {
+                        row.application
+                            .clone()
+                            .or_else(|| row.system_service.then(|| system.clone()))
+                    })
+                    .collect();
                 Some(Arc::new(Forest::new(
                     table.rows.iter().map(Task::from),
                     false,
@@ -185,6 +200,16 @@ impl Machine {
 }
 
 impl Panel {
+    pub(super) fn usage() -> Self {
+        let mut panel = Self::tasks();
+        panel.filter.usage = true;
+        panel
+    }
+
+    pub(super) fn is_usage(&self) -> bool {
+        self.filter.usage
+    }
+
     pub(super) fn tasks() -> Self {
         let mut panel = Self::launchers();
         panel.filter.tasks = true;
@@ -293,6 +318,9 @@ impl Panel {
     // A click is a temporary drill-down. Returning should preserve the
     // worker, query, grouping and scroll position that led to this branch.
     pub(super) fn back(&mut self) -> bool {
+        if self.filter.usage && self.groups.usage.back() {
+            return true;
+        }
         let had_focus = self.filter.focus.take().is_some();
         if had_focus && self.filter.run.is_some() {
             self.selected = None;
@@ -373,6 +401,9 @@ impl App {
         );
         let mut panel = self.tree.take().unwrap_or_default();
         panel.groups.read_board = !self.private && self.capture.is_none();
+        if !panel.frozen {
+            panel.groups.usage.expected_hosts = swarm.then(|| self.swarm.coverage().1);
+        }
         panel.groups.all_hosts = swarm;
         let mut inputs = vec![self.local_input(ui.ctx())];
         if swarm {
