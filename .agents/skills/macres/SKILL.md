@@ -1,6 +1,6 @@
 ---
 name: macres
-description: Use MacRes on this Mac to check Swarm capacity, choose a host, report an agent job, look up who started a process, coordinate reservations or inspect resource history. Also covers MacRes settings, SSH hosts and the viewer.
+description: Use MacRes on this Mac to check Swarm capacity, monitor an agent-reported fleet such as AWS Spot, choose a host, report an agent job, look up who started a process, coordinate reservations or inspect resource history. Also covers MacRes settings, SSH hosts and the viewer.
 ---
 
 # MacRes Swarm
@@ -27,6 +27,26 @@ A direct start holds no capacity. Save the returned `job_id` privately as `JOB`.
 - Use short waits for long jobs. Renew with `macres swarm renew "$JOB" --json` every 45 seconds while supervising. A blocking call can outlive the lease. Never leave a detached heartbeat running.
 - On completion, cancellation or launch failure, run `macres swarm finish "$JOB" --json`. Only update your own entry. After an uncertain write, reread the board before retrying.
 - After 120 seconds of silence the hold expires and the entry becomes `unconfirmed`. Verify the actual job before any relaunch. MacRes never starts, stops or enforces limits on processes.
+
+## Monitor a launcher fleet
+
+For a separate group such as an AWS Spot run, verify `macres swarm --help` includes `swarm sync`. Use the launcher's existing, authorized status feed. Publish on the monitoring Mac. Keep the personal SSH host list, job board and placement separate. Fleet monitoring requires no SSH, cloud credentials or new listener.
+
+1. Check `macres swarm list --json`. Choose a unique lowercase name for this run, with digits or hyphens as needed. Use one publisher per name. Reuse it only for that run.
+2. Send the complete roster as JSON on stdin. Replace these example times with the launcher's actual observation times in Unix milliseconds. Use the instance ID as `id` and give a replacement a new ID. Keep labels short and free of sensitive data.
+
+```json
+{"schema_version":1,"observed_ms":1700000000000,"workers":[
+  {"id":"i-example-01","state":"running","progress_pct":42,"cpus":4,"cpu_pct":75},
+  {"id":"i-example-02","state":"pending"}
+]}
+```
+
+3. Preview `macres swarm sync spot-training --dry-run --json < snapshot.json`. Check `added`, `removed` and `would_change`. Apply the same input without `--dry-run`. Verify `macres swarm show spot-training --json` and direct the user to **Swarm → Fleets**.
+4. Publish on successful polls. Skip incomplete or failed polls. Omitted workers disappear. Only send an empty roster for a confirmed empty fleet. An identical retry is safe. On conflict, reread the latest report before continuing.
+5. When monitoring is no longer needed, stop publishing and use `macres swarm forget spot-training --dry-run` before forgetting the local report. This leaves the instances alone.
+
+Use `pending`, `running`, `done` (job completed), `failed`, `interrupted`, `terminated` (instance ended) or `unknown`. Include worker `observed_ms` for older rows. Omit unknown or outdated metrics. Memory needs both `used_ram_bytes` and `total_ram_bytes` for utilization. Never refresh a cached reading by changing its timestamp. Choose `ttl_seconds` longer than the reporting interval (default 300). Check `fresh`, `fresh_running` and `contributors`. Stale or missing reports do not prove termination. Use `--private` to hide identities in output.
 
 ## Choose a destination
 

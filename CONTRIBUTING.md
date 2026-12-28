@@ -22,7 +22,13 @@ Close the app before running the next command. The build script checks formattin
 
 `--check` also runs the [WebKit viewer tests](scripts/viewer-cases.js) offscreen at widths of 320, 390, 1024 and 1440 pixels. They use synthetic readings and exercise host selection, touch, keyboard navigation, missing samples and clearing the dashboard. They open no listener and need no account.
 
-The smoke test verifies the archives, deployment target, linked libraries and code signatures. It checks the headless CLI, previews and applies host and container choices in a throwaway profile, races independent agents against an isolated synthetic archive, verifies that settings and viewer commands cannot start the app and opens Byte, CPU, Groups, both Swarm views, Report, Agents, History and Viewer in short-lived windows using a temporary home directory. Use `./scripts/smoke.sh --package-only` on a build machine without a Metal display. Keep [the collector protocol](docs/SwarmProtocol.md), [CLI contract](docs/CLI.md), [agent skill](.agents/skills/macres/SKILL.md) and [viewer behavior](docs/Viewer.md) in sync with their parsers and tests. The [technical notes](docs/Sources.md#testing-and-benchmarks) cover the opt-in hardware tests and benchmarks.
+The smoke test verifies the archives, deployment target, linked libraries and code signatures. It checks the headless CLI, previews and applies host and container choices in a throwaway profile, races independent agents against an isolated synthetic archive and fleet store, verifies that settings and viewer commands cannot start the app and opens Byte, CPU, Groups, both Swarm views, Fleets, Report, Agents, History and Viewer in short-lived windows using a temporary home directory. Use `./scripts/smoke.sh --package-only` on a build machine without a Metal display. Keep [the collector protocol](docs/SwarmProtocol.md), [CLI contract](docs/CLI.md), [agent skill](.agents/skills/macres/SKILL.md) and [viewer behavior](docs/Viewer.md) in sync with their parsers and tests. The [technical notes](docs/Sources.md#testing-and-benchmarks) cover the opt-in hardware tests and benchmarks.
+
+### Try agent-reported fleets locally
+
+Build a debug binary with `cargo build --locked`, then run `python3 scripts/demo-fleets.py`. The demo uses a temporary home and submits three simulated fleets through the real CLI. Watch Shard 05 get a new instance ID after an interruption, select **Stale**, then switch to **batch-eval** to see a status-only report. Close the app to stop the feed and remove the temporary profile. No cloud or SSH access is needed.
+
+Use `python3 scripts/demo-fleets.py --snapshot /tmp/fleets.png` for a still image. Add `--private` to mask identities or `--size 740x480` to check a compact layout. Run `python3 scripts/check-fleets.py target/debug/macres` to test the CLI without a window.
 
 ## Send a change
 

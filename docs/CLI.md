@@ -1,6 +1,6 @@
 # MacRes CLI
 
-MacRes lets people, scripts and [local agents](../.agents/skills/macres/SKILL.md) query history, [coordinate jobs](#agent-board), [manage saved hosts](#manage-saved-hosts), [configure the running app](#configure-the-running-app) and [control the browser viewer](#control-the-viewer). History queries read a consistent snapshot of the SQLite database on **this Mac**. Queries start no SSH sessions, GUI, background collector or jobs. Run the app to record data. A query can still read earlier sessions after the app quits.
+MacRes lets people, scripts and [local agents](../.agents/skills/macres/SKILL.md) query history, [coordinate jobs](#agent-board), [monitor fleets](#monitor-a-fleet), [manage saved hosts](#manage-saved-hosts), [configure the running app](#configure-the-running-app) and [control the browser viewer](#control-the-viewer). History queries read a consistent snapshot of the SQLite database on **this Mac**. Queries start no SSH sessions, GUI, background collector or jobs. Run the app to record data. A query can still read earlier sessions after the app quits.
 
 ## Get started
 
@@ -45,6 +45,76 @@ macres swarm remove devbox --source windows-wsl
 - `--json` reports `would_change` and `changed`. Adding an identical host or removing an absent one succeeds without a write. To change a label, edit the host in MacRes. If another writer changed the saved list, reread it before retrying. Use `--private` for redacted output.
 
 The `containers` flag on each saved host is false by default. Use `swarm containers TARGET --state on|off` with the exact saved SSH destination. Supply `--source` if both sources share an address. Enabling it permits a second SSH session for limited Docker readings **only while inspecting that host**. It can trigger SSH approval. See [machine details](Guide.md#inspect-one-machine).
+
+## Monitor a fleet
+
+An agent can publish one named group of workers, such as an AWS Spot run, from its launcher's existing status feed. Check that `macres swarm --help` includes `swarm sync`. Publish on the monitoring Mac under the same user as the app. Open [Swarm → Fleets](Guide.md#monitor-a-fleet) to watch. All four commands work with the app closed.
+
+```sh
+macres swarm list --json
+macres swarm sync spot-training --dry-run --json < snapshot.json
+macres swarm sync spot-training --json < snapshot.json
+macres swarm show spot-training --json
+```
+
+Use one publisher and a distinct name per run. A name has 1–32 lowercase ASCII letters, digits or hyphens, cannot begin with a hyphen and cannot be `personal`. MacRes saves the latest report for up to eight fleets with up to 32 workers each.
+
+### Send a full snapshot
+
+Send one JSON object on stdin, at most 64 KiB. The times below are examples. Use the actual times the launcher observed the run and workers, in Unix milliseconds.
+
+```json
+{
+  "schema_version": 1,
+  "label": "Spot training",
+  "observed_ms": 1700000000000,
+  "ttl_seconds": 300,
+  "workers": [
+    {"id": "i-example-01", "state": "running", "label": "Shard 1", "progress_pct": 42, "cpus": 4, "cpu_pct": 75},
+    {"id": "i-example-02", "state": "pending"},
+    {"id": "i-example-03", "state": "running", "observed_ms": 1699999600000}
+  ]
+}
+```
+
+- Include `schema_version: 1`, `observed_ms` and the complete `workers` array. Each worker requires a unique `id` and `state`. Omit unavailable measurements. Unknown fields, invalid values or duplicate IDs reject the entire submission.
+- Use a stable instance ID of 1–64 ASCII letters, digits, dots, underscores or hyphens. A replacement gets a new ID even if it takes the same shard. Optional fleet and worker labels allow up to 48 printable characters without surrounding whitespace.
+- Use `pending`, `running`, `done`, `failed`, `interrupted`, `terminated` or `unknown`. Use `done` for completed work and `terminated` for a known instance shutdown. Neither implies the other.
+- Optional `progress_pct` and `cpu_pct` range from 0 to 100. CPU covers the whole worker. Include a positive integer `cpus` to weight it in the fleet total. Memory uses `used_ram_bytes` and `total_ram_bytes`. A capacity alone gives no utilization.
+- Set worker `observed_ms` for an older observation. It defaults to the fleet time and cannot exceed it. If status is new but telemetry is old, omit the old metrics. The default `ttl_seconds` is 300, adjustable from 10 to 86400. Choose a value longer than the normal reporting interval.
+
+A launcher that already has a complete list of Spot instances can send status alone. This Python example assumes the launcher has mapped its states to the values above.
+
+```python
+import json
+import subprocess
+
+def publish(observed_ms, instances, *, preview=True):
+    snapshot = {
+        "schema_version": 1,
+        "observed_ms": observed_ms,
+        "workers": [{"id": row["instance_id"], "state": row["state"],
+                     "observed_ms": row.get("observed_ms", observed_ms)}
+                    for row in instances],
+    }
+    command = ["macres", "swarm", "sync", "spot-training", "--json"]
+    if preview:
+        command.append("--dry-run")
+    result = subprocess.run(command, input=json.dumps(snapshot), text=True,
+                            capture_output=True, check=True)
+    return json.loads(result.stdout)
+```
+
+Check `added`, `removed` and `would_change` in the preview. Apply the same observation with `preview=False`, then publish a new snapshot on each successful poll. A preview never writes. A successful apply returns `changed`. Replaying identical content in any worker order leaves the observation time intact. A different report needs a strictly newer timestamp. MacRes rejects observations over 30 seconds ahead of this Mac.
+
+### Read and retire reports
+
+- `list` returns `fleets[]` summaries. `show NAME` adds `fleet.workers[]`. Check `fresh` on both the fleet and its rows. `states` includes the last reported states of stale workers. Only `fresh_running` workers can contribute to load. `contributors.cpu` and `contributors.ram` count the workers measured for each total. Missing readings are null.
+- Omitted workers disappear on the next sync. Their absence says nothing about termination. If a poll fails or returns only part of the roster, skip that sync. Send `"workers": []` only for a confirmed empty fleet.
+- When the publisher has stopped, preview `macres swarm forget spot-training --dry-run` and remove the local report with `macres swarm forget spot-training`. This also clears its timestamp. A later sync can recreate it. No fleet command starts or terminates an instance.
+- A missing `show` exits 2. A conflicting timestamp or unavailable store exits 3. Reread before retrying. Invalid input exits 1. Empty lists and forgetting an absent fleet succeed.
+
+The owner-only file `~/Library/Application Support/MacRes/fleets.json` is unencrypted. Software running under your account can read or change it. Keep credentials, paths, prompts and command lines out of reports. `--private` omits names, IDs and labels from output. Fleets stay outside SSH configuration, recorded history, the browser viewer, job placement and reservations. MacRes never needs provider credentials or worker access for this workflow.
 
 ## Configure the running app
 
@@ -120,7 +190,7 @@ Explicit `--cores`, `--ram-gib` and `--disk-gib` replace the corresponding prese
 
 ### Use the skill across projects
 
-Check `command -v macres`, `macres --version` and `macres swarm --help` in your agent’s shell. Look for `swarm board` and `swarm start`. The CLI ships with the app. The [MacRes skill](../.agents/skills/macres) is an optional set of instructions.
+Check `command -v macres`, `macres --version` and `macres swarm --help` in your agent’s shell. Look for `swarm board` and `swarm start` for jobs or `swarm sync` for fleets. The CLI ships with the app. The [MacRes skill](../.agents/skills/macres) is an optional set of instructions.
 
 Copy the `macres` skill folder from the matching source release to the location your client reads. If several clients share this Mac, you can keep one copy and link the other paths to it.
 
@@ -237,6 +307,6 @@ MacRes stores `~/Library/Application Support/MacRes/History/swarm.sqlite3` in an
 
 - **Load only** is the default. One-minute statistics cover the recent 30 days. Older complete UTC days roll up into hourly statistics per session and remain until cleared. Host labels, platform, processor model and a stable digest of the target are recorded. Without a label the displayed name can contain an address.
 - **Load + processes** samples up to five CPU leaders about every five to six seconds and retains up to five names per minute and session. The running recorder prunes old names hourly after seven days. Recording must be active for cleanup to run. No command lines, executable paths, process IDs or SSH keys are written to this archive.
-- **Off** stops recording. **Clear history → Delete all** deletes the archive records for every host. If recording stays on, a new run begins with the next complete sampling interval. The separate [agent board](#agent-board), saved SSH destinations, open chart history, exported files and backups remain intact.
+- **Off** stops recording. **Clear history → Delete all** deletes the archive records for every host. If recording stays on, a new run begins with the next complete sampling interval. The separate [agent board](#agent-board), [fleet reports](#monitor-a-fleet), saved SSH destinations, open chart history, exported files and backups remain intact.
 
 The database is local and unencrypted. Other software running as your account can read it. Give agents the CLI output they need. Use the CLI as the stable interface and avoid editing SQLite files, especially while the writer is active. Earlier runs of versions without recording cannot be recovered.

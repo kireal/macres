@@ -132,6 +132,18 @@ To compare machines while keeping the local charts, press `⌘K` or `M` from Pro
 
 ![List of hosts with per-machine CPU, memory, disk and network activity](Swarm.png)
 
+### Monitor a fleet
+
+Choose **Swarm → Fleets** to see separate groups reported by agents. **Personal** opens the combined dashboard for This Mac and saved SSH hosts. Select a fleet on the left to inspect its latest report. The most recently updated fleet opens first. Switch between fleets without changing your saved hosts.
+
+![Three simulated fleets and a 20-worker Spot run with progress, status and measurement coverage](Fleets.png)
+
+*In this simulation, 15 workers last reported running. One report expired, so 14 workers contribute CPU and memory.*
+
+Click **Stale** to find overdue workers, or choose a state and sort by **Age**, **Progress**, **CPU** or **Memory**. The sheet checks for updates every two seconds. A dash means a reading is unavailable. A stale row keeps its last state and measurements for reference. Only fresh running workers contribute to totals. A stale worker may still be running.
+
+Ask the agent supervising your launcher to [publish a snapshot](CLI.md#monitor-a-fleet) on each successful status check. MacRes keeps the latest report until the agent replaces or forgets it. These workers stay out of personal charts, history, Byte, job placement and the browser viewer. Opening Fleets pauses viewer sharing.
+
 ### Replay saved activity
 
 Click **Report** in Swarm or press `⌘R`. Compare a shared point in time across hosts, replay the last hour, day or week, jump to a CPU change or disk peak, and see which machines had room for a job. **Agents** opens the local board of reported jobs, with the agent, session, task, reason and optional PID. See [the illustrated report and agent guide](SwarmAnalytics.md).
@@ -264,9 +276,9 @@ app=/Applications/MacRes.app/Contents/MacOS/MacRes
 
 Adjust the path if you installed the app in your own Applications folder. For a local build, set `app=dist/MacRes.app/Contents/MacOS/MacRes`.
 
-- `--view` accepts `dashboard`, `byte`, `patterns`, `processes`, `groups`, `containers`, `swarm`, `swarm-overview`, `swarm-settings`, `history`, `report`, `agents`, `cpu`, `gpu`, `memory`, `power`, `network`, `disk`, `settings` and `licenses`.
+- `--view` accepts `dashboard`, `byte`, `patterns`, `processes`, `groups`, `containers`, `swarm`, `swarm-overview`, `swarm-settings`, `history`, `report`, `agents`, `fleets`, `cpu`, `gpu`, `memory`, `power`, `network`, `disk`, `settings` and `licenses`.
 - `--view groups` opens the dashboard with application grouping on for this launch.
 - `--size WIDTHxHEIGHT` uses logical points. PNGs use the display’s backing resolution.
 - `--still` starts with chart motion and Byte reactions off. `--counters-only` skips optional Apple silicon sensors for that session.
-- `--snapshot PATH` saves a PNG and closes the window. Snapshots always skip history recording, saved Swarm hosts and SSH connections, even without `--private`. Explicit `--view report` and `--view agents` snapshots read the local archive or board and omit the dashboard. Use `--private` to hide identifying labels, processes and job details. `--after` accepts 1–900 seconds and defaults to 10. Choose an existing folder you can write to. If macOS asks for access to an external drive, you can save the snapshot in your home folder instead.
-- `--private` masks app and process names, PIDs, container and engine identifiers, image names, status messages and selected hardware labels in snapshots. It preserves group counts and totals and omits App Patterns. Inspect the image before sharing. Capacities, uptime, CPU layout and activity can still be visible.
+- `--snapshot PATH` saves a PNG and closes the window. Snapshots always skip history recording, saved Swarm hosts and SSH connections, even without `--private`. Explicit `--view report`, `--view agents` and `--view fleets` snapshots read the selected local data and omit the dashboard. Use `--private` to hide identifying labels, processes and job details. `--after` accepts 1–900 seconds and defaults to 10. Choose an existing folder you can write to. If macOS asks for access to an external drive, you can save the snapshot in your home folder instead.
+- `--private` masks app and process names, PIDs, fleet names and worker identities, container and engine identifiers, image names, status messages and selected hardware labels in snapshots. It preserves group counts and totals and omits App Patterns. Inspect the image before sharing. Capacities, uptime, CPU layout and activity can still be visible.

@@ -1,4 +1,4 @@
 interface:
   display_name: "MacRes Swarm"
-  short_description: "Check capacity, report jobs and read the agent board"
+  short_description: "Check capacity, monitor fleets and report agent jobs"
   default_prompt: "Use $macres to check the agent board and summarize current jobs and reservations."

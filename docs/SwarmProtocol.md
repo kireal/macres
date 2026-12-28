@@ -4,6 +4,8 @@ MacRes 0.4 uses the same request and response format for [macOS](../native/swarm
 
 These frames are private to an established SSH channel. They carry no authentication or encryption of their own. Do not expose the parser on an open port or broadcast these lines. There is no UDP service, discovery protocol, automatic pairing or dependency on a running WinRes.
 
+Agent-reported fleets use a separate [local JSON snapshot](CLI.md#monitor-a-fleet). They do not run this collector or open a network listener.
+
 ## Lifecycle
 
 1. The receiver starts one non-interactive OpenSSH child with host-key checking enabled. It passes a fixed command and supplies the destination separately. The command encodes newlines, single quotes, history expansion and backslashes as octal escapes so different login shells deliver the same collector to `/bin/sh`. Existing trusted local SSH configuration still applies. The [Mac and Linux dispatcher](../src/swarm/dispatch.sh) chooses a sampler by OS. On macOS it checks the transferred file’s SHA-256 and ad hoc signature before running it in an owner-only temporary directory. It removes the file on exit or a handled termination signal. A forced shutdown can interrupt cleanup.
