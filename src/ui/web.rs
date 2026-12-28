@@ -299,6 +299,8 @@ impl Viewer {
 impl App {
     pub(super) fn can_mirror(&self) -> bool {
         self.capture.is_none()
+            && self.local_tree.is_none()
+            && self.card_tree.is_none()
             && !self.byte.swarm_input_changed
             && !self.byte.archive_visible()
             && matches!(
@@ -399,6 +401,7 @@ mod tests {
             Dialog::Report,
             Dialog::Agents,
             Dialog::Fleets,
+            Dialog::Tree,
             Dialog::Guide,
         ] {
             app.dialog = Some(d);

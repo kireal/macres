@@ -904,3 +904,269 @@ fn viewer_identity_follows_the_actual_peer_across_duplicate_labels_and_reorderin
     app.swarm.replace_hosts(vec![second, first]);
     assert_ne!(snapshot(&app)[2], initial[1]);
 }
+
+#[test]
+fn personal_dashboard_toggles_in_place_and_requests_only_visible_tree_sources() {
+    let (ctx, mut app) = fixture();
+    app.private = true;
+    app.set_dashboard(true);
+    app.swarm.peers = vec![
+        host("lab", "Lab"),
+        host("dev@orb", "Nested"),
+        host("other", "Held"),
+    ];
+    app.swarm.peers[2].held = true;
+    let size = vec2(1320., 850.);
+    render(&ctx, &mut app, size, vec![]);
+    let watches = app
+        .swarm
+        .peers
+        .iter()
+        .map(|p| p.watch.clone())
+        .collect::<Vec<_>>();
+    let send = |i: usize| {
+        watches[i].send_test_tree(
+            Status::Live(Instant::now(), reading(80.)),
+            "|401,0,101,5,10,claude|402,401,102,60,200,python3",
+        )
+    };
+    assert!(!send(0));
+    click_label(&ctx, &mut app, size, "Tree");
+    assert!(send(0));
+    assert!(!send(1) && !send(2));
+    app.swarm
+        .record_intervals([(history_time(), Some(reading(10.)))].into());
+    click_label(&ctx, &mut app, size, "Groups");
+    let out = render(&ctx, &mut app, size, vec![]);
+    for expected in [
+        "CPU",
+        "NETWORK",
+        "DISK I/O",
+        "PROCESS TREES",
+        "claude",
+        "python3",
+        "Lab",
+    ] {
+        assert!(
+            labels(&out).any(|(s, _)| s == expected),
+            "missing {expected}"
+        );
+    }
+    assert!(app.card_tree.is_some() && !app.can_mirror());
+    render(&ctx, &mut app, size, vec![key(Key::T)]);
+    assert!(app.card_tree.is_none() && app.can_mirror());
+    assert!(watches[0].tree().is_none() && !send(0));
+    click_label(&ctx, &mut app, size, "Trees");
+    assert_eq!(app.dialog, Some(Dialog::Tree));
+    assert!(send(0) && send(1) && !send(2));
+    let source = app.swarm.tree_id(1).unwrap();
+    app.tree = Some(crate::ui::tree::Panel::focused(source, None));
+    render(&ctx, &mut app, size, vec![]);
+    assert!(send(0) && !send(1));
+    click_label(&ctx, &mut app, size, "Freeze");
+    assert!(!send(0));
+    click_label(&ctx, &mut app, size, "Resume");
+    assert!(send(0));
+    app.dialog = None;
+    render(&ctx, &mut app, size, vec![]);
+    assert!(!send(0));
+}
+
+#[test]
+fn dashboard_groups_follow_an_agent_onto_another_machine_without_host_sections() {
+    use crate::{
+        archive::cli::jobs::{TreeJob, tree_host},
+        process::tree::Launcher,
+        telemetry::host::ProcessSample,
+    };
+    let (ctx, mut app) = fixture();
+    app.private = true;
+    app.set_dashboard(true);
+    app.swarm.peers = vec![host("gpu", "GPU worker")];
+    let size = vec2(1760., 930.);
+    app.sample.host.processes = [
+        (401, 1, "claude"),
+        (402, 401, "ssh"),
+        (403, 1, "codex"),
+        (404, 403, "helper"),
+    ]
+    .into_iter()
+    .map(|(pid, parent_pid, name)| ProcessSample {
+        pid,
+        parent_pid,
+        name: name.into(),
+        started: u64::from(pid - 300),
+        cpu_pct: 1.,
+        rates_valid: true,
+        memory: 1 << 20,
+        ..Default::default()
+    })
+    .collect();
+    app.table.update(&mut app.sample.clone(), false);
+    click_label(&ctx, &mut app, size, "Tasks");
+    assert!(app.card_tree.as_ref().unwrap().is_tasks());
+    click_label(&ctx, &mut app, size, "Tree");
+    let watch = app.swarm.peers[0].watch.clone();
+    assert!(watch.send_test_tree(
+        Status::Live(Instant::now(), reading(80.)),
+        "|401,0,101,5,10,sshd-session|402,401,102,60,200,python3"
+    ));
+    app.swarm
+        .record_intervals([(history_time(), Some(reading(10.)))].into());
+    let job = |host, name: &str| TreeJob {
+        task: "Load records".into(),
+        id: name.into(),
+        host,
+        pid: 402,
+        name: name.into(),
+        started_ms: 10,
+        launcher: Launcher {
+            agent: "Claude".into(),
+            session: "data-42".into(),
+        },
+        ssh_link: Some("load-1".into()),
+        command_hint: (name == "python3").then(|| "load_data.py".into()),
+    };
+    app.card_tree.as_mut().unwrap().test_declarations(vec![
+        job(tree_host("local"), "ssh"),
+        job(tree_host(&watch.host.history_key()), "python3"),
+    ]);
+    render(&ctx, &mut app, size, vec![]);
+    render(&ctx, &mut app, size, vec![]);
+    let frame = render(&ctx, &mut app, size, vec![]);
+    let rows = labels(&frame).collect::<Vec<_>>();
+    let row = |label| {
+        rows.iter()
+            .find(|(s, _)| *s == label)
+            .unwrap_or_else(|| {
+                panic!(
+                    "Missing {label} in {:?}",
+                    rows.iter().map(|v| v.0).collect::<Vec<_>>()
+                )
+            })
+            .1
+    };
+    let chain = ["claude", "ssh", "sshd-session", "python3"].map(row);
+    for pair in chain.windows(2) {
+        assert!(pair[1].left() > pair[0].left());
+        assert!((pair[1].center().y - pair[0].center().y - 25.).abs() < 1.);
+    }
+    assert!(rows.iter().any(|(s, _)| s.contains("data-42")));
+    assert!(rows.iter().any(|(s, _)| s.contains("codex")));
+    assert!(!rows.iter().any(|(s, _)| *s == "helper"));
+    assert!((row("GPU worker").center().y - chain[2].center().y).abs() < 1.);
+    click_label(&ctx, &mut app, size, "python3");
+    assert_eq!(app.dialog, Some(Dialog::Tree));
+    let frame = render(&ctx, &mut app, size, vec![]);
+    for label in [
+        "Branch cores",
+        "Host",
+        "Linked",
+        "claude",
+        "ssh",
+        "sshd-session",
+        "python3",
+        "Data load",
+    ] {
+        assert!(labels(&frame).any(|(s, _)| s == label), "Missing {label}");
+    }
+    render(&ctx, &mut app, size, vec![key(Key::Escape)]);
+    assert_eq!(app.dialog, Some(Dialog::Tree));
+    render(&ctx, &mut app, size, vec![key(Key::Escape)]);
+    assert_eq!(app.dialog, None);
+    assert!(app.card_tree.is_some());
+}
+
+#[test]
+fn a_task_opens_host_costs_before_showing_any_processes() {
+    use crate::{
+        archive::cli::jobs::{TreeJob, tree_host},
+        process::tree::Launcher,
+    };
+    let (ctx, mut app) = fixture();
+    app.private = true;
+    app.set_dashboard(true);
+    app.swarm.peers = vec![
+        host("dispatch", "Coordinator"),
+        host("compute", "GPU worker"),
+    ];
+    let size = vec2(1280., 790.);
+    click_label(&ctx, &mut app, size, "Tasks");
+    let jobs = app
+        .swarm
+        .peers
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let mut sample = reading(60.);
+            sample.capacity = Some([4., 24.][i]);
+            let data = if i == 0 {
+                "|401,0,101,0,0,claude|402,401,102,50,1073741824,ssh"
+            } else {
+                "|401,0,101,0,0,sshd-session|402,401,102,50,3221225472,python3"
+            };
+            assert!(
+                p.watch
+                    .send_test_tree(Status::Live(Instant::now(), sample), data)
+            );
+            TreeJob {
+                id: format!("assignment-{i}"),
+                task: "Prepare images".into(),
+                host: tree_host(&p.watch.host.history_key()),
+                pid: 402,
+                name: ["ssh", "python3"][i].into(),
+                started_ms: 7,
+                launcher: Launcher {
+                    agent: "Claude".into(),
+                    session: "prep-42".into(),
+                },
+                ssh_link: Some("load-worker".into()),
+                command_hint: (i == 1).then(|| "load_data.py".into()),
+            }
+        })
+        .collect();
+    app.card_tree.as_mut().unwrap().test_declarations(jobs);
+    let draw = |app: &mut App| {
+        render(&ctx, app, size, vec![]);
+        render(&ctx, app, size, vec![])
+    };
+    let has = |out: &FullOutput, label: &str| labels(out).any(|(s, _)| s == label);
+    let out = draw(&mut app);
+    assert_eq!(
+        labels(&out).filter(|(s, _)| *s == "Prepare images").count(),
+        1
+    );
+    for text in ["TASKS", "14.00", "4.00 GiB"] {
+        assert!(has(&out, text), "missing {text}");
+    }
+    assert!(labels(&out).any(|(s, _)| s.contains("GPU worker + Coordinator")));
+    assert!(!has(&out, "ssh") && !has(&out, "python3") && !app.can_mirror());
+    click_label(&ctx, &mut app, size, "Prepare images");
+    assert_eq!(app.dialog, Some(Dialog::Tree));
+    let out = draw(&mut app);
+    for text in ["Runs on", "12.00", "2.00", "Tree", "prep-42"] {
+        assert!(has(&out, text), "missing {text}");
+    }
+    assert!(!has(&out, "python3"));
+    click_label(&ctx, &mut app, size, "Tree");
+    let out = draw(&mut app);
+    for text in [
+        "Back to tasks",
+        "Linked",
+        "claude",
+        "ssh",
+        "sshd-session",
+        "python3",
+    ] {
+        assert!(has(&out, text), "missing {text}");
+    }
+    click_label(&ctx, &mut app, size, "Back to tasks");
+    let out = draw(&mut app);
+    assert!(has(&out, "12.00") && !has(&out, "python3"));
+    click_label(&ctx, &mut app, size, "Prepare images");
+    let out = draw(&mut app);
+    assert!(!has(&out, "12.00"));
+    render(&ctx, &mut app, size, vec![key(Key::Escape)]);
+    assert!(app.dialog.is_none());
+    assert!(app.card_tree.as_ref().unwrap().is_tasks());
+}

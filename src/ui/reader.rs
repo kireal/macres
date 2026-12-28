@@ -21,6 +21,10 @@ impl<T: Send + 'static> Reader<T> {
         self.data.is_some()
     }
 
+    pub fn latest(&self) -> Option<&Result<T, &'static str>> {
+        self.data.as_ref()
+    }
+
     pub fn refresh_button(&mut self, ui: &Ui, r: Rect, y: f32) {
         if action(
             ui,

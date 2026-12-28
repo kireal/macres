@@ -40,9 +40,16 @@ impl App {
                 self.toggle_pause();
                 continue;
             }
+            if tag == 7
+                && let Some(tree) = self.modal_tree_mut()
+            {
+                tree.focus_search();
+                continue;
+            }
             self.dialog = None;
             ctx.memory_mut(|m| {
                 m.surrender_focus(table::search_id());
+                m.surrender_focus(super::tree::search_id());
                 m.surrender_focus(containers::search_id());
                 m.surrender_focus(byte::input_id());
                 swarm::surrender(m);
@@ -76,6 +83,7 @@ impl App {
                 10 => self.dialog = Some(Dialog::Settings),
                 12 => {
                     self.table.pane = Pane::Processes;
+                    self.local_tree = None;
                     self.table.toggle_grouping();
                 }
                 _ => {}

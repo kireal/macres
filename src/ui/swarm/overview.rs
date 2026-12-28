@@ -346,33 +346,33 @@ impl Display<'_> {
             );
         }
     }
+}
 
-    fn tasks(&self, ui: &Ui, area: Rect) -> Option<usize> {
+impl View {
+    pub(in crate::ui) fn top_processes(&self, ui: &Ui, area: Rect) -> Option<usize> {
         let p = &ui.painter().with_clip_rect(area.expand(1.));
         panel(p, area, EDGE, PANEL);
         let r = area.shrink2(vec2(14., 9.));
-        let board = &self.view.board;
+        let board = &self.board;
         let x = r.left();
         let y = r.top() + 14.;
         Glyph::Task.paint(p, pos2(x + 10., y), 20., VIOLET);
         let title = left(p, x + 28., y, "TOP PROCESSES", pixel(22.), BRIGHT);
         let coverage = board.ranked_hosts.count_ones();
-        let count = self.view.coverage().1;
+        let count = self.coverage().1;
         if coverage as usize != count {
             let header = rect(
                 title.right() + 4.,
                 y - 10.,
-                r.right() - title.right() - 4.,
+                r.right() - title.right() - 160.,
                 20.,
             );
-            fit(
-                p,
-                header,
-                &format!("{coverage}/{count} hosts"),
-                mono(12.),
-                GOLD,
-                true,
-            );
+            let summary = if header.width() >= 80. {
+                format!("{coverage}/{count} hosts")
+            } else {
+                format!("{coverage}/{count}")
+            };
+            fit(p, header, &summary, mono(12.), GOLD, true);
         }
         let end = r.right();
         let cpu = end - if r.width() > 375. { 116. } else { 88. };
@@ -380,12 +380,12 @@ impl Display<'_> {
         left(p, x, h, "Process / Host", sans(12.), MUTED);
         right(p, cpu, h, "Swarm CPU", sans(12.), MUTED);
         right(p, end, h, "Memory", sans(12.), MUTED);
-        ui.interact(r.with_max_y(h+8.),ui.scope_id().with("rank-hint"),Sense::hover())
+        ui.interact(r.with_min_y(h-10.).with_max_y(h+8.),ui.scope_id().with("rank-hint"),Sense::hover())
           .on_hover_text("CPU shows the share of total Swarm capacity. Close readings keep their order. Memory uses the local footprint or remote resident size. Click a row to inspect its host.");
         let top = h + 14.;
         hline(p, x, top, r.width(), EDGE);
         if board.ranked.is_empty() {
-            let msg = if self.view.paused {
+            let msg = if self.paused {
                 "Resume to see processes."
             } else if board.totals.coverage.active == 0 {
                 "Waiting for live hosts…"
@@ -407,8 +407,8 @@ impl Display<'_> {
                 hline(p, x, row.top(), row.width(), LINE);
             }
             let label = rect(x, y - 20., cpu - x - 61., 20.);
-            fit(p, label, &task.name, sans(14.), BRIGHT, false);
-            let host = self.view.host_name(item.host);
+            crate::ui::activity::name(p, label, &task.name, BRIGHT);
+            let host = self.host_name(item.host);
             let location = format!("{host}  ·  {}", task.pid);
             fit(
                 p,
@@ -453,14 +453,14 @@ impl Display<'_> {
 }
 
 impl View {
-    pub fn overview(
+    pub fn overview_graphs(
         &self,
         ui: &Ui,
         panels: Rect,
         gap: f32,
         seconds: u64,
         tween: f32,
-    ) -> Option<usize> {
+    ) -> Rect {
         let display = Display {
             view: self,
             window: seconds,
@@ -483,7 +483,16 @@ impl View {
             display.graph(ui, rect(x, panels.top(), w, upper), a);
             display.graph(ui, rect(x, next, w, panels.bottom() - next), b);
         }
-        display.tasks(ui, panels.with_min_x(panels.right() - right))
+        panels.with_min_x(panels.right() - right)
+    }
+
+    pub(in crate::ui) fn tree_ranking(&self) -> (Totals, &[Ranked]) {
+        let totals = if self.paused {
+            Totals::default()
+        } else {
+            self.fresh_totals(self.byte_revision(false).3)
+        };
+        (totals, &self.board.ranked)
     }
 }
 

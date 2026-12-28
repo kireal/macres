@@ -244,6 +244,68 @@ impl Processes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "Spawn and follow a real local shell, Python and sleep without SSH"]
+    fn live_process_tree() {
+        use crate::{
+            process::{
+                self,
+                tree::{Forest, Task},
+            },
+            telemetry::Sample,
+        };
+        use std::{
+            io::{BufRead, BufReader},
+            process::Stdio,
+        };
+
+        let mut shell = Command::new("/bin/sh")
+            .args([
+                "-c",
+                r#"/usr/bin/python3 -c '
+import os, subprocess
+child = subprocess.Popen(["/bin/sleep", "5"])
+print(os.getpid(), child.pid, flush=True)
+try:
+    input()
+finally:
+    child.terminate()
+    child.wait()
+'
+exit $?"#,
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let line = BufReader::new(shell.stdout.take().unwrap())
+            .lines()
+            .next()
+            .unwrap()
+            .unwrap();
+        let ids: Vec<u32> = line
+            .split_whitespace()
+            .map(|v| v.parse().unwrap())
+            .collect();
+        let mut sampler = Processes::default();
+        let mut data = Sample::default();
+        sampler.sample(1);
+        std::thread::sleep(Duration::from_millis(300));
+        let (rows, ready) = sampler.sample(1);
+        data.host.processes = rows;
+        let _ = std::io::Write::write_all(shell.stdin.as_mut().unwrap(), b"\n");
+        assert!(shell.wait().unwrap().success() && ready);
+        let rows = process::take_rows(&mut data);
+        let tree = Forest::new(rows.iter().map(Task::from), false);
+        let mut node = tree.nodes.iter().find(|n| n.task.pid == ids[1]).unwrap();
+        for pid in [ids[0], shell.id(), std::process::id()] {
+            node = &tree.nodes[node.parent.unwrap()];
+            assert_eq!(node.task.pid, pid);
+            assert!(node.task.start_ticks > 0);
+        }
+        assert!(node.totals.count >= 4);
+    }
     #[test]
     fn ps_time_allows_hours_and_rejects_junk() {
         assert_eq!(ps_time("123:04.52"), Some(7_384_520_000_000));

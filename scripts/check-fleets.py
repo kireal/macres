@@ -26,8 +26,13 @@ def check(binary, home):
         return reply
 
     now = time.time_ns() // 1_000_000
+    tasks = [
+        dict(pid=9, ppid=0, start_ticks=200, name="claude",
+             launcher=dict(agent="Private agent", session="Private run"), task="Private task", ssh_link="load_2.gpu"),
+        dict(pid=17, ppid=9, start_ticks=300, name="python3", command_hint="load_data.py"),
+    ]
     body = dict(schema_version=1, label="Private fleet", observed_ms=now, workers=[
-        dict(id="i-first", state="running", label="Private worker", cpus=8, cpu_pct=75),
+        dict(id="i-first", state="running", label="Private worker", cpus=8, cpu_pct=75, processes=tasks),
         dict(id="i-old", state="running", observed_ms=now - 600_000, cpus=32, cpu_pct=10),
         dict(id="i-wait", state="pending")])
     assert not call("list")["fleets"]
@@ -37,6 +42,13 @@ def check(binary, home):
     for invalid in [dict(body, address="unused"), dict(body, workers=body["workers"] * 2)]:
         error = call("sync", "spot", body=invalid, codes=(1,))
         assert "Private" not in str(error)
+    for token in ("build", "/private/input", "train.py --test"):
+        worker = dict(body["workers"][0], processes=[tasks[0], dict(tasks[1], command_hint=token)])
+        call("sync", "spot", body=dict(body, workers=[worker]), codes=(1,))
+    for invalid in (dict(tasks[1], ssh_link="unowned"), dict(tasks[0], ssh_link="two commands"),
+                    dict(tasks[1], task="unowned"), dict(tasks[0], task="control\nchars")):
+        worker = dict(body["workers"][0], processes=[invalid])
+        call("sync", "spot", body=dict(body, workers=[worker]), codes=(1,))
     call("sync", "personal", body=body, codes=(1,))
     assert not folder.exists()
 
@@ -60,6 +72,9 @@ def check(binary, home):
     initial = saved.read_bytes()
     assert saved.stat().st_mode & 0o777 == 0o600
     assert not call("sync", "spot", body=dict(body, workers=body["workers"][::-1]))["changed"]
+    body["workers"][0]["processes"] = tasks[::-1]
+    assert not call("sync", "spot", body=body)["changed"]
+    assert call("show", "spot")["fleet"]["workers"][0]["processes"] == tasks
     assert saved.read_bytes() == initial
     summary = call("list")["fleets"][0]
     assert summary["states"] == {"running": 2, "pending": 1}
@@ -68,7 +83,9 @@ def check(binary, home):
     redacted = call("show", "spot", "--private")["fleet"]
     for item in [redacted, *redacted["workers"]]:
         assert not {"id", "name", "label"}.intersection(item)
-    assert all(s not in str(redacted) for s in ("i-first", "spot", "Private"))
+    assert all(s not in str(redacted) for s in ("i-first", "spot", "Private", "claude", "load_data.py", "load_2.gpu"))
+    assert redacted["workers"][0]["process_count"] == 2
+    assert all("processes" not in w for w in redacted["workers"])
 
     # A simultaneous, conflicting edit must never silently win by file order.
     def replace(worker):

@@ -8,6 +8,7 @@ mod list;
 mod overview;
 #[cfg(test)]
 mod tests;
+mod trees;
 
 use super::{Pane, chart, format as fmt, glyph::Glyph, style::*};
 use crate::{
@@ -30,6 +31,7 @@ pub(super) enum Action {
     Report,
     Agents,
     Fleets,
+    Trees,
     Inspect(usize),
     Pane(Pane),
 }
@@ -55,7 +57,14 @@ pub(super) fn surrender(m: &mut Memory) {
     }
 }
 
-fn pill(ui: &Ui, r: Rect, label: &str, glyph: Glyph, color: Color32, hint: &str) -> bool {
+pub(super) fn pill(
+    ui: &Ui,
+    r: Rect,
+    label: &str,
+    glyph: Glyph,
+    color: Color32,
+    hint: &str,
+) -> bool {
     let res = click(ui, r, ("swarm-action", label));
     let hot = res.has_focus() || res.hovered();
     let p = ui.painter();
@@ -291,6 +300,7 @@ pub(super) struct View {
     column: list::Column,
     descending: bool,
     active: bool,
+    trees_enabled: bool,
     paused: bool,
     visible: bool,
     enabled: bool,
@@ -343,6 +353,7 @@ impl View {
             column: list::Column::default(),
             descending: false,
             active: false,
+            trees_enabled: false,
             paused: false,
             visible: false,
             enabled: false,

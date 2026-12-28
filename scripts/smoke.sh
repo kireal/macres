@@ -134,9 +134,17 @@ test_view() {
 }
 test_view byte --size 1440x810
 test_view cpu --size 920x610 --counters-only --still
+test_view tree --size 960x630 --counters-only --still
+test_view tasks --size 960x630 --counters-only --still
 test_view groups --size 1120x716 --still
 test_view swarm --size 1100x768 --still
 test_view swarm-overview --size 740x480 --still
+test_view swarm-tree --size 1080x720 --counters-only --still
+test_view swarm-groups --size 1080x720 --counters-only --still
+test_view swarm-tasks --size 1080x720 --counters-only --still
+test_view fleet-tasks --size 1080x720 --counters-only --still
+test_view fleet-tree --size 1080x720 --counters-only --still
+test_view fleet-launchers --size 1080x720 --counters-only --still
 test_view report --size 740x480 --counters-only --still
 test_view agents --size 1100x720 --counters-only --still
 test_view fleets --size 740x480 --counters-only --still

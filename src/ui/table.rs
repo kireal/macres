@@ -19,6 +19,8 @@ pub struct Table {
     pub pane: super::Pane,
     pub filter: String,
     pub rows: Vec<Row>,
+    pub revision: u64,
+    pub open_tree: bool,
     groups: Vec<Row>,
     engines: EngineReadings,
     pub stale: bool,
@@ -41,6 +43,7 @@ impl Table {
             return;
         }
         self.rows = process::take_rows(sample);
+        self.revision = self.revision.wrapping_add(1);
         // Keep engine data from the same snapshot as the rows. A click or
         // paused sample may outlive a newer reading on the dashboard.
         self.engines = std::mem::take(&mut sample.gpu.engines);
@@ -239,10 +242,19 @@ impl Table {
             self.toggle_grouping();
         }
 
+        let tree = rect(group.left() - 88., y - 15., 80., 30.);
+        self.open_tree = super::swarm::pill(
+            ui,
+            tree,
+            "Tree",
+            Glyph::Tree,
+            MINT,
+            "Follow process parents and compare whole branches  [T]",
+        );
         let w = (r.width() * 0.24)
             .clamp(220.0, 355.0)
-            .min(group.left() - tabs_end - 20.);
-        let search = rect(group.left() - w - 9.0, y - 15.0, w, 30.0);
+            .min(tree.left() - tabs_end - 20.);
+        let search = rect(tree.left() - w - 9.0, y - 15.0, w, 30.0);
         let focused = ui.memory(|m| m.has_focus(search_id()));
         field(
             &p,
@@ -553,7 +565,11 @@ fn name_cell(p: &Painter, cell: Rect, row: &Row, icons: &mut IconCache) {
     let area = cell
         .with_min_x(cell.left() + 33.0)
         .with_max_x(cell.right() - 6.0);
-    fit(p, area, &row.name, sans(14.0), INK, false);
+    if row.count > 1 {
+        fit(p, area, &row.name, sans(14.0), INK, false);
+    } else {
+        super::activity::name(p, area, &row.name, INK);
+    }
 }
 pub fn column_color(col: Column) -> Color32 {
     match col {

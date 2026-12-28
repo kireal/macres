@@ -223,3 +223,58 @@ fn public_directories_and_files_are_rejected_without_replacement() {
         fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
     }
 }
+
+#[test]
+fn worker_trees_are_optional_private_and_scoped_to_one_machine() {
+    let f = Fixture::new();
+    let a = json!({"pid":7769,"ppid":0,"name":"private-launcher","start_ticks":100,"launcher":{"agent":"private-agent","session":"private-run"}});
+    let b = json!({"pid":8887,"ppid":7769,"name":"python3","command_hint":"load_data.py","start_ticks":101,"cpu_pct":12.0,"memory_bytes":100});
+    let mut data = report(json!([
+        {"id":"a","state":"running","processes":[b,a]},
+        {"id":"b","state":"running","processes":[a]},
+        {"id":"c","state":"pending"}
+    ]));
+    assert_eq!(f.run("sync demo", &data).unwrap()["changed"], true);
+    data["workers"][0]["processes"] = json!([a, b]);
+    assert_eq!(f.run("sync demo", &data).unwrap()["changed"], false);
+    let view = f.run("show demo", &Value::Null).unwrap();
+    assert_eq!(view["fleet"]["workers"][0]["processes"][1], b);
+    assert!(view["fleet"]["workers"][2].get("processes").is_none());
+    let private = f.run("show demo --private", &Value::Null).unwrap();
+    assert_eq!(private["fleet"]["workers"][0]["process_count"], 2);
+    for secret in [
+        "7769",
+        "8887",
+        "python3",
+        "load_data.py",
+        "private-agent",
+        "private-run",
+        "private-launcher",
+        "start_ticks",
+        "ppid",
+        "processes",
+    ] {
+        assert!(!private.to_string().contains(secret));
+    }
+    for (field, value) in [
+        ("pid", json!(7769)),
+        ("pid", json!(0)),
+        ("ppid", json!(8887)),
+        ("name", json!("/tmp/X")),
+        ("start_ticks", json!(0)),
+        ("cpu_pct", json!(101)),
+        ("argv", json!("ignored")),
+        ("command_hint", json!("load_data.py --input photo")),
+        ("command_hint", json!("test")),
+        ("launcher", json!({"agent":"Test","session":"run","arg":1})),
+        ("launcher", json!({"agent":"Test","session":"/tmp/file"})),
+    ] {
+        let mut bad = data.clone();
+        bad["workers"][0]["processes"][1][field] = value;
+        assert!(submit(&bad).is_err(), "{field}");
+    }
+    data["workers"][0]["processes"] = (1..=257)
+        .map(|pid| json!({"pid":pid,"ppid":0,"name":"worker","start_ticks":10}))
+        .collect();
+    assert!(submit(&data).is_err());
+}

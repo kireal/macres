@@ -64,7 +64,8 @@ pub(super) fn show(ui: &Ui, bar: Rect, active: Pane, count: &str, unit: &str) ->
     }
     x += 8.;
     let n = left(p, x, y, count, mono(12.5), accent);
-    let end = if n.right() + 85. < bar.right() - 340. {
+    let reserve = if active == Pane::Swarm { 480. } else { 340. };
+    let end = if n.right() + 85. < bar.right() - reserve {
         left(p, n.right() + 5., y, unit, sans(12.5), MUTED).right()
     } else {
         n.right()

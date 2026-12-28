@@ -90,6 +90,20 @@ impl App {
                 VIOLET,
             ),
             Dialog::Swarm => (vec2(700., 530.).min(dims), "SWARM", Glyph::Swarm, VIOLET),
+            Dialog::Tree => (
+                vec2(1220., 748.).min(dims),
+                if self.tree.as_ref().is_some_and(|t| t.is_tasks()) {
+                    "TASKS"
+                } else {
+                    "PROCESS TREES"
+                },
+                if self.tree.as_ref().is_some_and(|t| t.is_tasks()) {
+                    Glyph::Group
+                } else {
+                    Glyph::Tree
+                },
+                MINT,
+            ),
             Dialog::Fleets => (vec2(1220., 748.).min(dims), "FLEETS", Glyph::Swarm, VIOLET),
             Dialog::Agents => (
                 vec2(1040., 636.).min(dims),
@@ -159,6 +173,17 @@ impl App {
                         licenses(ui, content.with_min_y(content.top() + 5.));
                     }
                     Dialog::Mac(idx) => {
+                        if let Some(source) = self.swarm.tree_id(*idx)
+                            && action(
+                                ui,
+                                rect(inner.right() - RANGE_WIDTH - 201., y - 14., 140., 28.),
+                                "Process tree",
+                                Glyph::Tree,
+                            )
+                        {
+                            self.tree = Some(tree::Panel::focused(source, None));
+                            self.dialog = Some(Dialog::Tree);
+                        }
                         self.history_picker(
                             ui,
                             rect(inner.right() - RANGE_WIDTH - 50., y - 14., RANGE_WIDTH, 28.),
@@ -185,6 +210,7 @@ impl App {
                             ui.close();
                         }
                     }
+                    Dialog::Tree => self.show_tree(ui, content, title.right(), y),
                     Dialog::Fleets => {
                         if self
                             .fleets
@@ -263,7 +289,23 @@ impl App {
                         }
                         self.settings(ui, content);
                     }
-                    Dialog::Process(key) => self.process_detail(ui, content, key),
+                    Dialog::Process(key) => {
+                        if let Identity::Process(pid, start) = key
+                            && action(
+                                ui,
+                                rect(inner.right() - 181., y - 14., 135., 29.),
+                                "Show tree",
+                                Glyph::Tree,
+                            )
+                        {
+                            self.tree = Some(tree::Panel::focused(
+                                tree::Source::Local,
+                                Some((*pid, *start)),
+                            ));
+                            self.dialog = Some(Dialog::Tree);
+                        }
+                        self.process_detail(ui, content, key)
+                    }
                     Dialog::Instrument(kind) => {
                         let kind = *kind;
                         let x = inner.right() - RANGE_WIDTH - 50.0;

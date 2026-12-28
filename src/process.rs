@@ -1,3 +1,5 @@
+pub(crate) mod activity;
+pub(crate) mod tree;
 use crate::telemetry::{
     Sample,
     gpu::{EngineId, EngineReadings},

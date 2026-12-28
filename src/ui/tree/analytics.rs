@@ -1,0 +1,310 @@
+//! The user-facing unit is a task. Its children here are machines, never
+//! executable names. A separate action opens the underlying run tree.
+use super::*;
+use crate::process::tree::{Assignment, Origin, Run, Totals as Cost, Work};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
+enum Key {
+    Task(groups::Id, Option<String>),
+    Dispatch(Source, crate::process::tree::Key, Option<&'static str>),
+    Shared(groups::Id),
+    Other,
+}
+
+struct TaskRow {
+    id: Key,
+    run: Option<groups::Id>,
+    title: String,
+    agent: String,
+    session: String,
+    location: String,
+    cost: Assignment,
+    partial: bool,
+}
+
+#[derive(Default)]
+pub(super) struct View {
+    rows: Vec<TaskRow>,
+    open: Option<Key>,
+    total: Cost,
+    partial: bool,
+    hosts: usize,
+    pub inspect: bool,
+    pub unavailable: usize,
+    pub lost_hosts: usize,
+    unreported: BTreeSet<Source>,
+    reveal: bool,
+}
+
+fn measure(t: Cost, partial: bool, cpu: bool) -> String {
+    let n = if cpu { t.cpu_count } else { t.memory_count };
+    if n == 0 {
+        return fmt::DASH.to_owned();
+    }
+    let value = if cpu {
+        if t.cpu > 0. && t.cpu < 0.01 {
+            "<0.01".into()
+        } else {
+            format!("{:.2}", t.cpu)
+        }
+    } else {
+        fmt::sized(t.memory)
+    };
+    if partial || n < t.count {
+        format!("~{value}")
+    } else {
+        value
+    }
+}
+
+fn activity_name(cost: &Assignment, origin: &Origin) -> &'static str {
+    if cost.background {
+        return "Other agent use";
+    }
+    if cost.shared {
+        return "Shared overhead";
+    }
+    match cost.activity() {
+        Work::One(activity) => activity.label(),
+        Work::Mixed => "Mixed work",
+        Work::Unknown if cost.runtime.is_some() => cost.runtime.unwrap(),
+        Work::Unknown if matches!(origin, Origin::Ssh(_)) => "SSH session",
+        Work::Unknown => "Agent activity",
+    }
+}
+
+impl View {
+    pub fn expanded(&self) -> Self {
+        Self {
+            open: self.open.clone(),
+            reveal: self.open.is_some(),
+            unreported: self.unreported.clone(),
+            ..Default::default()
+        }
+    }
+
+    fn count(&self) -> usize {
+        self.rows
+            .iter()
+            .filter(|r| !r.cost.background && !r.cost.shared)
+            .count()
+    }
+
+    pub fn refresh(
+        &mut self,
+        groups: BTreeMap<groups::Id, groups::Branches>,
+        machines: &[Machine],
+        query: &str,
+        order: Order,
+    ) {
+        self.rows.clear();
+        self.partial = false;
+        self.total = Cost::default();
+        self.unavailable = 0;
+        // A disconnected SSH peer loses its live forest. Remember just
+        // the source until a new sample arrives, never the old costs.
+        self.unreported.retain(|id| {
+            machines
+                .iter()
+                .any(|m| &m.id == id && (!m.contributes || m.forest.is_none()))
+        });
+        self.lost_hosts = if query.is_empty() {
+            self.unreported.len()
+        } else {
+            0
+        };
+        let mut other = Assignment::default();
+        other.background = true;
+        let mut assistants = BTreeSet::new();
+        let mut other_partial = false;
+        let mut hosts = BTreeSet::new();
+        for (id, group) in groups {
+            let mut parts = group.parts;
+            let mut missing = group.missing;
+            for part in parts.iter().filter(|part| !part.active) {
+                for node in &part.forest.nodes {
+                    if node.task.launcher.is_some() {
+                        missing.insert(node.task.task_label.clone());
+                    }
+                }
+            }
+            parts.retain(|part| part.active);
+            if parts.is_empty() {
+                if query.is_empty() && matches!(id.0, Origin::Reported(_)) {
+                    self.unavailable += 1;
+                }
+                continue;
+            }
+            let (owner, session) = match &id.0 {
+                Origin::Reported(run) => (run.agent.as_str(), run.session.as_str()),
+                Origin::Agent(_, agent) => (
+                    match agent.to_ascii_lowercase().as_str() {
+                        "claude" | "claude-agent" | "claude-code" => "Claude",
+                        "agy" | "antigravity" => "Agy",
+                        "codex" | "codex (aperitif)" | "codex-cli" | "codex-app-server"
+                        | "codexcli" => "Codex",
+                        _ => agent.as_str(),
+                    },
+                    "",
+                ),
+                Origin::Ssh(_) => ("SSH", ""),
+            };
+            let run = Run::join(parts);
+            // A bare, unreported SSH connection or an idle login shell has
+            // no identifiable work. It remains visible under Process trees.
+            if matches!(id.0, Origin::Ssh(_))
+                && run.forest.nodes.iter().all(|n| {
+                    matches!(
+                        n.activity,
+                        Some(
+                            crate::process::activity::Activity::Ssh
+                                | crate::process::activity::Activity::Shell
+                        )
+                    )
+                })
+            {
+                continue;
+            }
+            for cost in run.assignments(|i| machines[i].capacity.map(|c| c / 100.)) {
+                let absent = cost.dispatch.is_none()
+                    && !cost.background
+                    && !cost.shared
+                    && missing.remove(&cost.label);
+                let partial = absent
+                    || cost
+                        .hosts
+                        .keys()
+                        .any(|&i| machines[i].forest.as_ref().is_some_and(|f| f.partial));
+                if cost.dispatch.is_some() {
+                    self.unreported
+                        .extend(cost.hosts.keys().map(|&i| machines[i].id.clone()));
+                }
+                let session = if cost.dispatch.is_some() || cost.background {
+                    ""
+                } else {
+                    session
+                };
+                let kind = activity_name(&cost, &id.0);
+                let title = cost.label.as_deref().unwrap_or(kind);
+                if !query.is_empty()
+                    && ![title, owner, session, kind]
+                        .iter()
+                        .any(|v| v.to_lowercase().contains(query))
+                    && !cost
+                        .hosts
+                        .keys()
+                        .any(|&i| machines[i].title.to_lowercase().contains(query))
+                {
+                    continue;
+                }
+                self.total.add(cost.totals);
+                self.partial |= partial;
+                hosts.extend(cost.hosts.keys().copied());
+                if cost.background {
+                    assistants.insert(owner.to_owned());
+                    other_partial |= partial;
+                    other.totals.add(cost.totals);
+                    for (i, c) in cost.hosts {
+                        other.hosts.entry(i).or_default().add(c);
+                    }
+                    continue;
+                }
+                let key = if let Some(dispatch) = cost.dispatch {
+                    // A board report on a sibling can change the containing
+                    // run without changing the selected command.
+                    Key::Dispatch(
+                        machines[dispatch.machine].id.clone(),
+                        dispatch.key,
+                        dispatch.worker,
+                    )
+                } else if cost.shared {
+                    Key::Shared(id.clone())
+                } else {
+                    Key::Task(id.clone(), cost.label.clone())
+                };
+                self.rows.push(TaskRow {
+                    id: key,
+                    run: Some(id.clone()),
+                    title: title.to_owned(),
+                    agent: owner.to_owned(),
+                    session: session.to_owned(),
+                    location: location(&cost, machines),
+                    cost,
+                    partial,
+                });
+            }
+            if query.is_empty() && !missing.is_empty() {
+                self.unavailable += 1;
+            }
+        }
+        self.hosts = hosts.len();
+        // A whole reported run can go missing even as independent runs
+        // continue reporting. Only the aggregate loses precision in that case.
+        self.partial |= self.unavailable + self.lost_hosts > 0;
+        self.rows.sort_by(|a, b| {
+            let x = a.cost.totals;
+            let y = b.cost.totals;
+            match order {
+                Order::Cpu => (y.cpu_count > 0)
+                    .cmp(&(x.cpu_count > 0))
+                    .then_with(|| y.cpu.total_cmp(&x.cpu)),
+                Order::Memory => (y.memory_count > 0)
+                    .cmp(&(x.memory_count > 0))
+                    .then_with(|| y.memory.cmp(&x.memory)),
+                Order::Name => std::cmp::Ordering::Equal,
+            }
+            .then_with(|| a.title.cmp(&b.title))
+            .then_with(|| a.id.cmp(&b.id))
+        });
+        if other.totals.count > 0 {
+            let agent = if assistants.len() > 2 {
+                format!("{} agents", assistants.len())
+            } else {
+                assistants.into_iter().collect::<Vec<_>>().join(" + ")
+            };
+            self.rows.push(TaskRow {
+                id: Key::Other,
+                run: None,
+                title: "Other agent use".into(),
+                agent,
+                session: String::new(),
+                location: location(&other, machines),
+                cost: other,
+                partial: other_partial,
+            });
+        }
+    }
+
+    pub fn summary(&self) -> String {
+        let tasks = self.count();
+        let noun = if tasks == 1 { "task" } else { "tasks" };
+        let machines = if self.hosts == 1 { "host" } else { "hosts" };
+        format!(
+            "{tasks} {noun}  ·  {} {machines}  ·  {} cores  ·  {}",
+            self.hosts,
+            measure(self.total, self.partial, true),
+            measure(self.total, self.partial, false)
+        )
+    }
+}
+
+fn location(cost: &Assignment, machines: &[Machine]) -> String {
+    let mut active = cost.hosts.keys().copied().collect::<Vec<_>>();
+    active.sort_by(|i, j| {
+        cost.hosts[j]
+            .cpu
+            .total_cmp(&cost.hosts[i].cpu)
+            .then_with(|| machines[*i].title.cmp(&machines[*j].title))
+    });
+    let primary = &machines[active[0]].title;
+    match active.len() {
+        1 => primary.clone(),
+        2 => format!("{primary} + {}", machines[active[1]].title),
+        n => format!("{primary} + {} more", n - 1),
+    }
+}
+
+mod draw;
+#[cfg(test)]
+mod tests;

@@ -87,6 +87,10 @@ impl<'a> Request<'a> {
                         let map = row.as_object_mut().unwrap();
                         map.remove("id");
                         map.remove("label");
+                        map.remove("processes");
+                    }
+                    if let Some(tasks) = &w.processes {
+                        row["process_count"] = json!(tasks.len());
                     }
                     row["observed_ms"] = json!(fleet.worker_time(w));
                     row["fresh"] = json!(fleet.worker_fresh(w, now));
@@ -221,6 +225,11 @@ fn decode(input: impl Read, clock: impl FnOnce() -> u64) -> Result<Snapshot, Fai
         ));
     }
     report.workers.sort_by(|a, b| a.id.cmp(&b.id));
+    for w in &mut report.workers {
+        if let Some(tasks) = &mut w.processes {
+            tasks.sort_by_key(|task| task.pid);
+        }
+    }
     Ok(report)
 }
 

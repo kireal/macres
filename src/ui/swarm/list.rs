@@ -252,13 +252,17 @@ impl View {
         let active = ui.memory(|m| m.has_focus(search_id())) || self.focus_search;
         let p = ui.painter().clone();
         field(&p, r, if active { VIOLET } else { EDGE }, INSET);
-        Glyph::Search.paint(
-            &p,
-            pos2(r.left() + 15., r.center().y),
-            14.,
-            if active { VIOLET } else { MUTED },
-        );
-        let area = r.shrink2(vec2(28., 4.));
+        let mut area = r.shrink2(vec2(28., 4.));
+        if r.width() < 104. {
+            area.set_left(r.left() + 9.);
+        } else {
+            Glyph::Search.paint(
+                &p,
+                pos2(r.left() + 15., r.center().y),
+                14.,
+                if active { VIOLET } else { MUTED },
+            );
+        }
         let response = ui.place(
             area,
             TextEdit::singleline(&mut self.filter)
@@ -325,7 +329,7 @@ impl View {
         let manage = rect(enlarge.left() - 40., y - 15., 32., 30.);
         // Preserve the tabs, labels and a usable search field at snap widths.
         let before = |next: Rect, wide: f32, compact: f32| {
-            let w = if r.width() >= 1070. { wide } else { compact };
+            let w = if r.width() >= 1150. { wide } else { compact };
             rect(next.left() - w - 8., y - 15., w, 30.)
         };
         let add = before(manage, 105., 76.);
@@ -380,10 +384,21 @@ impl View {
         ) {
             return Action::Fleets;
         }
+        let trees = before(fleets, 82., 54.);
+        if pill(
+            ui,
+            trees,
+            "Trees",
+            Glyph::Tree,
+            MINT,
+            "View live process trees on this Mac and connected hosts  [T]",
+        ) {
+            return Action::Trees;
+        }
         let width = (r.width() * 0.22)
             .clamp(195., 310.)
-            .min(fleets.left() - tabs_end - 20.);
-        self.filter_bar(ui, rect(fleets.left() - width - 9., y - 15., width, 30.));
+            .min(trees.left() - tabs_end - 20.);
+        self.filter_bar(ui, rect(trees.left() - width - 9., y - 15., width, 30.));
         Action::None
     }
 

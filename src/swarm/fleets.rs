@@ -6,7 +6,7 @@ use super::{
     Reading,
     aggregate::{MAX_SOURCES, Totals},
 };
-use crate::agent_data;
+use crate::{agent_data, process::tree::Task};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -80,6 +80,9 @@ pub struct Worker {
     pub cpu_pct: Option<f32>,
     pub used_ram_bytes: Option<u64>,
     pub total_ram_bytes: Option<u64>,
+    /// Only the processes the launcher explicitly chose to report.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub processes: Option<Vec<Task>>,
 }
 
 impl Worker {
@@ -96,6 +99,14 @@ impl Worker {
         }
         if self.label.as_deref().is_some_and(|s| !valid_label(s)) {
             return Err("Use a short worker label of up to 48 printable characters.");
+        }
+        if let Some(rows) = &self.processes {
+            let mut seen = std::collections::HashSet::new();
+            if rows.len() > 256 || !rows.iter().all(|r| r.valid() && seen.insert(r.pid)) {
+                return Err(
+                    "Each worker may report up to 256 unique processes with pid, ppid, start_ticks and executable name.",
+                );
+            }
         }
         if self
             .observed_ms

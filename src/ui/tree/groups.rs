@@ -1,0 +1,627 @@
+//! A declaration can join branches on several hosts in this panel only.
+//! Unreported families keep the host and process birth as their identity.
+use super::*;
+use crate::{
+    archive::cli::jobs::{self, TreeJob},
+    process::tree::{Declaration, Origin, Part, Run, Work},
+    ui::reader::Reader,
+};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    time::Duration,
+};
+
+pub(super) type Id = (Origin, Option<Source>);
+
+#[derive(Default)]
+pub(super) struct Branches {
+    title: String,
+    pub parts: Vec<Part>,
+    pub missing: BTreeSet<Option<String>>,
+}
+
+pub(super) struct Group {
+    id: Id,
+    title: String,
+    pub run: Run,
+    pub visible: Vec<Visible>,
+    usage: Usage,
+}
+
+#[derive(Default)]
+pub(super) struct Groups {
+    pub read_board: bool,
+    pub all_hosts: bool,
+    reader: Reader<Vec<TreeJob>>,
+    jobs: Vec<TreeJob>,
+    // Pin each declaration to the first matching process birth. In
+    // particular a recycled PID must never inherit an existing group.
+    bound: HashMap<String, (Source, Key)>,
+    hosts: Vec<(Source, Option<f32>, bool)>,
+    pub items: Vec<Group>,
+    pub tasks: analytics::View,
+    collapsed: bool,
+    compact: bool,
+    overrides: HashMap<Id, bool>,
+    query: String,
+}
+
+impl Groups {
+    pub fn expanded(&self) -> Self {
+        // Opening the sheet must keep both sides of the handoff visible
+        // while the first board read is in flight. Keep the birth pins too.
+        Self {
+            jobs: self.jobs.clone(),
+            bound: self.bound.clone(),
+            tasks: self.tasks.expanded(),
+            ..Default::default()
+        }
+    }
+
+    pub fn closed(&self, i: usize) -> bool {
+        let group = &self.items[i];
+        // One desktop app can have dozens of helpers. Keep other runs
+        // visible on the dashboard and open cross-host paths first.
+        let single = self.compact && self.items.len() > 1 && group.run.hosts == 1;
+        self.overrides
+            .get(&group.id)
+            .copied()
+            .unwrap_or(self.collapsed || single)
+    }
+
+    pub fn toggle(&mut self, i: usize) {
+        self.overrides
+            .insert(self.items[i].id.clone(), !self.closed(i));
+    }
+
+    pub fn set_all(&mut self, closed: bool) {
+        self.collapsed = closed;
+        self.overrides.clear();
+    }
+
+    pub fn failed(&self) -> bool {
+        self.read_board && matches!(self.reader.latest(), Some(Err(_)))
+    }
+
+    fn poll(&mut self, ctx: &Context) -> bool {
+        if !self.read_board {
+            return false;
+        }
+        self.reader
+            .poll(ctx, Duration::from_secs(3), jobs::tree_jobs);
+        let Some(result) = self.reader.latest() else {
+            return false;
+        };
+        let jobs = result.as_deref().unwrap_or_default();
+        if jobs == self.jobs {
+            return false;
+        }
+        self.jobs = jobs.to_vec();
+        self.bound
+            .retain(|id, _| jobs.iter().any(|job| &job.id == id));
+        true
+    }
+
+    fn bindings(&mut self, m: &Machine, forest: &Forest) -> HashMap<Key, Declaration> {
+        let Some(host) = m.host else {
+            return HashMap::new();
+        };
+        let mut registered = HashMap::<Key, Option<Declaration>>::new();
+        for j in self.jobs.iter().filter(|j| j.host == host) {
+            let Some(node) = forest
+                .nodes
+                .iter()
+                .find(|n| n.task.pid == j.pid && n.task.name == j.name)
+            else {
+                continue;
+            };
+            let key = node.task.key();
+            if key.1 == 0 || (m.id == Source::Local && key.1 / 1000 > j.started_ms as u64) {
+                continue;
+            }
+            let pinned = self
+                .bound
+                .entry(j.id.clone())
+                .or_insert_with(|| (m.id.clone(), key));
+            if pinned.0 != m.id || pinned.1 != key {
+                continue;
+            }
+            let link = Declaration {
+                launcher: j.launcher.clone(),
+                task_label: Some(j.task.clone()),
+                command_hint: j.command_hint.clone(),
+                ssh_link: j.ssh_link.clone(),
+            };
+            registered
+                .entry(key)
+                .and_modify(|prior| {
+                    if prior.as_ref() != Some(&link) {
+                        *prior = None;
+                    }
+                })
+                .or_insert(Some(link));
+        }
+        registered
+            .into_iter()
+            .filter_map(|(key, tag)| Some((key, tag?)))
+            .collect()
+    }
+
+    pub fn refresh(
+        &mut self,
+        ctx: &Context,
+        machines: &mut [Machine],
+        filter: &Filter,
+        selected: Option<&Source>,
+        frozen: bool,
+        board: Option<&Totals>,
+    ) {
+        let changed = !frozen && self.poll(ctx);
+        let hosts = machines
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                let factor = match board {
+                    Some(totals) if !filter.tasks => totals.share(i, 1.),
+                    _ => m.capacity.map(|c| c / 100.),
+                };
+                (m.id.clone(), factor, m.contributes)
+            })
+            .collect::<Vec<_>>();
+        if !changed && !machines.iter().any(|m| m.dirty) && self.hosts == hosts {
+            return;
+        }
+        self.hosts = hosts;
+        let mut groups = BTreeMap::<Id, Branches>::new();
+        let mut missing = Vec::new();
+        let needle = filter.query.trim().to_lowercase();
+        self.compact = board.is_some();
+        if filter.focus.is_none() && needle != self.query {
+            self.query = needle.clone();
+            self.set_all(false);
+        }
+        for (machine, m) in machines.iter_mut().enumerate() {
+            m.dirty = false;
+            let factor = self.hosts[machine].1;
+            if !filter.tasks && board.is_some() && factor.is_none() {
+                continue;
+            }
+            let Some(forest) = m.forest.as_ref() else {
+                continue;
+            };
+            let jobs = self.bindings(m, forest);
+            if filter.tasks
+                && let Some(host) = m.host
+            {
+                for job in self.jobs.iter().filter(|j| j.host == host) {
+                    if !jobs
+                        .iter()
+                        .any(|(&(pid, _), d)| pid == job.pid && job.launcher == d.launcher)
+                    {
+                        missing.push((job.launcher.clone(), job.task.clone()));
+                    }
+                }
+            }
+            for (origin, forest) in forest.by_launcher(&jobs) {
+                let (title, source) = match &origin {
+                    Origin::Reported(run) => (format!("{}  ·  {}", run.agent, run.session), None),
+                    Origin::Agent((pid, _), name) => (
+                        format!("{name}  ·  {}  ·  PID {pid}", m.title),
+                        Some(m.id.clone()),
+                    ),
+                    Origin::Ssh((pid, _)) => (
+                        format!("SSH  ·  {}  ·  PID {pid}", m.title),
+                        Some(m.id.clone()),
+                    ),
+                };
+                groups
+                    .entry((origin, source))
+                    .or_insert_with(|| Branches {
+                        title,
+                        ..Default::default()
+                    })
+                    .parts
+                    .push(Part {
+                        machine,
+                        forest,
+                        factor,
+                        active: m.contributes,
+                    });
+            }
+        }
+        self.overrides.retain(|id, _| groups.contains_key(id));
+        if filter.tasks {
+            self.items.clear();
+            // A declared participant can be missing before a first scan or
+            // after a disconnect. Keep the measured portion identifiable.
+            for job in &self.jobs {
+                let machine = machines.iter().find(|m| m.host == Some(job.host));
+                if machine.map_or(self.all_hosts, |m| m.forest.is_none()) {
+                    missing.push((job.launcher.clone(), job.task.clone()));
+                }
+            }
+            for (owner, task) in missing {
+                // An empty run is still useful. The task view can explain
+                // why an active board entry has no measured cost yet.
+                groups
+                    .entry((Origin::Reported(owner), None))
+                    .or_default()
+                    .missing
+                    .insert(Some(task));
+            }
+            self.tasks.refresh(groups, machines, &needle, filter.order);
+            return;
+        }
+        let focus = filter.focus.map(|key| {
+            (
+                machines
+                    .iter()
+                    .position(|m| Some(&m.id) == selected)
+                    .unwrap_or(usize::MAX),
+                key,
+            )
+        });
+        self.items = groups
+            .into_iter()
+            .filter_map(|(id, Branches { title, parts, .. })| {
+                if filter.run.as_ref().is_some_and(|selected| *selected != id) {
+                    return None;
+                }
+                let all = needle.is_empty()
+                    || title.to_lowercase().contains(&needle)
+                    || parts
+                        .iter()
+                        .any(|b| machines[b.machine].title.to_lowercase().contains(&needle));
+                let run = Run::join(parts);
+                let usage = Usage::of(&run);
+                let query = if all || (needle == "mixed" && usage.work == Work::Mixed) {
+                    ""
+                } else {
+                    &needle
+                };
+                let visible = run.visible(filter.order, query, focus, |i, k| {
+                    machines[i].folds.is_closed(k)
+                });
+                (!visible.is_empty()).then_some(Group {
+                    id,
+                    title,
+                    run,
+                    visible,
+                    usage,
+                })
+            })
+            .collect();
+        self.items.sort_by(|a, b| {
+            a.usage
+                .compare(&b.usage, filter.order)
+                .then_with(|| a.title.cmp(&b.title))
+        });
+    }
+}
+
+struct Usage {
+    hosts: usize,
+    active: usize,
+    count: usize,
+    cpu: f32,
+    cpu_count: usize,
+    ram: u64,
+    ram_count: usize,
+    partial: bool,
+    work: Work,
+}
+
+impl Usage {
+    fn of(run: &Run) -> Self {
+        let t = run.forest.totals();
+        Self {
+            hosts: run.hosts,
+            active: run.active,
+            partial: run.forest.partial,
+            count: t.count,
+            cpu: t.cpu,
+            cpu_count: t.cpu_count,
+            ram: t.memory,
+            ram_count: t.memory_count,
+            work: t.work,
+        }
+    }
+
+    pub fn compare(&self, other: &Self, order: Order) -> std::cmp::Ordering {
+        match order {
+            Order::Cpu => (other.cpu_count > 0)
+                .cmp(&(self.cpu_count > 0))
+                .then_with(|| other.cpu.total_cmp(&self.cpu)),
+            Order::Memory => (other.ram_count > 0)
+                .cmp(&(self.ram_count > 0))
+                .then_with(|| other.ram.cmp(&self.ram)),
+            Order::Name => std::cmp::Ordering::Equal,
+        }
+    }
+
+    fn value(&self, n: usize, text: String) -> String {
+        if n == 0 {
+            fmt::DASH.into()
+        } else if n < self.count || self.partial {
+            format!("~{text}")
+        } else {
+            text
+        }
+    }
+}
+
+impl Group {
+    pub fn header(&self, ui: &Ui, r: Rect, closed: bool, compact: bool) -> bool {
+        let usage = &self.usage;
+        let p = ui.painter();
+        let res = click(ui, r, ("launcher", &self.id));
+        let tag = match self.id.0 {
+            Origin::Reported(_) if self.run.hop.iter().any(Option::is_some) => "SSH",
+            Origin::Reported(_) => "Reported",
+            Origin::Agent(..) => "Process tree",
+            Origin::Ssh(..) => "Unlinked",
+        };
+        fill(
+            p,
+            r,
+            blend(PANEL, CYAN, if res.hovered() { 0.20 } else { 0.11 }),
+        );
+        hline(p, r.left(), r.bottom() - 1., r.width(), EDGE);
+        let y = r.center().y;
+        let x = r.left() + 16.;
+        if closed {
+            Glyph::ArrowRight.paint(p, pos2(x, y), 11., CYAN);
+        } else {
+            Glyph::Down.paint(p, pos2(x, y), 11., CYAN);
+        }
+        let hosts = usage.hosts;
+        let count = if usage.active < hosts {
+            format!("{}/{} active", usage.active, hosts)
+        } else if hosts == 1 {
+            "1 host".to_owned()
+        } else {
+            format!("{hosts} hosts")
+        };
+        let measures = if compact {
+            let pct = usage.value(usage.cpu_count, fmt::percent(Some(usage.cpu)));
+            right(p, r.right() - 6., y, pct, mono(12.), MINT).left() - 10.
+        } else {
+            let ram = usage.value(usage.ram_count, fmt::sized(usage.ram));
+            let cores = usage.value(usage.cpu_count, format!("{:.2} cores", usage.cpu));
+            let ram_x = r.right() - 13.;
+            let core_x = ram_x - if r.width() < 800. { 113. } else { 143. };
+            right(p, ram_x, y, ram, mono(12.5), BLUE);
+            right(p, core_x, y, cores, mono(12.5), MINT);
+            core_x - 103.
+        };
+        let noun = if usage.count == 1 {
+            "process"
+        } else {
+            "processes"
+        };
+        let info = if compact {
+            if hosts == 1 && usage.active == 1 {
+                String::new()
+            } else {
+                count
+            }
+        } else if r.width() < 800. {
+            format!("{count}  ·  {} {noun}", usage.count)
+        } else {
+            format!("{tag}  ·  {count}  ·  {} {noun}", usage.count)
+        };
+        let mut right_edge = right(p, measures, y, info, mono(12.), MUTED).left() - 9.;
+        if right_edge - x > if compact { 210. } else { 250. } {
+            right_edge = crate::ui::activity::tag(p, right_edge, y, usage.work);
+        }
+        fit(
+            p,
+            rect(x + 15., y - 11., right_edge - x - 15., 22.),
+            &self.title,
+            sans(if compact { 13. } else { 14.5 }),
+            CYAN,
+            false,
+        );
+        let basis = match &self.id.0 {
+            Origin::Reported(_) => "The same agent and session were reported for this run.",
+            Origin::Agent(..) => "This host's descendants share a launcher process.",
+            Origin::Ssh(..) => "No shared session was reported for this SSH branch.",
+        };
+        res.on_hover_text(format!(
+            "{}\n{basis}\nClick to expand or collapse the run",
+            self.title
+        ))
+        .clicked()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::process::activity::Activity;
+    use crate::process::tree::Launcher;
+
+    impl Panel {
+        pub(in crate::ui) fn test_declarations(&mut self, jobs: Vec<TreeJob>) {
+            self.groups.jobs = jobs;
+            self.invalidate();
+        }
+    }
+
+    fn job(i: u8) -> TreeJob {
+        TreeJob {
+            id: format!("job-{i}"),
+            host: [i; 32],
+            pid: 10,
+            name: "claude".into(),
+            started_ms: 10,
+            task: "Load records".into(),
+            command_hint: None,
+            ssh_link: None,
+            launcher: Launcher {
+                agent: "Claude".into(),
+                session: "training-47".into(),
+            },
+        }
+    }
+    fn machine(i: u8, start: u64) -> Machine {
+        let mut m = Machine::new(if i == 0 {
+            Source::Local
+        } else {
+            Source::Peer(i.into())
+        });
+        let tasks=serde_json::from_value::<Vec<Task>>(serde_json::json!([
+            {"name":"claude","pid":10,"ppid":1,"start_ticks":start,"cpu_pct":0,"memory_bytes":50},
+            {"name":"data-loader","pid":11,"ppid":10,"start_ticks":start+100,"cpu_pct":50,"memory_bytes":100}
+        ])).unwrap();
+        m.update(Input {
+            id: m.id.clone(),
+            host: Some([i; 32]),
+            title: "Same label".into(),
+            state: ("LIVE".into(), MINT),
+            capacity: Some(4. * (1. + f32::from(i))),
+            memory: Some(1000),
+            contributes: true,
+            data: Data::Remote(Some(Arc::new(Forest::new(tasks, false)))),
+        });
+        m
+    }
+
+    #[test]
+    fn a_shared_run_counts_each_machine_once_and_rejects_pid_reuse() {
+        let ctx = Context::default();
+        let mut machines = [
+            machine(0, 10_000),
+            machine(1, 30),
+            machine(2, 30),
+            machine(3, 30),
+        ];
+        let mut groups = Groups {
+            jobs: vec![job(0), job(1)],
+            ..Default::default()
+        };
+        let filter = Filter {
+            order: Order::Name,
+            ..Default::default()
+        };
+        groups.refresh(&ctx, &mut machines, &filter, None, false, None);
+        // The two unreported copies with the exact same PID, label, start
+        // and executable must not join the declared run (or each other).
+        assert_eq!(groups.items.len(), 3);
+        let usage = &groups.items[0].usage;
+        assert_eq!(
+            (usage.hosts, usage.count, usage.cpu, usage.ram),
+            (2, 4, 6., 300)
+        );
+        assert_eq!(usage.work, Work::One(Activity::DataLoad));
+        machines[1].contributes = false;
+        let mut board = Totals::default();
+        board.reading.capacity = Some(12.);
+        board.capacities[..2].copy_from_slice(&[4., 8.]);
+        groups.refresh(&ctx, &mut machines, &filter, None, false, Some(&board));
+        let weighted = &groups.items[0].usage;
+        assert_eq!(
+            weighted.value(weighted.cpu_count, format!("{:.1}", weighted.cpu)),
+            "~16.7"
+        );
+        assert_eq!(weighted.ram, 150);
+        machines[1] = machine(1, 35);
+        groups.refresh(&ctx, &mut machines, &filter, None, false, None);
+        assert_eq!(groups.items[0].run.hosts, 1);
+        assert_eq!(groups.items[0].run.machine[0], 0);
+        assert_eq!(groups.items.len(), 4);
+    }
+
+    #[test]
+    fn tasks_distinguish_a_missing_branch_from_a_wholly_unmeasured_run() {
+        let ctx = Context::default();
+        let mut machines = [machine(0, 10_000), machine(1, 30), machine(2, 70)];
+        let mut separate = job(2);
+        separate.launcher.session = "independent".into();
+        let mut groups = Groups {
+            jobs: vec![job(0), job(1), separate],
+            ..Default::default()
+        };
+        let filter = Filter {
+            tasks: true,
+            grouped: true,
+            ..Default::default()
+        };
+        groups.refresh(&ctx, &mut machines, &filter, None, false, None);
+        assert!(
+            groups
+                .tasks
+                .summary()
+                .starts_with("2 tasks  ·  3 hosts  ·  12.00 cores")
+        );
+        assert_eq!(groups.tasks.unavailable, 0);
+        // An old sample is still inspectable in the tree, but contributes
+        // neither CPU nor RAM to the current task.
+        machines[1].contributes = false;
+        groups.refresh(&ctx, &mut machines, &filter, None, false, None);
+        assert!(
+            groups
+                .tasks
+                .summary()
+                .starts_with("2 tasks  ·  2 hosts  ·  ~8.00 cores  ·  ~300")
+        );
+        assert_eq!(groups.tasks.unavailable, 0);
+        machines[0].forest = None;
+        machines[0].dirty = true;
+        groups.refresh(&ctx, &mut machines, &filter, None, false, None);
+        assert!(
+            groups
+                .tasks
+                .summary()
+                .starts_with("1 task  ·  1 host  ·  ~6.00 cores  ·  ~150")
+        );
+        assert_eq!(groups.tasks.unavailable, 1);
+        // No snapshot exists on either host. Keep one warning per run.
+        machines[1].forest = None;
+        machines[1].dirty = true;
+        groups.refresh(&ctx, &mut machines, &filter, None, false, None);
+        assert_eq!(groups.tasks.unavailable, 1);
+        machines[0] = machine(0, 10_000);
+        machines[1] = machine(1, 30);
+        groups.refresh(&ctx, &mut machines, &filter, None, false, None);
+        assert_eq!(groups.tasks.unavailable, 0);
+        assert!(!groups.tasks.summary().contains('~'));
+    }
+
+    #[test]
+    fn ambiguous_wrong_host_wrong_name_and_post_start_declarations_do_not_link() {
+        let mut groups = Groups {
+            jobs: vec![job(0), job(1)],
+            ..Default::default()
+        };
+        let mut other = job(1);
+        other.id.push('x');
+        other.launcher.session = "different".into();
+        groups.jobs.push(other);
+        let mut wrong = job(2);
+        wrong.name = "other".into();
+        groups.jobs.push(wrong);
+        groups.jobs.push(job(4));
+        let mut machines = [
+            machine(0, 11_000),
+            machine(1, 30),
+            machine(2, 30),
+            machine(3, 30),
+        ];
+        groups.refresh(
+            &Context::default(),
+            &mut machines,
+            &Filter::default(),
+            None,
+            false,
+            None,
+        );
+        assert_eq!(groups.items.len(), 4);
+        assert!(
+            groups
+                .items
+                .iter()
+                .all(|g| matches!(g.id.0, Origin::Agent(..)))
+        );
+    }
+}

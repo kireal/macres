@@ -4,7 +4,7 @@ mod table;
 #[cfg(test)]
 mod tests;
 
-use super::{format as fmt, glyph::Glyph, reader::Reader, style::*};
+use super::{detail::action, format as fmt, glyph::Glyph, reader::Reader, style::*, tree};
 use crate::swarm::fleets::{self, Fleets, Snapshot, State, Summary};
 use eframe::egui::*;
 use std::time::Duration;
@@ -14,6 +14,7 @@ pub(super) struct Panel {
     reader: Reader<Fleets>,
     selected: String,
     table: table::Table,
+    pub(super) trees: Option<tree::Panel>,
 }
 
 fn age(at: u64, now: u64) -> String {
@@ -37,6 +38,23 @@ fn color(state: State) -> Color32 {
 }
 
 impl Panel {
+    pub(super) fn tasks() -> Self {
+        Self {
+            trees: Some(tree::Panel::tasks()),
+            ..Default::default()
+        }
+    }
+
+    pub(super) fn with_trees(grouped: bool) -> Self {
+        Self {
+            trees: Some(if grouped {
+                tree::Panel::launchers()
+            } else {
+                tree::Panel::default()
+            }),
+            ..Default::default()
+        }
+    }
     #[cfg(test)]
     pub(super) fn empty_fixture() -> Self {
         Self {
@@ -61,14 +79,6 @@ impl Panel {
     /// Returns true only on explicit navigation back to the personal dashboard.
     pub(super) fn show(&mut self, ui: &mut Ui, r: Rect, y: f32, private: bool) -> bool {
         let p = ui.painter();
-        left(
-            p,
-            r.left() + 138.,
-            y,
-            "Agent reports  ·  Private to this Mac",
-            sans(13.),
-            MUTED,
-        );
         self.reader.refresh_button(ui, r, y);
         ui.ctx().request_repaint_after(Duration::from_secs(1));
         self.update(ui.ctx(), private);
@@ -85,10 +95,89 @@ impl Panel {
         if private || !fleets.contains_key(&self.selected) {
             self.selected = fleets
                 .iter()
-                .max_by_key(|(_, f)| f.observed_ms)
+                .max_by_key(|(_, f)| {
+                    (
+                        self.trees.is_some() && f.workers.iter().any(|w| w.processes.is_some()),
+                        f.observed_ms,
+                    )
+                })
                 .map(|(name, _)| name.clone())
                 .unwrap_or_default();
         }
+        if self.selected != prior {
+            self.table = table::Table::default();
+            if !prior.is_empty() && self.trees.is_some() {
+                self.trees = Some(tree::Panel::default());
+            }
+        }
+        let switch = rect(r.right() - 303., y - 14., 145., 28.);
+        if let Some(fleet) = fleets.get(&self.selected)
+            && let Some(panel) = &mut self.trees
+        {
+            fit(
+                p,
+                rect(
+                    r.left() + 138.,
+                    y - 13.,
+                    switch.left() - r.left() - 150.,
+                    26.,
+                ),
+                &format!(
+                    "{}  ·  {}  ·  Private",
+                    if panel.is_tasks() {
+                        "Tasks"
+                    } else {
+                        "Process trees"
+                    },
+                    self.selected
+                ),
+                sans(14.),
+                INK,
+                false,
+            );
+            let back = action(ui, switch, "Back to fleet", Glyph::List);
+            let inputs = fleet
+                .workers
+                .iter()
+                .map(|w| {
+                    let fresh = fleet.worker_fresh(w, now);
+                    let status = if !fresh {
+                        ("Stale".into(), GOLD)
+                    } else if w.processes.is_none() {
+                        ("No tree reported".into(), MUTED)
+                    } else {
+                        (w.state.label().to_owned(), color(w.state))
+                    };
+                    tree::Input {
+                        id: tree::Source::Worker(w.id.clone()),
+                        host: None,
+                        title: w.label.as_ref().unwrap_or(&w.id).clone(),
+                        state: status,
+                        capacity: w.cpus.map(f32::from),
+                        contributes: fresh && w.state == State::Running,
+                        memory: w.total_ram_bytes,
+                        data: tree::Data::Report(fleet.observed_ms, w.processes.as_deref()),
+                    }
+                })
+                .collect();
+            panel.show(ui, r, inputs, true);
+            if back {
+                self.trees = None;
+            }
+            return false;
+        }
+        left(
+            p,
+            r.left() + 138.,
+            y,
+            if r.width() < 810. {
+                "Private"
+            } else {
+                "Agent reports  ·  Private to this Mac"
+            },
+            sans(13.),
+            MUTED,
+        );
         if selector(ui, side, fleets, now, &mut self.selected) {
             return true;
         }
@@ -96,6 +185,13 @@ impl Panel {
             self.table = table::Table::default();
         }
         if let Some(fleet) = fleets.get(&self.selected) {
+            let tasks = rect(switch.left() - 105., switch.top(), 96., switch.height());
+            if action(ui, tasks, "Tasks", Glyph::Group) {
+                self.trees = Some(tree::Panel::tasks());
+            }
+            if action(ui, switch, "Process trees", Glyph::Tree) {
+                self.trees = Some(tree::Panel::default());
+            }
             let summary = fleet.summary(now);
             let body = overview(ui, main, &self.selected, fleet, &summary, now);
             self.table
@@ -113,9 +209,39 @@ fn mask(data: Fleets) -> Fleets {
         .enumerate()
         .map(|(i, mut f)| {
             f.label = None;
+            let mut sessions = std::collections::HashMap::new();
+            let mut links = std::collections::HashMap::new();
+            let mut labels = std::collections::HashMap::new();
             for (n, w) in f.workers.iter_mut().enumerate() {
                 w.id = format!("Worker {:02}", n + 1);
                 w.label = None;
+                if let Some(tasks) = &mut w.processes {
+                    let parents =
+                        tree::masked_parents(tasks.iter().map(|t| (t.pid, t.ppid, t.start_ticks)));
+                    for (i, t) in tasks.iter_mut().enumerate() {
+                        t.name = format!("Process {:03}", i + 1);
+                        t.pid = i as u32 + 100;
+                        t.ppid = parents[i];
+                        t.start_ticks = 1;
+                        t.command_hint = None;
+                        if let Some(label) = &mut t.task_label {
+                            let next = labels.len() + 1;
+                            let n = *labels.entry(label.clone()).or_insert(next);
+                            *label = format!("Task {n:02}");
+                        }
+                        if let Some(label) = &mut t.ssh_link {
+                            let next = links.len() + 1;
+                            let n = *links.entry(label.clone()).or_insert(next);
+                            *label = format!("link-{n}");
+                        }
+                        if let Some(run) = &mut t.launcher {
+                            let next = sessions.len() + 1;
+                            let n = *sessions.entry(run.clone()).or_insert(next);
+                            run.agent = format!("Agent {n:02}");
+                            run.session = format!("Run {n:02}");
+                        }
+                    }
+                }
             }
             (format!("Fleet {}", i + 1), f)
         })
