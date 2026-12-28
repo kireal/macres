@@ -220,12 +220,14 @@ fn light_desktops_keep_readable_popups_and_exports_ignore_desktop_input() {
     });
     app.raw_input_hook(&ctx, &mut raw);
     assert!(raw.events.is_empty());
-    let _ = ctx.run_ui(raw, |ui| {
+    ctx.run_ui(raw, |ui| {
         assert_eq!(ui.ctx().theme(), Theme::Dark);
         assert_eq!(ui.visuals().window_fill, RAISED);
         assert_eq!(ui.visuals().weak_text_color(), DIM);
         assert!(ui.ctx().pointer_hover_pos().is_none());
-    });
+    })
+    .textures_delta
+    .clear();
 }
 
 #[test]
