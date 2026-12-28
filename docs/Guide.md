@@ -192,7 +192,7 @@ Destinations and labels are in `~/Library/Application Support/MacRes/swarm.json`
 
 Press `⌘B` to ask a question. Try “What happened in the last 30 minutes?”, “Who was writing to disk?”, “RAM change”, “Energy 1h” or “GPU temperature”. Click **Recap**, **I/O bursts**, **Top apps**, a highlighted event or a summary reading for more detail. Type `help` for examples.
 
-In the combined **Swarm** dashboard, try **Last hour**, **CPU jumps**, **4 agents** or type `CPU for Python now`, `Who started Python?`, `disk peak` or `efficiency 7d`. Byte uses live CPU leaders for current process questions, the local agent board for declarations and the SQLite archive for history. [See how Byte interprets the evidence](SwarmAnalytics.md#ask-byte).
+In the combined **Swarm** dashboard, try **Last hour**, **CPU jumps**, **Fit 4 agents** or type `CPU for Python now`, `Who started Python?`, `Who started Python on Studio?`, `disk peak` or `efficiency 7d`. Byte uses live CPU leaders for current process questions, the local agent board for declarations and the SQLite archive for history. [See how Byte interprets the evidence](SwarmAnalytics.md#ask-byte).
 
 On **This Mac**, Byte uses the selected **15 minutes**, **30 minutes** or **1 hour** of local activity. The coverage line shows the observed duration. History begins when you open MacRes. Averages, traffic and energy use elapsed time and exclude pauses and long gaps. **Top apps** counts how long a process led the CPU or GPU readings. That can differ from its total CPU time. A process leading during a spike is a useful place to investigate.
 

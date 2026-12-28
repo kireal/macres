@@ -168,7 +168,7 @@ impl<'a> Request<'a> {
                 {
                     placement.extend([flag.to_owned(), value()?.to_owned()]);
                 }
-                s if matches!(verb, "start" | "renew" | "finish" | "release")
+                s if matches!(verb, "start" | "renew" | "finish")
                     && id.is_none()
                     && s.len() == 32
                     && s.bytes().all(|b| b.is_ascii_hexdigit()) =>
@@ -202,7 +202,7 @@ impl<'a> Request<'a> {
                 "Use start ID --process NAME or start --host NAME with process and job details.",
             ));
         }
-        if matches!(verb, "renew" | "release" | "finish") && id.is_none() {
+        if matches!(verb, "renew" | "finish") && id.is_none() {
             return Err((1, "Provide an active job ID from macres swarm board."));
         }
         if fields
@@ -297,7 +297,7 @@ pub(super) fn command(
 ) -> Option<Result<(i32, String), Failure>> {
     if !matches!(
         args.first()?.as_str(),
-        "resolve" | "reserve" | "board" | "start" | "renew" | "release" | "finish"
+        "resolve" | "reserve" | "board" | "start" | "renew" | "finish"
     ) {
         return None;
     }
@@ -332,6 +332,10 @@ struct Prior {
 }
 
 impl Preflight {
+    pub fn considered(&self, id: i64) -> bool {
+        self.hosts.contains_key(&id)
+    }
+
     pub fn load(
         &self,
         db: &Connection,
@@ -474,7 +478,7 @@ fn run(req: Request<'_>, path: &Path, now: i64) -> Result<(i32, Value), Failure>
             match req.verb {
                 "start" => book.start(id, req.process.ok_or(SYNTAX)?, req.pid),
                 "renew" => book.renew(id),
-                _ => book.release(id),
+                _ => book.finish(id),
             }
             .map_err(|s| (3, s))?
             .ok_or((
@@ -558,7 +562,7 @@ fn resolve(
         out["reason"] = json!(if placement["guest"] == true && wanted.is_some() {
             "A nested guest cannot be a job destination. Choose a non-nested host."
         } else if placement["retry"] == true {
-            "No host passed both recent and live checks. Retry if capacity or membership changed."
+            "A host or its recording session changed during placement. Retry with a fresh snapshot."
         } else if opt.host.is_some() && wanted.is_none() {
             "Unknown current host. Check macres swarm hosts and macres swarm now."
         } else if out["candidates"].as_array().is_none_or(Vec::is_empty) {

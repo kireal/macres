@@ -239,8 +239,9 @@ fn placement(db: &Connection, target: Workload, now: i64, writer: bool) -> Strin
     let mut opt = Options::parse(&["place".into()], now).expect("default placement");
     opt.need = need;
     opt.coverage = 80.;
-    let Ok(data) = super::query(db, &opt, now, writer) else {
-        return "I can’t read recent load to compare hosts.".into();
+    let data = match super::query(db, &opt, now, writer) {
+        Ok(data) => data,
+        Err(message) => return message.into(),
     };
     let [cores, ram, disk] = need;
     let mut needs = format!(

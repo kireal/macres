@@ -4,6 +4,7 @@ use crate::archive::{cli::jobs, local_stamp as stamp};
 use eframe::egui::*;
 use serde_json::Value;
 use std::{
+    fmt::Write,
     sync::mpsc,
     time::{Duration, Instant},
 };
@@ -233,17 +234,22 @@ fn draw_job(ui: &Ui, area: Rect, cols: [f32; 5], j: &Value) {
         .map(|n| format!("  PID {n}"))
         .unwrap_or_default();
     let process = format!("{}{pid}", j["process"].as_str().unwrap_or("—"));
-    let capacity = if ["cores", "ram_gib", "disk_gib"]
-        .iter()
-        .all(|k| j[*k].as_f64() == Some(0.))
-    {
-        "Log only".into()
-    } else {
-        format!(
-            "{} CPU · {} GiB RAM · {} GiB disk",
-            j["cores"], j["ram_gib"], j["disk_gib"]
-        )
-    };
+    let mut capacity = String::new();
+    for (key, unit) in [
+        ("cores", "CPU"),
+        ("ram_gib", "GiB RAM"),
+        ("disk_gib", "GiB disk"),
+    ] {
+        if let Some(amount) = j[key].as_f64().filter(|&n| n > 0.) {
+            if !capacity.is_empty() {
+                capacity.push_str(" · ");
+            }
+            let _ = write!(capacity, "{amount} {unit}");
+        }
+    }
+    if capacity.is_empty() {
+        capacity.push_str("Log only");
+    }
 
     let mut full = String::new();
     let mut cell = |i: usize, line: usize, text: &str, ink, style: FontId| {
@@ -356,6 +362,8 @@ mod tests {
             let mut older = entry.clone();
             older["state"] = json!("unconfirmed");
             older["job"]["agent"] = json!("earlier");
+            older["cores"] = json!(1.5);
+            older["ram_gib"] = json!(2.0);
             tx.send(Ok(vec![older, entry])).unwrap();
             app.agents = Some(Board {
                 pending: Some(rx),
@@ -376,6 +384,7 @@ mod tests {
             assert!(row("cargo  PID 123").bottom() < row("UNCONFIRMED").top());
             assert!(row("Build").bottom() < row("Test the changes").top());
             assert!(row("Log only").bottom() < size.y);
+            assert!(row("1.5 CPU · 2 GiB RAM").bottom() < size.y);
             render(&ctx, &mut app, size, vec![key(Key::Escape)]);
             assert!(app.agents.is_none() && app.dialog.is_none());
         }

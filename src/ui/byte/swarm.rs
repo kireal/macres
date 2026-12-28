@@ -4,7 +4,7 @@ mod history;
 use super::*;
 use crate::swarm::{Reading, aggregate::Totals};
 
-const SHORTCUTS: [&str; 3] = ["Last hour", "CPU jumps", "4 agents"];
+const SHORTCUTS: [&str; 3] = ["Last hour", "CPU jumps", "Fit 4 agents"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Question {
@@ -764,8 +764,14 @@ mod tests {
                     })
                     .unwrap_or_else(|| panic!("Missing {label} at {size:?}"))
             };
-            let buttons = ["Last hour", "CPU jumps", "4 agents"].map(bounds);
-            assert!(buttons.iter().all(|r| area.contains_rect(*r)));
+            let buttons = SHORTCUTS.map(bounds);
+            let inside = area.shrink(14.);
+            assert!(buttons.iter().all(|r| inside.contains_rect(*r)));
+            let button_width = (inside.width() - 10.) / 3.;
+            assert!(
+                buttons.iter().all(|r| r.width() <= button_width - 6.),
+                "{buttons:?}"
+            );
             assert!(
                 buttons
                     .windows(2)
@@ -773,7 +779,7 @@ mod tests {
             );
             let rows = [
                 "Hosts",
-                "4 agents",
+                "Fit 4 agents",
                 "LIVE READINGS",
                 "CPU",
                 "RAM",

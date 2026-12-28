@@ -70,14 +70,11 @@ const TOP: &str = "SELECT name,sum(appearances) AS appearances,max(last_ms) AS l
 const RUNS: &str = "SELECT id AS run,started_ms,heartbeat_ms,ended_ms,version,dropped
     FROM runs WHERE heartbeat_ms>=? AND started_ms<=? ORDER BY started_ms DESC";
 
-fn query(db: &Connection, opt: &Options, now: i64, writer: bool) -> rusqlite::Result<Value> {
+fn query(db: &Connection, opt: &Options, now: i64, writer: bool) -> Result<Value, &'static str> {
     let book = if opt.action == Action::Place
         && let Some(file) = db.path().filter(|s| !s.is_empty())
     {
-        Some(
-            leases::Book::open(Path::new(file), now, false)
-                .map_err(|_| rusqlite::Error::InvalidQuery)?,
-        )
+        Some(leases::Book::open(Path::new(file), now, false)?)
     } else {
         None
     };
@@ -87,11 +84,12 @@ fn query(db: &Connection, opt: &Options, now: i64, writer: bool) -> rusqlite::Re
         && let (Some(db_path), Some(profile)) = (db.path().map(Path::new), location())
         && (db_path == profile || profile.canonicalize().ok().as_deref() == Some(db_path))
     {
-        Some(jobs::Targets::load().map_err(|_| rusqlite::Error::InvalidQuery)?)
+        Some(jobs::Targets::load().map_err(|(_, message)| message)?)
     } else {
         None
     };
     snapshot(db, opt, now, writer, book.as_ref(), saved.as_ref(), None)
+        .map_err(|_| "Cannot query history. Check that the database is readable and retry.")
 }
 
 fn snapshot(
@@ -240,7 +238,10 @@ fn snapshot(
             // coverage needed to place work on a standalone host.
             let mut load = if let Some(cache) = cached {
                 let Some(load) = cache.load(db, id, &entry["latest"])? else {
-                    out["retry"] = true.into();
+                    // Only an eligible host can have changed identity during preflight.
+                    if cache.considered(id) {
+                        out["retry"] = true.into();
+                    }
                     continue;
                 };
                 vec![load]
@@ -424,11 +425,9 @@ pub(super) fn result(args: &[String], path: Option<&Path>, now: i64) -> (i32, St
             );
         }
     };
-    let Ok(data) = query(&db, &opt, now, active(path)) else {
-        return error(
-            3,
-            "Cannot query history. Check that the database is readable and retry.",
-        );
+    let data = match query(&db, &opt, now, active(path)) {
+        Ok(data) => data,
+        Err(message) => return error(3, message),
     };
     let empty = data
         .get("hosts")

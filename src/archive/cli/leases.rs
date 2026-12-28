@@ -435,7 +435,7 @@ impl Book {
         self.change(id, false, |_| {})
     }
 
-    pub(super) fn release(&mut self, id: &str) -> Result<Option<Lease>> {
+    pub(super) fn finish(&mut self, id: &str) -> Result<Option<Lease>> {
         self.change(id, true, |entry| {
             entry.finished_ms = Some(entry.updated_ms);
             entry.expires_ms = entry.updated_ms;
@@ -514,7 +514,15 @@ impl Book {
         if bytes.len() > BYTES {
             return Err(WRITE);
         }
-        let tmp = self.path.with_extension(format!("{}.tmp", random_id()?));
+        // One writer holds the directory lock. Reclaim its fixed staging file
+        // after a crash without scanning or deleting other files in History.
+        let tmp = self.path.with_extension("json.tmp");
+        if let Ok(meta) = tmp.symlink_metadata() {
+            if !private(&meta) || !meta.is_file() || meta.nlink() != 1 {
+                return Err(WRITE);
+            }
+            fs::remove_file(&tmp).map_err(|_| WRITE)?;
+        }
         let mut file = File::options()
             .write(true)
             .create_new(true)
@@ -622,7 +630,7 @@ mod tests {
         let tracked = stale.record(KEY, 1, job(), "python", None).unwrap();
         assert_eq!(tracked.started_ms, Some(tracked.created_ms));
         assert_eq!(stale.holds(&KEY).total, [0.; 3]);
-        let done = stale.release(&tracked.id).unwrap().unwrap();
+        let done = stale.finish(&tracked.id).unwrap().unwrap();
         assert_eq!(done.finished_ms, Some(done.updated_ms));
         assert!(stale.renew(&done.id).unwrap().is_none());
         drop(stale);
@@ -636,10 +644,10 @@ mod tests {
         let id = f.open(0).reserve(KEY, 1, NEED, FREE, job()).unwrap().id;
         let mut late = f.open(TTL + 1_000);
         assert!(late.renew(&id).unwrap().is_none());
-        assert!(late.release(&id).unwrap().unwrap().finished_ms.is_some());
+        assert!(late.finish(&id).unwrap().unwrap().finished_ms.is_some());
         assert_eq!(late.holds(&KEY).total, [0.; 3]);
         assert!(late.renew(&id).unwrap().is_none());
-        assert!(late.release(&id).unwrap().is_none());
+        assert!(late.finish(&id).unwrap().is_none());
     }
 
     #[test]
@@ -681,9 +689,9 @@ mod tests {
             .reserve(KEY, 1, [0., 2., 10.], [Some(30.), Some(60.)], job())
             .unwrap();
         assert_eq!(late.holds(&KEY).available(1, 30., Some(64.)), 0.);
-        late.release(&first.id).unwrap();
+        late.finish(&first.id).unwrap();
         assert_eq!(late.holds(&KEY).available(1, 34., Some(64.)), 32.);
-        late.release(&next.id).unwrap();
+        late.finish(&next.id).unwrap();
         assert_eq!(late.holds(&KEY).available(1, 45., Some(64.)), 45.);
     }
 
@@ -777,6 +785,26 @@ mod tests {
     }
 
     #[test]
+    fn next_write_reclaims_interrupted_staging_but_rejects_links() {
+        let f = Fixture::new();
+        let mut b = f.open(0);
+        let tmp = b.path.with_extension("json.tmp");
+        File::options()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)
+            .unwrap();
+        b.reserve(KEY, 1, NEED, FREE, job()).unwrap();
+        assert!(!tmp.exists());
+        symlink(&b.path, &tmp).unwrap();
+        let original = fs::read(&b.path).unwrap();
+        assert!(b.reserve(KEY, 1, NEED, FREE, job()).is_err());
+        assert_eq!(fs::read(&b.path).unwrap(), original);
+        assert!(tmp.is_symlink());
+    }
+
+    #[test]
     fn full_board_never_evicts_live_claims() {
         let f = Fixture::new();
         let mut b = f.open(0);
@@ -795,7 +823,7 @@ mod tests {
         }
         assert!(b.reserve(KEY, 1, NEED, FREE, job()).is_err());
         let old = b.entries[60].id.clone();
-        b.release(&old).unwrap();
+        b.finish(&old).unwrap();
         b.reserve(KEY, 1, NEED, FREE, job()).unwrap();
         drop(b);
         let reloaded = f.open(0);

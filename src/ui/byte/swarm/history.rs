@@ -341,9 +341,19 @@ fn board_answer(rows: &[serde_json::Value], process: Option<&str>) -> String {
     let mut matches = rows
         .iter()
         .filter(|r| {
-            r["process"]
-                .as_str()
-                .is_some_and(|s| matches_app(s, |name| query == name))
+            let Some(process) = r["process"].as_str() else {
+                return false;
+            };
+            // Match the entire process first. A name may itself contain " on ".
+            matches_app(process, |name| {
+                query == name
+                    || query
+                        .strip_prefix(name)
+                        .and_then(|tail| tail.strip_prefix(" on "))
+                        .is_some_and(|host| {
+                            r["host"].as_str().is_some_and(|h| h.to_lowercase() == host)
+                        })
+            })
         })
         .collect::<Vec<_>>();
     // Finished rows are useful when asking after the fact. Don't let an
@@ -583,7 +593,11 @@ mod tests {
                 "{prompt}"
             );
         }
-        for prompt in ["4 agents", "Where should I run another four agents?"] {
+        for prompt in [
+            "4 agents",
+            "Fit 4 agents",
+            "Where should I run another four agents?",
+        ] {
             assert_eq!(parse(prompt), Some(Request::Place(Workload::Agents(4))));
         }
         for prompt in [
@@ -699,7 +713,13 @@ mod tests {
             "process":"python","host":"Build","state":"finished"});
         assert!(board_answer(std::slice::from_ref(&old), Some("python")).contains("Milo reported"));
         assert_eq!(board_answer(&[old, record.clone()], Some("python")), answer);
-        let duplicate = board_answer(&[record.clone(), record], Some("python"));
+        let mut other = record.clone();
+        other["host"] = json!("Design Studio");
+        other["job"]["agent"] = json!("Kai");
+        let two = [record, other];
+        assert!(board_answer(&two, Some("python on design studio")).contains("Kai reported"));
+        assert!(board_answer(&two, Some("python on missing")).contains("No matching"));
+        let duplicate = board_answer(&two, Some("python"));
         assert!(duplicate.contains("2 matching declarations") && !duplicate.contains("Ada"));
     }
 }

@@ -116,7 +116,7 @@ Explicit `--cores`, `--ram-gib` and `--disk-gib` replace the corresponding prese
 - **Available resources.** `spare_cores`, `available_ram_gib` and `free_disk_gib` reflect live and recent readings after existing holds, before the proposed job. A missing optional resource is null. `place` also includes the raw measurements under `latest`.
 - **Duration check.** Use `--duration` from 1m to 7d. MacRes walks back from the last closed UTC minute across up to 30 days of stored minutes. Non-overlapping intervals stop at the oldest measurement. Only full intervals count. Every minute needs at least 48 observed seconds of CPU and each requested counter. It must meet average spare CPU and minimum available RAM and free disk. An observed failure fails its interval. A gap leaves an otherwise successful interval unknown. Short spikes can still be hidden by a minute average.
 - **Evidence.** A candidate needs at least three assessed intervals and matches in at least 80% of all full intervals, including unknowns in the denominator. `history` reports `matched`, `failed`, `unknown`, `full_windows`, `matched_pct`, `longest_fit_minutes` and `measured_minutes`. With no full interval, `matched_pct` is null. The observed share describes past conditions. It cannot predict or guarantee future capacity. A conservative [ranking score](SwarmAnalytics.md#design-choices-and-references) favors stronger evidence, with current headroom breaking ties.
-- **Result.** Check exit status and `selected`. A match returns `selected.target` and `selected.source`. The source is `local` for this Mac, `ssh` for the configured login or `windows-wsl` for Windows via WSL. A saved login can be an alias or `user@host`. Never interpret the display name as a command. `--private` omits targets. Without a match, exit 2 gives `selected: null`, a reason and any candidate evidence. Possible verdicts include `insufficient_history`, `insufficient_coverage` and `low_fit`. A 20-hour job needs at least 60 hours of evidence before three complete intervals are possible.
+- **Result.** A successful `place` lists matches in `hosts[]`. For `resolve`, check exit status and `selected`. A match returns `selected.target` and `selected.source`. The source is `local` for this Mac, `ssh` for the configured login or `windows-wsl` for Windows via WSL. A saved login can be an alias or `user@host`. Never interpret the display name as a command. `--private` omits targets. Without a match, exit 2 gives `selected: null`, a reason and any candidate evidence. Possible verdicts include `insufficient_history`, `insufficient_coverage` and `low_fit`. A 20-hour job needs at least 60 hours of evidence before three complete intervals are possible.
 
 ### Use the skill across projects
 
@@ -130,7 +130,7 @@ Copy the `macres` skill folder from the matching source release to the location 
 | Claude Code | `~/.claude/skills/macres` |
 | Antigravity CLI (agy) | `~/.gemini/config/skills/macres` |
 
-Start a new session in another project and ask “Use MacRes to read the agent board.” Skills give agents instructions. They do not start monitoring or report every process automatically. Agents must use the same monitoring Mac and user profile to coordinate.
+Start a new session in another project and ask “Use MacRes to read the agent board.” Skills give agents instructions. They do not start monitoring or report every process automatically. Agents must use the same monitoring Mac and user profile to coordinate. Board writes require access to `~/Library/Application Support/MacRes/History`. If a workspace sandbox denies a write, request permission for that command. Do not grant access to the entire home directory.
 
 ### Agent board
 
@@ -145,7 +145,7 @@ macres swarm start --host '#2' --process cargo --pid 4178 \
 macres swarm board --json
 ```
 
-**Claim first if needed.** Use `reserve` with the same resource options as `place`. Add `--duration` to require historical evidence. An earlier resolution is never a hold. MacRes reads past measurements before locking the board, then rechecks the latest reading, connection session, saved destination and other claims under the lock. If a host changed during the check, retry to use a new snapshot.
+**Claim first if needed.** Only reserve if the agent can check in while supervising the job. A single blocking call can outlast the lease. Use `reserve` with the same resource options as `place`. Add `--duration` to require historical evidence. An earlier resolution is never a hold. MacRes reads past measurements before locking the board, then rechecks the latest reading, connection session, saved destination and other claims under the lock. If a host changed during the check, retry to use a new snapshot.
 
 ```sh
 macres swarm reserve --cores 2 --ram-gib 10 --duration 20h \
@@ -174,6 +174,7 @@ macres swarm finish "$JOB" --json
 - **Storage.** The owner-only `History/leases.json` is separate from SQLite and survives **Clear history**. Up to 128 entries are retained. Inactive entries disappear after 24 hours or earlier if space is needed. A later write removes old records from disk. Use `macres swarm board --clear-inactive` to remove all finished and unconfirmed records now while keeping active entries. The board is unencrypted. Other programs under your account can read or modify it.
 - **Sharing.** `board --private` omits personal fields, IDs of jobs, process names, PIDs and host labels. A successful write returns its `job_id` even in private output so the agent can finish it. The browser viewer never receives the agent board.
 
+If the board cannot be read, MacRes refuses to place new work. Check the CLI version and the owner and permissions of the History folder before retrying. Keep `leases.json` intact. Replacing it would lose all active holds, and recorded processes could still be running.
 
 ## Query history
 

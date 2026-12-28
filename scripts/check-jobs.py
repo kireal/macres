@@ -68,7 +68,16 @@ NEED = ["--cores", "2", "--ram-gib", "10", "--duration", "20h"]
 def check(binary, home):
     folder = seed(home)
 
+    def refresh():
+        # Keep the simulated recorder current even on a slow build machine.
+        now = time.time_ns() // 1_000_000
+        with sqlite3.connect(folder / "swarm.sqlite3") as db:
+            db.execute("UPDATE latest SET at_ms=?", (now,))
+            db.execute("UPDATE runs SET heartbeat_ms=?", (now,))
+
     def job(*args, **kwargs):
+        if args[0] in ("place", "resolve", "reserve"):
+            refresh()
         return cli(binary, home, *args, **kwargs)[1]
 
     # A historical snapshot without the recorder lock is never eligible.
@@ -103,9 +112,13 @@ def check(binary, home):
         assert job("board")["jobs"] == []
         assert not (folder / "leases.json").exists()
 
+        denied = job("reserve", "--cores", "1000", "--host", "#1", *DETAILS, expect=(2,))
+        assert denied["selected"] is None and "Retry" not in denied["reason"]
+
         def claim(_):
             return cli(binary, home, "reserve", *NEED, *DETAILS, expect=(0, 2, 3))
 
+        refresh()
         with concurrent.futures.ThreadPoolExecutor(max_workers=12) as workers:
             claims = list(workers.map(claim, range(20)))
         winners = [response for code, response in claims if not code]
@@ -165,9 +178,9 @@ def check(binary, home):
         job("finish", first["job_id"])
         # A corrupt board must never silently free held capacity.
         (folder / "leases.json").write_text("broken")
-        job("reserve", *NEED, *DETAILS, expect=(3,))
-        job("place", "--host", "#1", "--cores", "1", expect=(3,))
-        job("board", expect=(3,))
+        for command in [("place", "--cores", "1"), ("resolve", *NEED),
+                        ("reserve", *NEED, *DETAILS), ("board",)]:
+            assert "agent board" in job(*command, expect=(3,))["error"]
         assert (folder / "leases.json").read_text() == "broken"
 
 
