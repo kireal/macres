@@ -28,6 +28,8 @@ The smoke test verifies the archives, deployment target, linked libraries and co
 
 Build a debug binary with `cargo build --locked`, then run `python3 scripts/demo-fleets.py`. The demo uses a temporary home and submits three simulated fleets through the real CLI. Watch Shard 05 get a new instance ID after an interruption, select **Stale**, then switch to **batch-eval** to see a status-only report. Close the app to stop the feed and remove the temporary profile. No cloud or SSH access is needed.
 
+To try the agent workflow yourself, copy the commands printed by the demo into another terminal one at a time. They preview, add, inspect and forget a fourth fleet called **spot-canary**. Keep the temporary `HOME` prefix on each command so changes appear in the demo window.
+
 Use `python3 scripts/demo-fleets.py --snapshot /tmp/fleets.png` for a still image. Add `--private` to mask identities or `--size 740x480` to check a compact layout. Run `python3 scripts/check-fleets.py target/debug/macres` to test the CLI without a window.
 
 ## Send a change

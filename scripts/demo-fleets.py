@@ -3,6 +3,7 @@ import argparse
 import json
 import math
 from pathlib import Path
+import shlex
 import subprocess
 import tempfile
 import time
@@ -34,6 +35,24 @@ def training(start, now, tick):
     return dict(schema_version=1, label="AWS Spot · Training demo", observed_ms=now, workers=workers)
 
 
+def example(binary, home, now):
+    # Keep both the sample file and every command scoped to this demo.
+    report = Path(home) / "canary.json"
+    report.write_text(json.dumps(dict(
+        schema_version=1, label="Spot canary · Agent example", observed_ms=now,
+        ttl_seconds=3600, workers=[
+            dict(id="i-canary-01", state="running", cpus=4, cpu_pct=60, progress_pct=25),
+            dict(id="i-canary-02", state="pending"),
+        ]), indent=2) + "\n")
+    cli = shlex.join(["env", f"HOME={home}", str(binary), "swarm"])
+    source = shlex.quote(str(report))
+    print("\nAdd a fourth fleet from another terminal while this window is open.")
+    print(f"{cli} sync spot-canary --dry-run < {source}")
+    print(f"{cli} sync spot-canary < {source}")
+    print(f"{cli} show spot-canary")
+    print(f"{cli} forget spot-canary", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", nargs="?", type=Path, default=ROOT / "target/debug/macres")
@@ -59,8 +78,12 @@ def main():
         now = time.time_ns() // 1_000_000
         status = [dict(id=f"worker-{i}", state="running" if i < 4 else "pending")
                   for i in range(1, 6)]
-        sync("batch-eval", dict(schema_version=1, label="Evaluation · Status only",
-                                observed_ms=now - 45_000, workers=status))
+
+        def evaluation(at):
+            sync("batch-eval", dict(schema_version=1, label="Evaluation · Status only",
+                                    observed_ms=at - 45_000, workers=status))
+
+        evaluation(now)
         sync("overnight", dict(schema_version=1, label="Overnight · Last known states",
                                observed_ms=now - 1_200_000, workers=status[:3]))
         first = training(now, now, 0)
@@ -76,6 +99,7 @@ def main():
             subprocess.run(cmd, env=env, check=True, timeout=30)
             return
 
+        example(binary, home, now)
         with subprocess.Popen(cmd, env=env) as app:
             tick = 0
             try:
@@ -84,7 +108,10 @@ def main():
                         app.wait(timeout=4)
                     except subprocess.TimeoutExpired:
                         tick += 1
-                        sync("spot-training", training(now, time.time_ns() // 1_000_000, tick))
+                        at = time.time_ns() // 1_000_000
+                        if tick % 15 == 0:
+                            evaluation(at)
+                        sync("spot-training", training(now, at, tick))
             finally:
                 if app.poll() is None:
                     app.terminate()
