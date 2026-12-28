@@ -118,7 +118,7 @@ impl Fixture {
                     std::thread::current().id(),
                     now_ms()
                 ))
-                .join("fleets.json"),
+                .join("reports.json"),
         )
     }
     fn run(&self, cmd: &str, value: &Value) -> Result<Value, Failure> {
@@ -152,14 +152,14 @@ fn previews_replays_and_forgetting_are_scoped_to_one_fleet() {
     );
     let original = fs::read(&f.0).unwrap();
     assert_eq!(f.run("sync spot", &before).unwrap()["changed"], false);
-    assert_eq!(f.run("sync spot", &next).unwrap_err().0, 3);
+    assert_eq!(f.run("sync spot", &next).unwrap_err(), CONFLICT);
     assert_eq!(fs::read(&f.0).unwrap(), original);
     f.run("sync other", &before).unwrap();
     next["observed_ms"] = json!(NOW + 1);
     let r = f.run("sync spot", &next).unwrap();
     assert_eq!(r["added"], 1);
     assert_eq!(r["removed"], 1);
-    assert_eq!(f.run("sync spot", &before).unwrap_err().0, 3);
+    assert_eq!(f.run("sync spot", &before).unwrap_err(), CONFLICT);
     for cmd in [
         "show spot --private",
         "list --private",
@@ -203,4 +203,23 @@ fn damaged_or_linked_reports_are_never_overwritten() {
     assert_eq!(f.run("sync spot", &data).unwrap_err().0, 3);
     assert!(f.0.is_symlink());
     assert_eq!(fs::read(&link).unwrap(), b"invalid");
+}
+
+#[test]
+fn public_directories_and_files_are_rejected_without_replacement() {
+    let f = Fixture::new();
+    let data = report(json!([]));
+    f.run("sync spot", &data).unwrap();
+    let dir = f.0.parent().unwrap();
+    let original = fs::read(&f.0).unwrap();
+    for (path, mode) in [(dir, 0o700), (f.0.as_path(), 0o600)] {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode | 0o044)).unwrap();
+        assert_eq!(f.run("show spot", &Value::Null).unwrap_err(), (3, INVALID));
+        assert_eq!(
+            f.run("forget spot", &Value::Null).unwrap_err(),
+            (3, INVALID)
+        );
+        assert_eq!(fs::read(&f.0).unwrap(), original);
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
 }

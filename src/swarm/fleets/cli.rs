@@ -13,6 +13,11 @@ use std::{
 
 type Failure = (i32, &'static str);
 const SYNTAX: Failure = (1, "Check the fleet command. Run macres swarm --help.");
+const BUSY: Failure = (3, "Fleet reports are busy. Retry.");
+const CONFLICT: Failure = (
+    3,
+    "A report at the same or a later time already exists. Check macres swarm show before retrying.",
+);
 
 struct Request<'a> {
     action: &'a str,
@@ -104,7 +109,8 @@ impl<'a> Request<'a> {
                 Err(e) if self.action == "forget" && e.kind() == io::ErrorKind::NotFound => {
                     return Ok((None, Fleets::new()));
                 }
-                Err(_) => return Err((3, "Cannot lock fleet reports. Retry.")),
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Err(BUSY),
+                Err(_) => return Err((3, WRITE)),
             }
         }
         Ok((guard, read(path).map_err(|e| (3, e))?))
@@ -145,10 +151,7 @@ impl<'a> Request<'a> {
         if let Some(snapshot) = &next {
             if let Some(prior) = old {
                 if snapshot != prior && snapshot.observed_ms <= prior.observed_ms {
-                    return Err((
-                        3,
-                        "A report at the same or a later time already exists. Check macres swarm show before retrying.",
-                    ));
+                    return Err(CONFLICT);
                 }
             } else if fleets.len() >= MAX_FLEETS {
                 return Err((
@@ -315,10 +318,20 @@ pub fn command(args: &[String]) -> Option<(i32, String)> {
     });
     Some(match result {
         Ok(text) => (0, text),
-        Err((code, error)) if args.iter().any(|a| a == "--json") => (
-            code,
-            json!({"schema_version":1,"exit_code":code,"error":error}).to_string(),
-        ),
+        Err(failure @ (code, error)) if args.iter().any(|a| a == "--json") => {
+            let reason = match failure {
+                CONFLICT => "conflict",
+                BUSY => "busy",
+                (1, _) => "invalid_input",
+                (2, _) => "not_found",
+                _ => "storage",
+            };
+            (
+                code,
+                json!({"schema_version":1,"exit_code":code,"reason":reason,"error":error})
+                    .to_string(),
+            )
+        }
         Err((code, error)) => (code, error.into()),
     })
 }

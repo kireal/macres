@@ -79,15 +79,16 @@ impl Panel {
         let area = r.with_min_y(r.top() + 10.);
         let side = area.with_max_x(area.left() + (area.width() * 0.198).clamp(180., 235.));
         let main = area.with_min_x(side.right() + 19.);
-        if !fleets.contains_key(&self.selected) {
+        let prior = self.selected.clone();
+        // A private PNG has no user selection. An inserted name can renumber
+        // its masked keys, so always show the newest observation on export.
+        if private || !fleets.contains_key(&self.selected) {
             self.selected = fleets
                 .iter()
                 .max_by_key(|(_, f)| f.observed_ms)
                 .map(|(name, _)| name.clone())
                 .unwrap_or_default();
-            self.table = table::Table::default();
         }
-        let prior = self.selected.clone();
         if selector(ui, side, fleets, now, &mut self.selected) {
             return true;
         }

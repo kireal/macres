@@ -18,8 +18,9 @@ const MAX_FLEETS: usize = 8;
 const INPUT_LIMIT: usize = 64 * 1024;
 const STORE_LIMIT: usize = MAX_FLEETS * INPUT_LIMIT;
 const CLOCK_SKEW_MS: u64 = 30_000;
-const INVALID: &str = "Cannot read private fleet reports. Check fleets.json and its permissions.";
-const WRITE: &str = "Cannot save fleet reports. Check the MacRes folder permissions.";
+const INVALID: &str =
+    "Cannot read private fleet reports. Check Fleets/reports.json and its permissions.";
+const WRITE: &str = "Cannot save fleet reports. Check the Fleets folder permissions.";
 
 pub fn now_ms() -> u64 {
     SystemTime::now()
@@ -226,14 +227,20 @@ struct Saved {
 }
 
 fn path() -> Result<PathBuf, &'static str> {
-    Ok(crate::support_dir()
-        .map_err(|_| INVALID)?
-        .join("fleets.json"))
+    let root = crate::support_dir().map_err(|_| INVALID)?;
+    if root.is_symlink() {
+        return Err(INVALID);
+    }
+    // A fleet refresh can flush to disk while the user is editing a host.
+    // Give it its own directory lock, independent of settings and History.
+    Ok(root.join("Fleets/reports.json"))
 }
 
 fn read(path: &Path) -> Result<Fleets, &'static str> {
-    if path.parent().is_none_or(Path::is_symlink) {
-        return Err(INVALID);
+    match path.parent().ok_or(INVALID)?.symlink_metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Fleets::new()),
+        Ok(m) if m.is_dir() && agent_data::private(&m) => {}
+        _ => return Err(INVALID),
     }
     let Some(bytes) = agent_data::read(path, STORE_LIMIT).map_err(|_| INVALID)? else {
         return Ok(Fleets::new());

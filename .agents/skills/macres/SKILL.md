@@ -43,7 +43,7 @@ For a separate group such as an AWS Spot run, verify `macres swarm --help` inclu
 ```
 
 3. Preview `macres swarm sync spot-training --dry-run --json < snapshot.json`. Check `added`, `removed` and `would_change`. Apply the same input without `--dry-run`. Verify `macres swarm show spot-training --json` and direct the user to **Swarm → Fleets**.
-4. Publish on successful polls. Skip incomplete or failed polls. Omitted workers disappear. Only send an empty roster for a confirmed empty fleet. An identical retry is safe. On conflict, reread the latest report before continuing.
+4. Publish on successful polls. Skip incomplete or failed polls. Omitted workers disappear. Only send an empty roster for a confirmed empty fleet. An identical retry is safe. On exit 3, check `reason`. Retry `busy`, reread on `conflict` and stop on a `storage` error.
 5. When monitoring is no longer needed, stop publishing and use `macres swarm forget spot-training --dry-run` before forgetting the local report. This leaves the instances alone.
 
 Use `pending`, `running`, `done` (job completed), `failed`, `interrupted`, `terminated` (instance ended) or `unknown`. Include worker `observed_ms` for older rows. Omit unknown or outdated metrics. Memory needs both `used_ram_bytes` and `total_ram_bytes` for utilization. Never refresh a cached reading by changing its timestamp. Choose `ttl_seconds` longer than the reporting interval (default 300). Check `fresh`, `fresh_running` and `contributors`. Stale or missing reports do not prove termination. Use `--private` to hide identities in output.

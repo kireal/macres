@@ -103,3 +103,34 @@ fn removal_or_first_open_shows_how_to_submit_a_report() {
     render(&ctx, &mut app, size, vec![key(Key::Escape)]);
     assert!(app.dialog.is_none() && app.fleets.is_none());
 }
+
+#[test]
+fn refresh_preserves_the_selected_fleet_and_handles_renumbered_private_exports() {
+    let size = vec2(960., 630.);
+    for private in [false, true] {
+        let (ctx, mut app) = fixture();
+        app.dialog = Some(Dialog::Fleets);
+        app.private = private;
+        let reports = samples();
+        let view = |data| Reader::fixture(if private { mask(data) } else { data });
+        app.fleets = Some(Panel {
+            reader: view(reports.clone()),
+            ..Panel::default()
+        });
+        render(&ctx, &mut app, size, vec![]);
+        let selected = |app: &crate::ui::App| app.fleets.as_ref().unwrap().selected.clone();
+        assert_eq!(selected(&app), if private { "Fleet 3" } else { "spot" });
+        if !private {
+            click_label(&ctx, &mut app, size, "night");
+        }
+        let mut next = reports.clone();
+        next.insert("aaa".to_owned(), reports["batch"].clone());
+        app.fleets.as_mut().unwrap().reader = view(next.clone());
+        render(&ctx, &mut app, size, vec![]);
+        assert_eq!(selected(&app), if private { "Fleet 4" } else { "night" });
+        next.remove("night");
+        app.fleets.as_mut().unwrap().reader = view(next);
+        render(&ctx, &mut app, size, vec![]);
+        assert_eq!(selected(&app), if private { "Fleet 3" } else { "spot" });
+    }
+}

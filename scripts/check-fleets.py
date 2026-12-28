@@ -1,6 +1,8 @@
 """Check local fleet sync, conflict handling and isolation in a disposable profile."""
 from concurrent.futures import ThreadPoolExecutor
+import fcntl
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -10,7 +12,7 @@ import time
 
 def check(binary, home):
     folder = home / "Library/Application Support/MacRes"
-    saved = folder / "fleets.json"
+    saved = folder / "Fleets/reports.json"
 
     def call(*args, body=None, codes=(0,)):
         result = subprocess.run([binary, "swarm", *args, "--json"],
@@ -39,8 +41,22 @@ def check(binary, home):
     assert not folder.exists()
 
     call("add", "example.invalid", "--label", "Personal")
+    # Publishing cannot hold the lock used for personal host/settings edits.
+    fd = os.open(folder, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        assert call("sync", "spot", body=body)["added"] == 3
+    finally:
+        os.close(fd)
+    assert saved.parent.stat().st_mode & 0o777 == 0o700
+    fd = os.open(saved.parent, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        call("add", "second.invalid", "--label", "Other")
+        assert call("sync", "spot", body=body, codes=(3,))["reason"] == "busy"
+    finally:
+        os.close(fd)
     hosts = (folder / "swarm.json").read_bytes()
-    assert call("sync", "spot", body=body)["added"] == 3
     initial = saved.read_bytes()
     assert saved.stat().st_mode & 0o777 == 0o600
     assert not call("sync", "spot", body=dict(body, workers=body["workers"][::-1]))["changed"]
@@ -69,7 +85,7 @@ def check(binary, home):
         assert all(pool.map(create, range(7)))
     assert len(call("list")["fleets"]) == 8
     call("sync", "extra", body=body, codes=(1,))
-    call("sync", "spot", body=body, codes=(3,))
+    assert call("sync", "spot", body=body, codes=(3,))["reason"] == "conflict"
     assert call("show", "spot")["fleet"]["workers"][0]["id"] in ("i-a", "i-b")
     assert call("sync", "spot", body=dict(body, observed_ms=now + 2, workers=[]))["removed"] == 1
     assert call("show", "spot")["fleet"]["workers"] == []
@@ -78,7 +94,8 @@ def check(binary, home):
     call("show", "spot", codes=(2,))
     assert len(call("list")["fleets"]) == 7
     assert (folder / "swarm.json").read_bytes() == hosts
-    assert {p.name for p in folder.iterdir()} == {"swarm.json", "fleets.json"}
+    assert {p.name for p in folder.iterdir()} == {"swarm.json", "Fleets"}
+    assert list(saved.parent.iterdir()) == [saved]
     assert call("board")["jobs"] == []
     call("now", codes=(3,))
     assert not (folder / "History").exists()
