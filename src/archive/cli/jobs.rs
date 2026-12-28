@@ -2,12 +2,15 @@
 //! These commands never run jobs, initiate SSH or alter measurements.
 use super::{
     Connection, Options, Path, Value, active, json,
-    leases::{Book, Job, Lease, valid_label},
+    leases::{Book, Job, Lease},
     location,
     output::stamp,
     snapshot, store, utc,
 };
-use crate::swarm::config::{self, Source};
+use crate::{
+    agent_data::valid_label,
+    swarm::config::{self, Source},
+};
 use std::{collections::HashMap, fmt::Write as _};
 
 mod duration;

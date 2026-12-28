@@ -300,7 +300,11 @@ fn app_picker_changes_the_track_and_keeps_a_frozen_cursor() {
 #[test]
 fn history_toolbar_buttons_fit_next_to_search_and_open_the_intended_sheet() {
     for size in [vec2(960., 630.), vec2(1300., 720.), vec2(1760., 930.)] {
-        for (label, dialog) in [("Report", Dialog::Report), ("Agents", Dialog::Agents)] {
+        for (label, dialog) in [
+            ("Fleets", Dialog::Fleets),
+            ("Report", Dialog::Report),
+            ("Agents", Dialog::Agents),
+        ] {
             let (ctx, mut app) = fixture();
             app.table.pane = crate::ui::Pane::Swarm;
             app.byte.enabled = true;
@@ -312,6 +316,7 @@ fn history_toolbar_buttons_fit_next_to_search_and_open_the_intended_sheet() {
                     .unwrap_or_else(|| panic!("Missing {name} at {size:?}"))
                     .1
             };
+            assert!(bounds("Fleets").right() < bounds("Agents").left());
             assert!(bounds("Agents").right() < bounds("Report").left());
             assert!(bounds("Report").right() < bounds("Add Host").left());
             // Switch via an egui pointer release. The fixture has no
@@ -332,6 +337,8 @@ fn history_toolbar_buttons_fit_next_to_search_and_open_the_intended_sheet() {
             // Seed the destination before the frame that opens the modal.
             if label == "Report" {
                 app.report = loaded(sample(4, 60, 1));
+            } else if label == "Fleets" {
+                app.fleets = Some(crate::ui::fleets::Panel::empty_fixture());
             } else {
                 app.agents = Some(crate::ui::agents::Board::empty_fixture());
             }

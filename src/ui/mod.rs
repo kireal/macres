@@ -4,10 +4,12 @@ mod chart;
 mod containers;
 mod dashboard;
 mod detail;
+mod fleets;
 mod format;
 mod glyph;
 mod menu;
 mod preferences;
+mod reader;
 mod report;
 use preferences::Preferences;
 mod settings;
@@ -55,6 +57,7 @@ enum Dialog {
     Swarm,
     Report,
     Agents,
+    Fleets,
     Recording,
     Viewer,
     Mac(usize),
@@ -113,6 +116,7 @@ pub struct App {
     swarm: swarm::View,
     report: report::State,
     agents: Option<agents::Board>,
+    fleets: Option<fleets::Panel>,
     containers: containers::View,
     container_feed: crate::containers::Monitor,
     byte: byte::Byte,
@@ -170,6 +174,7 @@ impl App {
             "history" => Some(Dialog::Recording),
             "report" => Some(Dialog::Report),
             "agents" => Some(Dialog::Agents),
+            "fleets" => Some(Dialog::Fleets),
             "viewer" => Some(Dialog::Viewer),
             "byte" | "patterns" if options.size[0] < 1300.0 => Some(Dialog::Guide),
             name => Instrument::ALL
@@ -240,6 +245,7 @@ impl App {
             table,
             report: report::State::default(),
             agents: None,
+            fleets: None,
             swarm: {
                 let mut view = swarm::View::new(options.snapshot.is_none());
                 view.sink = recorder.sink.clone();
@@ -928,6 +934,10 @@ impl App {
         // the initial read here so the PNG never contains a loading screen.
         let ready = match self.dialog {
             Some(Dialog::Report) => self.report.snapshot_ready(ctx, self.private),
+            Some(Dialog::Fleets) => self
+                .fleets
+                .get_or_insert_default()
+                .snapshot_ready(ctx, self.private),
             Some(Dialog::Agents) => self
                 .agents
                 .get_or_insert_default()
@@ -1097,9 +1107,13 @@ impl eframe::App for App {
         self.keyboard(&ctx);
         self.transition = self.transition(&ctx);
         fill(ui.painter(), r, BASE);
-        // Explicit report exports contain only the requested archive or
-        // board. Do not include the live process table behind the sheet.
-        if self.capture.is_some() && matches!(self.dialog, Some(Dialog::Report | Dialog::Agents)) {
+        // Export only the requested sheet. Keep the live process table out of the PNG.
+        if self.capture.is_some()
+            && matches!(
+                self.dialog,
+                Some(Dialog::Report | Dialog::Agents | Dialog::Fleets)
+            )
+        {
             self.dialogs(&ctx);
             return;
         }
@@ -1176,6 +1190,7 @@ impl eframe::App for App {
                     swarm::Action::Manage => self.dialog = Some(Dialog::Swarm),
                     swarm::Action::Report => self.dialog = Some(Dialog::Report),
                     swarm::Action::Agents => self.dialog = Some(Dialog::Agents),
+                    swarm::Action::Fleets => self.dialog = Some(Dialog::Fleets),
                     swarm::Action::Inspect(idx) => self.dialog = Some(Dialog::Mac(idx)),
                     swarm::Action::None => (),
                 }
@@ -1194,6 +1209,9 @@ impl eframe::App for App {
         self.dialogs(&ctx);
         if self.dialog != Some(Dialog::Report) {
             self.report.dismiss();
+        }
+        if self.dialog != Some(Dialog::Fleets) {
+            self.fleets = None;
         }
         if self.dialog != Some(Dialog::Agents) {
             self.agents = None;

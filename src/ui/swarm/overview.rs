@@ -21,7 +21,7 @@ pub(super) struct Board {
     at: Option<Instant>,
     changed: Option<Instant>,
     pub(super) ranked: Vec<Ranked>,
-    pub(super) ranked_hosts: u16,
+    pub(super) ranked_hosts: u32,
 }
 
 impl Board {
@@ -101,7 +101,7 @@ impl Board {
             let lists: Vec<_> = peers.iter().map(|peer| peer.watch.processes()).collect();
             let mut all = vec![self.local_top.as_slice()];
             all.extend(lists.iter().map(|list| list.as_deref().unwrap_or_default()));
-            self.ranked_hosts = all.iter().enumerate().fold(0u16, |mask, (i, entries)| {
+            self.ranked_hosts = all.iter().enumerate().fold(0u32, |mask, (i, entries)| {
                 if entries.is_empty() {
                     mask
                 } else {
@@ -122,7 +122,7 @@ impl View {
             .map_or("This Mac", |peer| peer.watch.host.name())
     }
 
-    pub(super) fn contributors(&self, mask: u16) -> String {
+    pub(super) fn contributors(&self, mask: u32) -> String {
         // Coverage bits keep original slot numbers, including holes for
         // excluded guests and hosts disconnected earlier in the list.
         (0..=self.peers.len())
@@ -488,9 +488,9 @@ impl View {
 }
 
 impl View {
-    pub(in crate::ui) fn byte_revision(&self, private: bool) -> (u64, bool, bool, u16) {
+    pub(in crate::ui) fn byte_revision(&self, private: bool) -> (u64, bool, bool, u32) {
         let now = Instant::now();
-        let valid = self.peers.iter().enumerate().fold(1u16, |mask, (i, peer)| {
+        let valid = self.peers.iter().enumerate().fold(1u32, |mask, (i, peer)| {
             if !peer.watch.nested && peer.data(now, self.paused).is_some() {
                 mask | (1 << (i + 1))
             } else {
@@ -500,7 +500,7 @@ impl View {
         (self.board.revision, self.paused, private, valid)
     }
 
-    pub(super) fn fresh_totals(&self, valid: u16) -> Totals {
+    pub(super) fn fresh_totals(&self, valid: u32) -> Totals {
         // A pause or disconnect may precede the next aggregate frame. Never
         // revive a delayed host from the dashboard’s frozen totals.
         if self.board.totals.coverage.active & !valid == 0 {
@@ -525,7 +525,7 @@ impl View {
         let mut sum = None;
         let mut hosts = 0;
         let mut account = |host, tasks: &[TopProcess]| {
-            if totals.coverage.cpu & (1u16 << host) == 0 || tasks.is_empty() {
+            if totals.coverage.cpu & (1u32 << host) == 0 || tasks.is_empty() {
                 return;
             }
             hosts += 1;

@@ -471,7 +471,8 @@ pub fn command() -> Option<i32> {
     let values = args
         .map(|a| a.to_string_lossy().into_owned())
         .collect::<Vec<_>>();
-    let (code, text) = crate::swarm::config::cli::command(&values)
+    let (code, text) = crate::swarm::fleets::cli::command(&values)
+        .or_else(|| crate::swarm::config::cli::command(&values))
         .unwrap_or_else(|| result(&values, location().as_deref(), utc()));
     if code > 0 && !values.iter().any(|a| a == "--json") {
         let _ = writeln!(std::io::stderr(), "{text}");

@@ -49,9 +49,10 @@ def seed(home):
     return folder
 
 
-def cli(binary, home, *args, expect=(0,)):
+def cli(binary, home, *args, expect=(0,), body=None):
     proc = subprocess.run([binary, "swarm", *args, "--json"], check=False,
                           env={"HOME": str(home), "PATH": "/usr/bin:/bin"},
+                          input=json.dumps(body) if body is not None else "",
                           text=True, capture_output=True, timeout=15)
     assert proc.returncode in expect, (args, proc.returncode, proc.stdout, proc.stderr)
     result = json.loads(proc.stdout)
@@ -79,6 +80,14 @@ def check(binary, home):
         if args[0] in ("place", "resolve", "reserve"):
             refresh()
         return cli(binary, home, *args, **kwargs)[1]
+
+    # A reported worker with the same label and ample capacity cannot
+    # change the saved destination, candidate list or available headroom.
+    job("sync", "spot", body=dict(schema_version=1, observed_ms=time.time_ns() // 1_000_000,
+                                  workers=[dict(id="i-demo", label="Bench", state="running",
+                                                cpus=128, cpu_pct=0, used_ram_bytes=0,
+                                                total_ram_bytes=512 << 30)]))
+    assert job("show", "spot")["fleet"]["fresh_running"] == 1
 
     # A historical snapshot without the recorder lock is never eligible.
     assert job("resolve", *NEED, expect=(2,))["selected"] is None

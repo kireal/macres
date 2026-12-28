@@ -52,7 +52,7 @@ pub(in crate::ui) struct Host {
     pub reading: Reading,
 }
 pub(in crate::ui) struct Snapshot {
-    pub revision: (u64, bool, bool, u16),
+    pub revision: (u64, bool, bool, u32),
     pub at: Option<Instant>,
     pub continuity: u64,
     pub totals: Totals,

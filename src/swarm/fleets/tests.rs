@@ -1,0 +1,206 @@
+use super::*;
+use std::os::unix::fs::{PermissionsExt, symlink};
+
+const NOW: u64 = 1_800_000_000_000;
+
+fn report(workers: Value) -> Value {
+    json!({"schema_version":1,"observed_ms":NOW,"label":"Night shift","workers":workers})
+}
+
+fn submit(body: &Value) -> Result<Snapshot, Failure> {
+    decode(body.to_string().as_bytes(), || NOW)
+}
+
+#[test]
+fn totals_include_only_fresh_running_measurements_and_keep_coverage() {
+    let mut f = submit(&report(json!([
+        {"id":"w-1","state":"running","cpus":2,"cpu_pct":100,"used_ram_bytes":2,"total_ram_bytes":8},
+        {"id":"w-2","state":"running","cpus":6,"cpu_pct":0,"used_ram_bytes":0,"total_ram_bytes":16},
+        {"id":"w-3","state":"running","cpu_pct":98},
+        {"id":"w-4","state":"running","cpus":20,"total_ram_bytes":128},
+        {"id":"w-5","state":"done","cpus":32,"cpu_pct":100},
+        {"id":"w-6","state":"running","observed_ms":NOW-300000,"cpus":40,"cpu_pct":50},
+        {"id":"w-7","state":"interrupted","cpus":40,"cpu_pct":80}
+    ]))).unwrap();
+    let s = f.summary(NOW);
+    assert_eq!(s.states[&State::Running], 5);
+    assert_eq!(s.stale, 1);
+    assert_eq!(s.totals.reading.cpu, Some(25.));
+    assert_eq!(s.totals.reading.capacity, Some(8.));
+    assert_eq!(s.totals.reading.memory, Some([2, 24]));
+    assert_eq!(s.totals.coverage.active.count_ones(), 4);
+    assert_eq!(s.totals.coverage.cpu.count_ones(), 2);
+    assert_eq!(s.totals.coverage.memory.count_ones(), 2);
+    assert_eq!(f.summary(NOW + 300000).totals.reading, Reading::default());
+    assert_eq!(f.summary(NOW + 300000).stale, 7);
+    f.workers.clear();
+    assert_eq!(f.summary(NOW).totals.reading, Reading::default());
+}
+
+#[test]
+fn full_coverage_includes_slots_above_the_ssh_limit() {
+    for n in [20, 32, 33] {
+        let body = report(
+            (0..n)
+                .map(|i| json!({"id":i.to_string(),"state":"running","cpu_pct":i,"cpus":1}))
+                .collect(),
+        );
+        let f = submit(&body);
+        if n > 32 {
+            assert!(f.is_err());
+        } else {
+            let totals = f.unwrap().summary(NOW).totals;
+            assert_eq!(totals.coverage.cpu.count_ones(), n);
+            assert_eq!(totals.reading.cpu, Some((n - 1) as f32 / 2.));
+        }
+    }
+}
+
+#[test]
+fn malformed_or_unbounded_reports_are_rejected_as_one_unit() {
+    let w = json!({"id":"worker-a","state":"running"});
+    let valid = report(json!([w]));
+    for (key, value) in [
+        ("id", json!("")),
+        ("id", json!("bad/name")),
+        ("label", json!("a\u{202e}b")),
+        ("state", json!("typo")),
+        ("progress_pct", json!(101)),
+        ("cpu_pct", json!(-1)),
+        ("cpus", json!(0)),
+        ("used_ram_bytes", json!(100)),
+        ("total_ram_bytes", json!(0)),
+        ("observed_ms", json!(NOW + 1)),
+        ("address", json!("host")),
+    ] {
+        let mut body = valid.clone();
+        body["workers"][0][key] = value;
+        assert!(submit(&body).is_err(), "{key}");
+    }
+    for (key, value) in [
+        ("observed_ms", json!(NOW / 1000)),
+        ("observed_ms", json!(NOW + 30001)),
+        ("schema_version", json!(2)),
+        ("token", json!("secret")),
+        ("ttl_seconds", json!(0)),
+        ("label", json!("a\nb")),
+        ("workers", json!([w, w])),
+    ] {
+        let mut body = valid.clone();
+        body[key] = value;
+        assert!(submit(&body).is_err(), "{key}");
+    }
+    assert!(decode(vec![b' '; INPUT_LIMIT + 1].as_slice(), || NOW).is_err());
+    for text in [
+        "sync",
+        "sync personal",
+        "sync ../x",
+        "sync x y",
+        "sync --bad",
+        "list x",
+        "show x --dry-run",
+        "forget --all",
+        "forget x --force",
+    ] {
+        let args: Vec<_> = text.split_whitespace().map(str::to_owned).collect();
+        assert!(Request::parse(&args).is_err(), "{text}");
+    }
+}
+
+struct Fixture(PathBuf);
+impl Fixture {
+    fn new() -> Self {
+        Self(
+            std::env::temp_dir()
+                .join(format!(
+                    "mr-fleets-{}-{:?}-{}",
+                    std::process::id(),
+                    std::thread::current().id(),
+                    now_ms()
+                ))
+                .join("fleets.json"),
+        )
+    }
+    fn run(&self, cmd: &str, value: &Value) -> Result<Value, Failure> {
+        let args: Vec<_> = cmd.split_whitespace().map(str::to_owned).collect();
+        Request::parse(&args)?.run(&self.0, value.to_string().as_bytes(), || NOW)
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(self.0.parent().unwrap());
+    }
+}
+
+#[test]
+fn previews_replays_and_forgetting_are_scoped_to_one_fleet() {
+    let f = Fixture::new();
+    let before = report(json!([{"id":"one","label":"Shard","state":"pending"}]));
+    let mut next = report(json!([{"id":"two","label":"Shard","state":"running"}]));
+    let no = &Value::Null;
+    let preview = f.run("sync spot --dry-run", &before).unwrap();
+    assert_eq!(preview["would_change"], true);
+    assert_eq!(preview["changed"], false);
+    assert_eq!(f.run("list", no).unwrap()["fleets"], json!([]));
+    assert_eq!(f.run("forget spot", no).unwrap()["changed"], false);
+    assert!(!f.0.parent().unwrap().exists());
+    let saved = f.run("sync spot", &before).unwrap();
+    assert_eq!(saved["fleet"], preview["fleet"]);
+    assert_eq!(
+        fs::metadata(&f.0).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let original = fs::read(&f.0).unwrap();
+    assert_eq!(f.run("sync spot", &before).unwrap()["changed"], false);
+    assert_eq!(f.run("sync spot", &next).unwrap_err().0, 3);
+    assert_eq!(fs::read(&f.0).unwrap(), original);
+    f.run("sync other", &before).unwrap();
+    next["observed_ms"] = json!(NOW + 1);
+    let r = f.run("sync spot", &next).unwrap();
+    assert_eq!(r["added"], 1);
+    assert_eq!(r["removed"], 1);
+    assert_eq!(f.run("sync spot", &before).unwrap_err().0, 3);
+    for cmd in [
+        "show spot --private",
+        "list --private",
+        "sync spot --private",
+    ] {
+        let r = f.run(cmd, &next).unwrap();
+        for text in [human(&r), r.to_string()] {
+            for value in ["Night shift", "Shard", "two", "spot", "other"] {
+                assert!(!text.contains(value), "{text}");
+            }
+        }
+    }
+    assert_eq!(
+        f.run("forget spot --dry-run", no).unwrap()["would_change"],
+        true
+    );
+    assert_eq!(
+        f.run("show spot", no).unwrap()["fleet"]["workers"][0]["id"],
+        "two"
+    );
+    assert_eq!(f.run("forget spot", no).unwrap()["changed"], true);
+    assert_eq!(f.run("forget spot", no).unwrap()["changed"], false);
+    assert_eq!(f.run("show spot", no).unwrap_err().0, 2);
+    assert_eq!(
+        f.run("show other", no).unwrap()["fleet"]["workers"][0]["id"],
+        "one"
+    );
+}
+
+#[test]
+fn damaged_or_linked_reports_are_never_overwritten() {
+    let f = Fixture::new();
+    let data = report(json!([]));
+    f.run("sync spot", &data).unwrap();
+    fs::write(&f.0, b"invalid").unwrap();
+    assert_eq!(f.run("sync spot", &data).unwrap_err().0, 3);
+    assert_eq!(fs::read(&f.0).unwrap(), b"invalid");
+    let link = f.0.with_extension("original");
+    fs::rename(&f.0, &link).unwrap();
+    symlink(&link, &f.0).unwrap();
+    assert_eq!(f.run("sync spot", &data).unwrap_err().0, 3);
+    assert!(f.0.is_symlink());
+    assert_eq!(fs::read(&link).unwrap(), b"invalid");
+}

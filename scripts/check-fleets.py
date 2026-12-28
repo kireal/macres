@@ -1,0 +1,90 @@
+"""Check local fleet sync, conflict handling and isolation in a disposable profile."""
+from concurrent.futures import ThreadPoolExecutor
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+
+def check(binary, home):
+    folder = home / "Library/Application Support/MacRes"
+    saved = folder / "fleets.json"
+
+    def call(*args, body=None, codes=(0,)):
+        result = subprocess.run([binary, "swarm", *args, "--json"],
+                                env={"HOME": str(home), "PATH": "/usr/bin:/bin"},
+                                input=json.dumps(body) if body is not None else "",
+                                capture_output=True, text=True, timeout=15)
+        assert result.returncode in codes, (args, result.stdout, result.stderr)
+        reply = json.loads(result.stdout)
+        assert reply["schema_version"] == 1
+        assert reply.get("exit_code", 0) == result.returncode
+        return reply
+
+    now = time.time_ns() // 1_000_000
+    body = dict(schema_version=1, label="Private fleet", observed_ms=now, workers=[
+        dict(id="i-first", state="running", label="Private worker", cpus=8, cpu_pct=75),
+        dict(id="i-old", state="running", observed_ms=now - 600_000, cpus=32, cpu_pct=10),
+        dict(id="i-wait", state="pending")])
+    assert not call("list")["fleets"]
+    assert not call("forget", "spot")["changed"]
+    preview = call("sync", "spot", "--dry-run", body=body)
+    assert preview["would_change"] and not preview["changed"]
+    for invalid in [dict(body, address="unused"), dict(body, workers=body["workers"] * 2)]:
+        error = call("sync", "spot", body=invalid, codes=(1,))
+        assert "Private" not in str(error)
+    call("sync", "personal", body=body, codes=(1,))
+    assert not folder.exists()
+
+    call("add", "example.invalid", "--label", "Personal")
+    hosts = (folder / "swarm.json").read_bytes()
+    assert call("sync", "spot", body=body)["added"] == 3
+    initial = saved.read_bytes()
+    assert saved.stat().st_mode & 0o777 == 0o600
+    assert not call("sync", "spot", body=dict(body, workers=body["workers"][::-1]))["changed"]
+    assert saved.read_bytes() == initial
+    summary = call("list")["fleets"][0]
+    assert summary["states"] == {"running": 2, "pending": 1}
+    assert summary["fresh_running"] == summary["stale_workers"] == 1
+    assert summary["cpu_pct"] == 75 and summary["used_ram_bytes"] is None
+    redacted = call("show", "spot", "--private")["fleet"]
+    for item in [redacted, *redacted["workers"]]:
+        assert not {"id", "name", "label"}.intersection(item)
+    assert all(s not in str(redacted) for s in ("i-first", "spot", "Private"))
+
+    # A simultaneous, conflicting edit must never silently win by file order.
+    def replace(worker):
+        change = dict(body, observed_ms=now + 1, workers=[dict(id=worker, state="running")])
+        return call("sync", "spot", body=change, codes=(0, 3))
+
+    with ThreadPoolExecutor(max_workers=7) as pool:
+        edits = list(pool.map(replace, ["i-a", "i-b"]))
+        assert sorted(r.get("exit_code", 0) for r in edits) == [0, 3]
+        # Concurrent updates to different names must all survive.
+        def create(i):
+            return call("sync", f"job-{i}", body=body)["changed"]
+
+        assert all(pool.map(create, range(7)))
+    assert len(call("list")["fleets"]) == 8
+    call("sync", "extra", body=body, codes=(1,))
+    call("sync", "spot", body=body, codes=(3,))
+    assert call("show", "spot")["fleet"]["workers"][0]["id"] in ("i-a", "i-b")
+    assert call("sync", "spot", body=dict(body, observed_ms=now + 2, workers=[]))["removed"] == 1
+    assert call("show", "spot")["fleet"]["workers"] == []
+    assert call("forget", "spot", "--dry-run")["would_change"]
+    assert call("forget", "spot")["changed"]
+    call("show", "spot", codes=(2,))
+    assert len(call("list")["fleets"]) == 7
+    assert (folder / "swarm.json").read_bytes() == hosts
+    assert {p.name for p in folder.iterdir()} == {"swarm.json", "fleets.json"}
+    assert call("board")["jobs"] == []
+    call("now", codes=(3,))
+    assert not (folder / "History").exists()
+    print("Verified fleet sync, privacy, concurrent writers and personal host isolation.")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as tmp:
+        check(Path(sys.argv[1]).resolve(), Path(tmp))

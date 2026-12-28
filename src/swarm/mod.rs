@@ -3,6 +3,7 @@
 pub mod aggregate;
 pub mod config;
 pub(crate) mod containers;
+pub mod fleets;
 #[cfg(test)]
 mod linux_tests;
 mod protocol;

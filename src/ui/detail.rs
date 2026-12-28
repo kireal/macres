@@ -90,6 +90,7 @@ impl App {
                 VIOLET,
             ),
             Dialog::Swarm => (vec2(700., 530.).min(dims), "SWARM", Glyph::Swarm, VIOLET),
+            Dialog::Fleets => (vec2(1220., 748.).min(dims), "FLEETS", Glyph::Swarm, VIOLET),
             Dialog::Agents => (
                 vec2(1040., 636.).min(dims),
                 "AGENT BOARD",
@@ -181,6 +182,16 @@ impl App {
                     Dialog::Swarm => {
                         if self.swarm.editor(ui, content, self.schedule.paused) {
                             self.table.pane = Pane::Swarm;
+                            ui.close();
+                        }
+                    }
+                    Dialog::Fleets => {
+                        if self
+                            .fleets
+                            .get_or_insert_default()
+                            .show(ui, content, y, self.private)
+                        {
+                            self.set_dashboard(true);
                             ui.close();
                         }
                     }

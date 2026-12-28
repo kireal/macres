@@ -1,11 +1,13 @@
 //! Agent claims are separate from the telemetry database. Hold the History
 //! directory lock across placement and commit, never the recorder's lock.
-use crate::config_lock::ConfigLock;
+use crate::{
+    agent_data::{self, private, valid_label},
+    config_lock::ConfigLock,
+};
 use serde::{Deserialize, Serialize};
 use std::{
-    fs::{self, File},
-    io::{ErrorKind, Read, Write},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    fs::File,
+    io::{ErrorKind, Read},
     path::{Path, PathBuf},
 };
 
@@ -27,14 +29,6 @@ pub(super) struct Job {
     pub why: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_minutes: Option<usize>,
-}
-
-pub(super) fn valid_label(s: &str) -> bool {
-    !s.trim().is_empty()
-        && s.chars().count() <= 120
-        && !s.chars().any(|c| {
-            c.is_control() || matches!(c, '\u{061c}' | '\u{200b}' | '\u{200e}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
-        })
 }
 
 // macOS monotonic time spans sleep. A clock change must never extend the TTL.
@@ -158,36 +152,11 @@ fn random_id() -> Result<String> {
     Ok(format!("{:032x}", u128::from_be_bytes(bytes)))
 }
 
-fn private(meta: &fs::Metadata) -> bool {
-    // SAFETY: geteuid takes no arguments and returns a scalar.
-    meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o077 == 0
-}
-
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Saved<T> {
     version: u8,
     entries: Vec<([u8; 32], i64, T)>,
-}
-
-fn read(path: &Path) -> Result<Option<Vec<u8>>> {
-    let file = match File::options()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-    {
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-        other => other.map_err(|_| INVALID)?,
-    };
-    let meta = file.metadata().map_err(|_| INVALID)?;
-    if !private(&meta) || !meta.is_file() || meta.nlink() != 1 || meta.len() > BYTES as u64 {
-        return Err(INVALID);
-    }
-    let mut bytes = Vec::new();
-    file.take(BYTES as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| INVALID)?;
-    Ok(Some(bytes))
 }
 
 fn decode(bytes: &[u8], now: i64, current: i64, current_boot: Option<&str>) -> Result<Vec<Lease>> {
@@ -296,7 +265,7 @@ impl Book {
             .map_err(|_| "Cannot lock the agent board. Retry.")?;
         // Use the time after acquiring the lock. Waiting cannot renew a
         // claim that expired in the meantime.
-        let bytes = read(&path)?;
+        let bytes = agent_data::read(&path, BYTES).map_err(|_| INVALID)?;
         let (now_ms, tick) = clock()?;
         if !(0..=i64::MAX - TTL).contains(&now_ms) {
             return Err(INVALID);
@@ -514,30 +483,7 @@ impl Book {
         if bytes.len() > BYTES {
             return Err(WRITE);
         }
-        // One writer holds the directory lock. Reclaim its fixed staging file
-        // after a crash without scanning or deleting other files in History.
-        let tmp = self.path.with_extension("json.tmp");
-        if let Ok(meta) = tmp.symlink_metadata() {
-            if !private(&meta) || !meta.is_file() || meta.nlink() != 1 {
-                return Err(WRITE);
-            }
-            fs::remove_file(&tmp).map_err(|_| WRITE)?;
-        }
-        let mut file = File::options()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&tmp)
-            .map_err(|_| WRITE)?;
-        if file
-            .write_all(&bytes)
-            .and_then(|_| file.sync_all())
-            .and_then(|_| fs::rename(&tmp, &self.path))
-            .is_err()
-        {
-            let _ = fs::remove_file(tmp);
-            return Err(WRITE);
-        }
+        agent_data::replace(&self.path, &bytes).map_err(|_| WRITE)?;
         self.entries = next;
         Ok(())
     }
@@ -546,7 +492,10 @@ impl Book {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt, symlink};
+    use std::{
+        fs,
+        os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt, symlink},
+    };
 
     const NOW: i64 = 200 * DAY;
     const KEY: [u8; 32] = [42; 32];

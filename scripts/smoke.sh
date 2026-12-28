@@ -65,6 +65,7 @@ test ! -e "home/Library/Application Support/MacRes/History"
 cli swarm board --json | python3 -c 'import json,sys; assert json.load(sys.stdin)["jobs"] == []'
 test ! -e "home/Library/Application Support/MacRes/History"
 python3 "$project_root/scripts/check-jobs.py" "$bin"
+python3 "$project_root/scripts/check-fleets.py" "$bin"
 cli settings --help > settings.txt
 grep -q 'macres settings configure' settings.txt
 rc=0
@@ -138,9 +139,11 @@ test_view swarm --size 1100x768 --still
 test_view swarm-overview --size 740x480 --still
 test_view report --size 740x480 --counters-only --still
 test_view agents --size 1100x720 --counters-only --still
+test_view fleets --size 740x480 --counters-only --still
 test_view history --size 1080x720 --still
 test_view viewer --size 1080x720 --still
 test ! -e "home/Library/Application Support/MacRes/IPC"
 test ! -e "home/Library/Application Support/MacRes/History"
 test ! -e "home/Library/Application Support/MacRes/preferences.ini"
 test ! -e "home/Library/Application Support/MacRes/swarm.json"
+test ! -e "home/Library/Application Support/MacRes/fleets.json"

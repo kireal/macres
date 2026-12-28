@@ -323,7 +323,12 @@ impl View {
             *expanded = !*expanded;
         }
         let manage = rect(enlarge.left() - 40., y - 15., 32., 30.);
-        let add = rect(manage.left() - 113., y - 15., 105., 30.);
+        // Preserve the tabs, labels and a usable search field at snap widths.
+        let before = |next: Rect, wide: f32, compact: f32| {
+            let w = if r.width() >= 1070. { wide } else { compact };
+            rect(next.left() - w - 8., y - 15., w, 30.)
+        };
+        let add = before(manage, 105., 76.);
         if button(
             ui,
             manage,
@@ -342,7 +347,7 @@ impl View {
             self.edit(None);
             return Action::Manage;
         }
-        let report = rect(add.left() - 99., y - 15., 91., 30.);
+        let report = before(add, 91., 64.);
         if pill(
             ui,
             report,
@@ -353,7 +358,7 @@ impl View {
         ) {
             return Action::Report;
         }
-        let agents = rect(report.left() - 98., y - 15., 90., 30.);
+        let agents = before(report, 90., 64.);
         if pill(
             ui,
             agents,
@@ -364,10 +369,21 @@ impl View {
         ) {
             return Action::Agents;
         }
+        let fleets = before(agents, 85., 59.);
+        if pill(
+            ui,
+            fleets,
+            "Fleets",
+            Glyph::Swarm,
+            GOLD,
+            "Monitor separate fleets reported by agents on this Mac",
+        ) {
+            return Action::Fleets;
+        }
         let width = (r.width() * 0.22)
             .clamp(195., 310.)
-            .min(agents.left() - tabs_end - 20.);
-        self.filter_bar(ui, rect(agents.left() - width - 9., y - 15., width, 30.));
+            .min(fleets.left() - tabs_end - 20.);
+        self.filter_bar(ui, rect(fleets.left() - width - 9., y - 15., width, 30.));
         Action::None
     }
 

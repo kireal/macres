@@ -2,12 +2,17 @@ use super::analysis::Profile;
 use super::{DAY, MINUTE, analysis};
 
 pub(super) const USAGE: &str = "\
-MacRes · Swarm hosts and local history
+MacRes · Swarm hosts, fleets and local history
 
   macres swarm hosts [--json]
   macres swarm add TARGET [--label NAME] [--source auto|windows-wsl] [--dry-run] [--json]
   macres swarm containers TARGET --state on|off [--source auto|windows-wsl] [--dry-run] [--json]
   macres swarm remove TARGET [--source auto|windows-wsl] [--dry-run] [--json]
+
+  macres swarm list [--json]
+  macres swarm sync NAME [--dry-run] [--json] < snapshot.json
+  macres swarm show NAME [--json]
+  macres swarm forget NAME [--dry-run] [--json]
 
   macres swarm [load] [--since 15m] [--host NAME] [--json]
   macres swarm now [--json]
@@ -27,6 +32,15 @@ MacRes · Swarm hosts and local history
   macres swarm report [--since 7d] [--until YYYY-MM-DD] [--by minute|hour|day] [--json]
   macres swarm runs [--since 7d] [--json]
   macres swarm sessions [--since 7d] [--host NAME] [--json]
+
+List, sync, show and forget manage monitor-only fleets in Swarm → Fleets.
+Sync replaces one named fleet from stdin. Forget removes its local report.
+Use a lowercase name with digits or hyphens. Supply the full roster each time.
+Send schema_version 1, observed_ms (Unix ms) and workers with id and state.
+States: pending, running, done, failed, interrupted, terminated, unknown.
+Optional: label, ttl_seconds (default 300). Workers may include observed_ms,
+label, progress_pct, cpus, cpu_pct, used_ram_bytes and total_ram_bytes.
+No fleet command contacts a provider or changes personal hosts or placement.
 
 Add and remove change saved SSH targets. Running MacRes picks up changes
 when monitoring. Remove keeps recorded history. Use --dry-run to preview.

@@ -29,6 +29,7 @@ pub(super) enum Action {
     Manage,
     Report,
     Agents,
+    Fleets,
     Inspect(usize),
     Pane(Pane),
 }
@@ -68,15 +69,13 @@ fn pill(ui: &Ui, r: Rect, label: &str, glyph: Glyph, color: Color32, hint: &str)
             RAISED
         },
     );
-    glyph.paint(p, pos2(r.left() + 18., r.center().y), 17., color);
-    left(
-        p,
-        r.left() + 34.,
-        r.center().y,
-        label,
-        sans(13.),
-        if hot { BRIGHT } else { INK },
-    );
+    let fg = if hot { BRIGHT } else { INK };
+    if r.width() < 80. {
+        center(p, r.center().x, r.center().y, label, sans(13.), fg);
+    } else {
+        glyph.paint(p, pos2(r.left() + 18., r.center().y), 17., color);
+        left(p, r.left() + 34., r.center().y, label, sans(13.), fg);
+    }
     res.on_hover_text(hint).clicked()
 }
 

@@ -398,6 +398,7 @@ mod tests {
             Dialog::Recording,
             Dialog::Report,
             Dialog::Agents,
+            Dialog::Fleets,
             Dialog::Guide,
         ] {
             app.dialog = Some(d);
