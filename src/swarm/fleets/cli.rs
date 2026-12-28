@@ -14,6 +14,10 @@ use std::{
 type Failure = (i32, &'static str);
 const SYNTAX: Failure = (1, "Check the fleet command. Run macres swarm --help.");
 const BUSY: Failure = (3, "Fleet reports are busy. Retry.");
+const LIMIT: Failure = (
+    1,
+    "MacRes can monitor up to eight reported fleets. Forget a finished fleet first.",
+);
 const CONFLICT: Failure = (
     3,
     "A report at the same or a later time already exists. Check macres swarm show before retrying.",
@@ -154,10 +158,7 @@ impl<'a> Request<'a> {
                     return Err(CONFLICT);
                 }
             } else if fleets.len() >= MAX_FLEETS {
-                return Err((
-                    1,
-                    "MacRes can monitor up to eight reported fleets. Forget a finished fleet first.",
-                ));
+                return Err(LIMIT);
             }
             out["fleet"] = self.report(name, snapshot, now, false);
         }
@@ -322,6 +323,7 @@ pub fn command(args: &[String]) -> Option<(i32, String)> {
             let reason = match failure {
                 CONFLICT => "conflict",
                 BUSY => "busy",
+                LIMIT => "limit",
                 (1, _) => "invalid_input",
                 (2, _) => "not_found",
                 _ => "storage",

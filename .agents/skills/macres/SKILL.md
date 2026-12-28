@@ -32,7 +32,7 @@ A direct start holds no capacity. Save the returned `job_id` privately as `JOB`.
 
 For a separate group such as an AWS Spot run, verify `macres swarm --help` includes `swarm sync`. Use the launcher's existing, authorized status feed. Publish on the monitoring Mac. Keep the personal SSH host list, job board and placement separate. Fleet monitoring requires no SSH, cloud credentials or new listener.
 
-1. Check `macres swarm list --json`. Choose a unique lowercase name for this run, with digits or hyphens as needed. Use one publisher per name. Reuse it only for that run.
+1. Check `macres swarm list --json`. Choose a unique lowercase name for this run, with digits or hyphens as needed. Use one publisher per name. Reuse it only for that run. MacRes holds eight fleets of up to 32 workers. If full, report the limit and preserve other runs.
 2. Send the complete roster as JSON on stdin. Replace these example times with the launcher's actual observation times in Unix milliseconds. Use the instance ID as `id` and give a replacement a new ID. Keep labels short and free of sensitive data.
 
 ```json

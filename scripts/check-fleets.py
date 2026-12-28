@@ -84,7 +84,7 @@ def check(binary, home):
 
         assert all(pool.map(create, range(7)))
     assert len(call("list")["fleets"]) == 8
-    call("sync", "extra", body=body, codes=(1,))
+    assert call("sync", "extra", body=body, codes=(1,))["reason"] == "limit"
     assert call("sync", "spot", body=body, codes=(3,))["reason"] == "conflict"
     assert call("show", "spot")["fleet"]["workers"][0]["id"] in ("i-a", "i-b")
     assert call("sync", "spot", body=dict(body, observed_ms=now + 2, workers=[]))["removed"] == 1
