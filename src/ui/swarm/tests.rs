@@ -906,6 +906,25 @@ fn viewer_identity_follows_the_actual_peer_across_duplicate_labels_and_reorderin
 }
 
 #[test]
+fn compact_swarm_card_switches_directly_between_trees_and_tasks() {
+    let (ctx, mut app) = fixture();
+    app.private = true;
+    app.set_dashboard(true);
+    let size = vec2(960., 630.);
+    render(&ctx, &mut app, size, vec![]);
+    render(&ctx, &mut app, size, vec![key(Key::G)]);
+    assert!(app.card_tree.as_ref().unwrap().is_tasks());
+    click_label(&ctx, &mut app, size, "Tree");
+    let out = render(&ctx, &mut app, size, vec![]);
+    let bounds = |label: &str| labels(&out).find(|(s, _)| *s == label).unwrap().1;
+    assert!(bounds("TREES").right() < bounds("Tasks").left());
+    click_label(&ctx, &mut app, size, "Tasks");
+    assert!(app.card_tree.as_ref().unwrap().is_tasks());
+    click_label(&ctx, &mut app, size, "List");
+    assert!(app.card_tree.is_none());
+}
+
+#[test]
 fn personal_dashboard_toggles_in_place_and_requests_only_visible_tree_sources() {
     let (ctx, mut app) = fixture();
     app.private = true;
@@ -938,15 +957,8 @@ fn personal_dashboard_toggles_in_place_and_requests_only_visible_tree_sources() 
         .record_intervals([(history_time(), Some(reading(10.)))].into());
     click_label(&ctx, &mut app, size, "Groups");
     let out = render(&ctx, &mut app, size, vec![]);
-    for expected in [
-        "CPU",
-        "NETWORK",
-        "DISK I/O",
-        "PROCESS TREES",
-        "claude",
-        "python3",
-        "Lab",
-    ] {
+    assert!(labels(&out).any(|(s, _)| matches!(s, "PROCESS TREES" | "TREES")));
+    for expected in ["CPU", "NETWORK", "DISK I/O", "claude", "python3", "Lab"] {
         assert!(
             labels(&out).any(|(s, _)| s == expected),
             "missing {expected}"
@@ -1152,6 +1164,7 @@ fn a_task_opens_host_costs_before_showing_any_processes() {
     let out = draw(&mut app);
     for text in [
         "Back to tasks",
+        "Full run including the launcher and its other tasks",
         "Linked",
         "claude",
         "ssh",
@@ -1160,6 +1173,12 @@ fn a_task_opens_host_costs_before_showing_any_processes() {
     ] {
         assert!(has(&out, text), "missing {text}");
     }
+    assert!(!has(&out, "Tasks") && !has(&out, "By launcher"));
+    click_label(&ctx, &mut app, size, "python3");
+    let out = draw(&mut app);
+    assert!(has(&out, "Back to run  ·  PID 402"));
+    render(&ctx, &mut app, size, vec![key(Key::Escape)]);
+    assert!(has(&draw(&mut app), "Back to tasks"));
     click_label(&ctx, &mut app, size, "Back to tasks");
     let out = draw(&mut app);
     assert!(has(&out, "12.00") && !has(&out, "python3"));

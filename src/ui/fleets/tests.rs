@@ -197,6 +197,53 @@ fn launcher_sheet_keeps_host_identity_and_redacts_process_and_session_fields() {
 }
 
 #[test]
+fn task_headers_reorder_live_work_without_closing_the_machine_breakdown() {
+    let mut data = samples();
+    let spot = data.get_mut("spot").unwrap();
+    let readings = [
+        ("Validate", 75, 1000),
+        ("Load", 25, 3000),
+        ("Compile", 10, 2000),
+    ];
+    for (w, (task, cpu, ram)) in spot.workers.iter_mut().zip(readings) {
+        w.observed_ms = None;
+        w.state = State::Running;
+        w.cpus = Some(4);
+        w.processes = Some(
+            serde_json::from_value(json!([{
+                "name":"python3","pid":1,"ppid":0,"start_ticks":21,
+                "cpu_pct":cpu,"memory_bytes":ram,
+                "launcher":{"agent":"Claude","session":"pipeline"},
+                "task":task
+            }]))
+            .unwrap(),
+        );
+    }
+    let (ctx, mut app) = fixture();
+    let size = vec2(1260., 790.);
+    app.dialog = Some(Dialog::Fleets);
+    app.fleets = Some(Panel {
+        reader: Reader::fixture(data),
+        ..Panel::tasks()
+    });
+    click_label(&ctx, &mut app, size, "Validate");
+    for (column, order) in [
+        ("RAM", ["Load", "Compile", "Validate"]),
+        ("Task", ["Compile", "Load", "Validate"]),
+        ("CPU cores", ["Validate", "Load", "Compile"]),
+    ] {
+        click_label(&ctx, &mut app, size, column);
+        let out = render(&ctx, &mut app, size, vec![]);
+        let pos = |text: &str| labels(&out).find(|(s, _)| *s == text).unwrap().1.top();
+        assert!(
+            pos(order[0]) < pos(order[1]) && pos(order[1]) < pos(order[2]),
+            "{column}"
+        );
+        assert!(labels(&out).any(|(s, _)| s == "Tree"));
+    }
+}
+
+#[test]
 fn compare_runs_then_follow_a_gpu_task_and_return_to_the_same_search() {
     let mut data = samples();
     let spot = data.get_mut("spot").unwrap();

@@ -262,6 +262,9 @@ impl Panel {
         self.invalidate();
     }
     pub(super) fn focus_search(&mut self) {
+        if self.filter.run.is_some() && self.filter.focus.is_some() {
+            self.back();
+        }
         self.back();
         self.focus_search = true;
         self.invalidate();

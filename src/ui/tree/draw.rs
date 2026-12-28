@@ -112,21 +112,25 @@ impl Panel {
         };
         let small = bar.width() < 810.;
         let narrow = inline && bar.width() < 505.;
+        let in_run = self.filter.run.is_some();
+        let was_tasks = self.filter.tasks;
         let freeze = slot(if small { 32. } else { 104. });
         let collapse =
             (!narrow && !self.filter.tasks).then(|| slot(if small { 32. } else { 120. }));
         let expand = (!narrow && !self.filter.tasks).then(|| slot(if small { 32. } else { 108. }));
-        let group = if self.filter.tasks {
+        let group = if was_tasks || in_run {
             Rect::NOTHING
         } else {
             slot(if small { 65. } else { 125. })
         };
-        let preset = if self.filter.tasks {
+        let preset = if was_tasks || in_run {
             Rect::NOTHING
         } else {
             slot(if small { 62. } else { 117. })
         };
-        let tasks = if self.filter.tasks {
+        let tasks = if in_run {
+            Rect::NOTHING
+        } else if was_tasks {
             slot(if small { 65. } else { 140. })
         } else {
             slot(if small { 55. } else { 86. })
@@ -137,12 +141,12 @@ impl Panel {
             ui.memory_mut(|m| m.request_focus(id));
         }
         let focused = ui.memory(|m| m.has_focus(id));
-        field(&p, search, if focused { MINT } else { EDGE }, INSET);
         let x = search.left() + 18.;
-        if self.filter.run.is_some() && self.filter.focus.is_none() {
+        if in_run && self.filter.focus.is_none() {
+            let back = search.with_max_x(search.left() + 143.);
             if swarm::pill(
                 ui,
-                search,
+                back,
                 "Back to tasks",
                 Glyph::ArrowLeft,
                 MINT,
@@ -150,6 +154,18 @@ impl Panel {
             ) {
                 self.back();
             }
+            fit(
+                &p,
+                search.with_min_x(back.right() + 14.),
+                if search.width() < 490. {
+                    "Full run including launcher"
+                } else {
+                    "Full run including the launcher and its other tasks"
+                },
+                sans(13.5),
+                MUTED,
+                false,
+            );
         } else if let Some((pid, _)) = self.filter.focus {
             let res = click(ui, search, "clear-focus");
             let color = if res.hovered() { BRIGHT } else { MINT };
@@ -164,6 +180,8 @@ impl Panel {
                 "Back".to_owned()
             } else if search.width() < 242. {
                 format!("Back  ·  PID {pid}")
+            } else if in_run {
+                format!("Back to run  ·  PID {pid}")
             } else if self.previous.as_ref().is_some_and(|v| v.filter.grouped) {
                 format!("Back to groups  ·  PID {pid}")
             } else {
@@ -184,6 +202,7 @@ impl Panel {
                 self.back();
             }
         } else {
+            field(&p, search, if focused { MINT } else { EDGE }, INSET);
             Glyph::Search.paint(&p, pos2(x, y), 14., if focused { MINT } else { MUTED });
             let area = search.shrink2(vec2(30., 4.));
             let hint = if area.width() < 80. {
@@ -228,7 +247,6 @@ impl Panel {
                 }
             }
         }
-        let was_tasks = self.filter.tasks;
         let (label, icon, hint) = if was_tasks {
             (
                 if small { "Trees" } else { "Process trees" },
@@ -238,10 +256,10 @@ impl Panel {
         } else {
             ("Tasks", Glyph::Group, "Show CPU and RAM by task")
         };
-        if swarm::pill(ui, tasks, label, icon, CYAN, hint) {
+        if !in_run && swarm::pill(ui, tasks, label, icon, CYAN, hint) {
             self.set_tasks(!was_tasks);
         }
-        if !was_tasks {
+        if !was_tasks && !in_run {
             let agents = click(ui, preset, "agent-tools");
             let active = self.filter.agents;
             field(
@@ -278,14 +296,14 @@ impl Panel {
                     if active { CYAN } else { INK },
                 );
             }
-            if agents.on_hover_text("Find executable names such as claude, codex and agent, with their parents and children. In-process agents have no separate PID.").clicked() {
-            self.previous = None;
-            self.filter.agents = !active;
-            self.filter.grouped = false;
-            self.filter.focus = None;
-            self.filter.run = None;
-            self.filter.query.clear();
-        }
+            let hint = "Show Claude, Codex and other agent tools with their parents and children. In-process agents have no separate PID.";
+            if agents.on_hover_text(hint).clicked() {
+                self.previous = None;
+                self.filter.agents = !active;
+                self.filter.grouped = false;
+                self.filter.focus = None;
+                self.filter.query.clear();
+            }
             let res = click(ui, group, "by-launcher");
             let grouped = self.filter.grouped;
             field(
@@ -322,9 +340,12 @@ impl Panel {
                     if grouped { VIOLET } else { INK },
                 );
             }
-            if res.on_hover_text("Group agent and SSH branches  [G]\nA shared agent and session label links reported work across machines.").clicked() {
-            self.toggle_grouping();
+            let hint = "Group agent and SSH branches  [G]\nA shared agent and session label links reported work across machines.";
+            if res.on_hover_text(hint).clicked() {
+                self.toggle_grouping();
+            }
         }
+        if !was_tasks {
             for (r, label, glyph, closed) in [
                 (expand, "Expand all", Glyph::Expand, false),
                 (collapse, "Collapse all", Glyph::Shrink, true),

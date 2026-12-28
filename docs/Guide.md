@@ -158,7 +158,7 @@ The totals cover active, measured work. A core is one logical CPU at full load. 
 
 ### Trace a run between machines
 
-Choose **Tree** on an expanded task to see the underlying run, then **Back to tasks** to restore the breakdown. The Swarm dashboard also has a **Tree** shortcut for paths to the five CPU leaders. Switch to **Groups** to see the global tree. Use **Trees** above the host list for the full browser, or **Process tree** in one machine’s details.
+Choose **Tree** on an expanded task to see the underlying run. Its total can be higher because it includes the launcher and its other tasks. Choose **Back to tasks** to restore the breakdown. The Swarm dashboard also has a **Tree** shortcut for paths to the five CPU leaders. Switch to **Groups** to see the global tree. Use **Trees** above the host list for the full browser, or **Process tree** in one machine’s details.
 
 In **By launcher**, every row carries its host. In this simulated fleet, follow the coordinator’s `ssh` to `sshd-session` on the GPU worker. Folding `ssh` hides that branch and keeps the total. The dashboard tree shows a share of Swarm CPU. The full grouped tree shows branch cores and RAM, and the CPU column for a process is relative to its own host.
 

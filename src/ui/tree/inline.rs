@@ -124,6 +124,8 @@ impl App {
         panel(&p, area, EDGE, PANEL);
         let (title, icon) = if tree.is_tasks() {
             ("TASKS", Glyph::Group)
+        } else if r.width() <= 355. {
+            ("TREES", Glyph::Tree)
         } else {
             ("PROCESS TREES", Glyph::Tree)
         };
@@ -167,22 +169,20 @@ impl App {
         tree.groups.all_hosts = true;
         let before = tree.filter.clone();
         let mode = rect(full.left() - 67., y - 13., 60., 26.);
-        if tree.is_tasks() || r.width() > 355. {
-            let (name, icon) = if tree.is_tasks() {
-                ("Tree", Glyph::Tree)
-            } else {
-                ("Tasks", Glyph::Group)
-            };
-            if swarm::pill(
-                ui,
-                mode,
-                name,
-                icon,
-                CYAN,
-                "Switch between task totals and process trees",
-            ) {
-                tree.set_tasks(!tree.is_tasks());
-            }
+        let (name, icon) = if tree.is_tasks() {
+            ("Tree", Glyph::Tree)
+        } else {
+            ("Tasks", Glyph::Group)
+        };
+        if swarm::pill(
+            ui,
+            mode,
+            name,
+            icon,
+            CYAN,
+            "Switch between task totals and process trees",
+        ) {
+            tree.set_tasks(!tree.is_tasks());
         }
         let y = y + 30.;
         if !tree.is_tasks() {
