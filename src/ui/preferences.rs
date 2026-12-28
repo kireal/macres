@@ -3,7 +3,7 @@
 use super::{CADENCES, WINDOWS};
 use crate::process::{Column, Sort};
 use std::{
-    env, fs, io,
+    fs, io,
     io::Write,
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
@@ -85,11 +85,7 @@ impl Default for Preferences {
     }
 }
 fn location() -> Option<PathBuf> {
-    let base = PathBuf::from(env::var_os("HOME")?);
-    base.is_absolute().then(|| {
-        base.join("Library/Application Support/MacRes")
-            .join("preferences.ini")
-    })
+    Some(crate::support_dir().ok()?.join("preferences.ini"))
 }
 impl Preferences {
     fn parse(text: &str) -> Self {
@@ -465,7 +461,7 @@ mod tests {
 
     #[test]
     fn invalid_text_preserves_valid_preferences_on_edit() {
-        let dir = env::temp_dir().join(format!("macres-pref-damage-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("macres-pref-damage-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
         let file = dir.join("preferences.ini");
         fs::write(

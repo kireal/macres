@@ -2,7 +2,6 @@
 pub mod cli;
 use serde::{Deserialize, Serialize};
 use std::{
-    env,
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     net::IpAddr,
@@ -171,9 +170,7 @@ struct Saved {
 }
 
 fn location() -> Option<PathBuf> {
-    let home = PathBuf::from(env::var_os("HOME")?);
-    home.is_absolute()
-        .then(|| home.join("Library/Application Support/MacRes/swarm.json"))
+    Some(crate::support_dir().ok()?.join("swarm.json"))
 }
 
 fn read(path: &Path) -> Result<Vec<Host>, &'static str> {
@@ -341,7 +338,7 @@ mod tests {
     }
     #[test]
     fn hosts_are_private_and_invalid_files_are_never_overwritten() {
-        let dir = env::temp_dir().join(format!(
+        let dir = std::env::temp_dir().join(format!(
             "macres-hosts-{}-{:?}",
             std::process::id(),
             std::thread::current().id()

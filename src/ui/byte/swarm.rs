@@ -81,7 +81,7 @@ impl State {
         }
     }
     pub(super) fn update(&mut self, snapshot: Snapshot) -> f64 {
-        let elapsed = snapshot
+        let sample_gap = snapshot
             .at
             .zip(self.snapshot.at)
             .map_or(0., |(at, before)| {
@@ -95,7 +95,7 @@ impl State {
             && snapshot.expected == self.snapshot.expected
             && snapshot.excluded == self.snapshot.excluded
             && snapshot.contributors == self.snapshot.contributors
-            && elapsed <= 7.5
+            && sample_gap <= 7.5
             && !snapshot.revision.1
             && !self.snapshot.revision.1;
         if !comparable {
@@ -110,40 +110,33 @@ impl State {
                 "Swarm sampling or capacity changed. I’m starting a fresh comparison.".into()
             };
             self.baseline = snapshot.at.map(|at| (at, snapshot.totals));
-        } else if elapsed > 0. {
-            if let Some((at, base)) = self.baseline {
-                let seconds = snapshot
-                    .at
-                    .unwrap()
-                    .saturating_duration_since(at)
-                    .as_secs_f64();
-                if seconds >= 10. {
-                    self.change = match base.reading.cpu.zip(snapshot.totals.reading.cpu) {
-                        Some((before, now)) if (now - before).abs() >= 5. => format!(
-                            "Swarm CPU {} {:.0} points over {} with the same contributors.",
-                            if now > before { "rose" } else { "fell" },
-                            (now - before).abs(),
-                            elapsed_text(seconds)
-                        ),
-                        Some(_) => format!(
-                            "Swarm CPU is within 5 points of its reading {} earlier, with the same contributors.",
-                            elapsed_text(seconds)
-                        ),
-                        None => {
-                            "CPU comparisons need consecutive readings with known capacity.".into()
-                        }
-                    };
-                    if seconds >= 60. {
-                        self.baseline = snapshot.at.map(|at| (at, snapshot.totals));
-                    }
+        } else if sample_gap > 0.
+            && let Some(current) = snapshot.at
+        {
+            let (start, base) = self.baseline.get_or_insert((current, snapshot.totals));
+            let seconds = current.saturating_duration_since(*start).as_secs_f64();
+            if seconds >= 10. {
+                self.change = match base.reading.cpu.zip(snapshot.totals.reading.cpu) {
+                    Some((before, now)) if (now - before).abs() >= 5. => format!(
+                        "Swarm CPU {} {:.0} points over {} with the same contributors.",
+                        if now > before { "rose" } else { "fell" },
+                        (now - before).abs(),
+                        elapsed(seconds)
+                    ),
+                    Some(_) => format!(
+                        "Swarm CPU is within 5 points of its reading {} earlier, with the same contributors.",
+                        elapsed(seconds)
+                    ),
+                    None => "CPU comparisons need consecutive readings with known capacity.".into(),
+                };
+                if seconds >= 60. {
+                    self.baseline = Some((current, snapshot.totals));
                 }
-            } else {
-                self.baseline = snapshot.at.map(|at| (at, snapshot.totals));
             }
         }
         self.scene.cpu = snapshot.totals.reading.cpu.map(f64::from);
         self.snapshot = snapshot;
-        if comparable { elapsed } else { 0. }
+        if comparable { sample_gap } else { 0. }
     }
     fn coverage(&self) -> String {
         let s = &self.snapshot;
@@ -310,9 +303,6 @@ impl State {
             ][next % 6],
         )
     }
-}
-fn elapsed_text(seconds: f64) -> String {
-    elapsed(seconds)
 }
 
 impl Byte {
@@ -635,6 +625,21 @@ mod tests {
                     .contains("fresh comparison")
             );
         }
+    }
+
+    #[test]
+    fn a_minute_of_samples_starts_a_new_cpu_comparison() {
+        let start = Instant::now();
+        let mut state = state(start);
+        for step in 1..=14 {
+            let cpu = if step <= 12 { 40. } else { 30. };
+            state.update(snapshot(
+                start + Duration::from_secs(step * 5),
+                cpu,
+                step + 1,
+            ));
+        }
+        assert!(state.change.contains("fell 10 points over 10s"));
     }
 
     #[test]

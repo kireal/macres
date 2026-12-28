@@ -9,7 +9,6 @@ pub use cli::command;
 use eframe::egui::Context;
 use serde::{Deserialize, Serialize};
 use std::{
-    env,
     fs::{self, File},
     io::{self, Read, Write},
     os::unix::{
@@ -132,11 +131,7 @@ impl Drop for Endpoint {
 }
 
 fn directory() -> io::Result<PathBuf> {
-    let home = PathBuf::from(env::var_os("HOME").ok_or(io::ErrorKind::NotFound)?);
-    if !home.is_absolute() {
-        return Err(io::ErrorKind::InvalidInput.into());
-    }
-    Ok(home.join("Library/Application Support/MacRes/IPC"))
+    Ok(crate::support_dir()?.join("IPC"))
 }
 
 fn check_dir(dir: &Path) -> io::Result<()> {

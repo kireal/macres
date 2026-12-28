@@ -810,7 +810,11 @@ fn dashboard_shares_bounded_display_data_and_respects_local_privacy() {
         serde_json::from_slice(&app.dashboard_payload(&ctx).unwrap()).unwrap();
     assert!(!stopped["hosts"][0]["live"].as_bool().unwrap());
     assert!(stopped["hosts"][0]["tasks"].as_array().unwrap().is_empty());
+    app.table.pane = Pane::Containers;
+    assert!(app.containers.engines.is_empty());
     let local = read(&app);
+    assert!(local["hosts"][0]["containers"].is_null());
+    app.table.pane = Pane::Processes;
     assert_eq!(local["hosts"][0]["plot"]["points"][0][1], 66.5);
     let tasks = local["hosts"][0]["tasks"].as_array().unwrap();
     assert_eq!(tasks.len(), 32);

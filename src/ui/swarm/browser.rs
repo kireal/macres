@@ -141,7 +141,6 @@ impl App {
                     .collect();
             }
             if self.table.pane == Pane::Containers
-                && !self.containers.engines.is_empty()
                 && self
                     .containers
                     .engines

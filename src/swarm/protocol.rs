@@ -193,15 +193,12 @@ impl Decoder {
         };
         // A Linux baseline may have no MemAvailable. Empty measurements
         // must never show as live.
-        if cpu.is_none() && memory.is_none() && network.is_none() && disk.is_none() {
-            if seq == 0 && !matches!(platform, Platform::Linux | Platform::LinuxGroup) {
-                return Err(());
-            }
-            self.last = Some((platform, seq, stamp));
-            return Ok(None);
+        let empty = cpu.is_none() && memory.is_none() && network.is_none() && disk.is_none();
+        if empty && seq == 0 && !matches!(platform, Platform::Linux | Platform::LinuxGroup) {
+            return Err(());
         }
         self.last = Some((platform, seq, stamp));
-        Ok(valid.then_some(sample))
+        Ok((valid && !empty).then_some(sample))
     }
 }
 
@@ -242,6 +239,9 @@ mod tests {
             assert_eq!(data.network, Some([10, 2]));
             assert_eq!(data.disk, Some([60, 20]));
             assert_eq!(d.parse(&format!("{prefix} 2 24 - - 80 - - - -")), Ok(None));
+            // An empty interval still advances the baseline for the next reading.
+            let next = d.parse(&format!("{prefix} 3 26 40 - 80 - - - -")).unwrap();
+            assert_eq!(next.unwrap().cpu, Some(60.));
         }
     }
 
