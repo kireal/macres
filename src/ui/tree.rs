@@ -82,6 +82,8 @@ struct Machine {
     folds: Folds,
     visible: Vec<Visible>,
     dirty: bool,
+    // Only the sample changed. Combined views can wait for other hosts.
+    fresh: bool,
     leaders: Vec<(u32, String)>,
 }
 
@@ -137,6 +139,7 @@ impl Machine {
             folds: Folds::default(),
             visible: Vec::new(),
             dirty: true,
+            fresh: false,
             leaders: Vec::new(),
         }
     }
@@ -154,6 +157,7 @@ impl Machine {
         self.contributes = input.contributes;
         self.capacity = input.capacity;
         self.memory = input.memory;
+        let present = self.forest.is_some();
         // Local tables and reports are rebuilt once per observation. The
         // SSH worker already built its tree away from the UI thread.
         self.forest = match input.data {
@@ -202,11 +206,12 @@ impl Machine {
         } else {
             self.visible.clear();
         }
-        self.dirty = true;
+        self.dirty |= present != self.forest.is_some();
+        self.fresh = true;
     }
 
     fn refresh(&mut self, f: &Filter) {
-        if self.dirty
+        if (self.dirty || self.fresh)
             && let Some(forest) = &self.forest
         {
             self.visible = if f.top {
@@ -215,6 +220,7 @@ impl Machine {
                 forest.visible(f.order, &self.folds, &f.query, f.agents, f.focus)
             };
             self.dirty = false;
+            self.fresh = false;
         }
     }
 
@@ -467,6 +473,7 @@ impl App {
             panel.groups.usage.expected_hosts = swarm.then(|| self.swarm.coverage().1);
         }
         panel.groups.all_hosts = swarm;
+        panel.groups.pace = std::time::Duration::from_millis(self.schedule.millis);
         let mut inputs = vec![self.local_input(ui.ctx())];
         if swarm {
             self.swarm.tree_inputs(&mut inputs);

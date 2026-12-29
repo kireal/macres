@@ -199,6 +199,7 @@ impl App {
             });
         feed.groups.read_board = !self.private && self.capture.is_none();
         feed.groups.all_hosts = swarm;
+        feed.groups.pace = std::time::Duration::from_millis(self.schedule.millis);
         let mut inputs = vec![self.local_input(ctx)];
         if swarm {
             self.swarm.tree_inputs(&mut inputs);

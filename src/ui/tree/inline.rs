@@ -209,6 +209,7 @@ impl App {
         let covered = self.dialog == Some(Dialog::Tree);
         tree.groups.read_board = !covered && !self.private && self.capture.is_none();
         tree.groups.all_hosts = true;
+        tree.groups.pace = std::time::Duration::from_millis(self.schedule.millis);
         tree.groups.usage.expected_hosts = Some(self.swarm.coverage().1);
         let before = tree.filter.clone();
         let y = y + 30.;

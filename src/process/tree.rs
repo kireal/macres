@@ -51,27 +51,57 @@ impl Task {
     }
 
     pub fn valid(&self) -> bool {
-        self.pid > 0
-            && self.start_ticks > 0
-            && self.pid != self.ppid
-            && (1..=63).contains(&self.name.len())
-            && self.name.trim() == self.name
-            && crate::agent_data::valid_label(&self.name)
-            && self
-                .command_hint
-                .as_deref()
-                .is_none_or(|token| activity::valid_command(&self.name, token))
-            && self.launcher.as_ref().is_none_or(Launcher::valid)
-            && self.task_label.as_deref().is_none_or(|s| {
-                self.launcher.is_some() && s.trim() == s && crate::agent_data::valid_label(s)
-            })
-            && self
-                .ssh_link
-                .as_deref()
-                .is_none_or(|link| self.launcher.is_some() && valid_link(link))
-            && !self.name.contains(['/', '\\', '|'])
-            && self.cpu_pct.is_none_or(|n| (0.0..=100.0).contains(&n))
-            && self.memory_bytes.is_none_or(|n| n <= (1 << 55))
+        self.validate().is_ok()
+    }
+
+    /// Name the field to correct. Never repeat a submitted value.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.pid == 0 || self.start_ticks == 0 || self.pid == self.ppid {
+            return Err(
+                "Give each process a positive pid, a different ppid (0 for a root) and positive start_ticks.",
+            );
+        }
+        if !(1..=63).contains(&self.name.len())
+            || self.name.trim() != self.name
+            || !crate::agent_data::valid_label(&self.name)
+            || self.name.contains(['/', '\\', '|'])
+        {
+            return Err("Use an executable name of up to 63 bytes without a path.");
+        }
+        if !self.launcher.as_ref().is_none_or(Launcher::valid) {
+            return Err(
+                "Use launcher agent and session labels of 1–48 characters without slashes, backslashes or vertical bars.",
+            );
+        }
+        if self.launcher.is_none() && (self.task_label.is_some() || self.ssh_link.is_some()) {
+            return Err("Add a launcher to each process with a task or ssh_link.");
+        }
+        if self
+            .task_label
+            .as_deref()
+            .is_some_and(|s| s.trim() != s || !crate::agent_data::valid_label(s))
+        {
+            return Err("Use a process task label of up to 120 printable characters.");
+        }
+        if !self.ssh_link.as_deref().is_none_or(valid_link) {
+            return Err(
+                "Use an ssh_link of 1–48 ASCII letters, digits, dots, hyphens or underscores.",
+            );
+        }
+        if !self
+            .command_hint
+            .as_deref()
+            .is_none_or(|token| activity::valid_command(&self.name, token))
+        {
+            return Err("Use a command_hint recognized for that executable or omit it.");
+        }
+        if !self.cpu_pct.is_none_or(|n| (0.0..=100.0).contains(&n)) {
+            return Err("Report process cpu_pct as 0–100 percent of the entire worker.");
+        }
+        if self.memory_bytes.is_some_and(|n| n > (1 << 55)) {
+            return Err("Process memory_bytes is too large. Report bytes.");
+        }
+        Ok(())
     }
 }
 

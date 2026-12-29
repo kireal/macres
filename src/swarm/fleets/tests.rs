@@ -107,6 +107,45 @@ fn malformed_or_unbounded_reports_are_rejected_as_one_unit() {
     }
 }
 
+#[test]
+fn a_rejected_process_names_the_field_to_correct_without_repeating_it() {
+    let row = json!({"pid":7,"ppid":0,"start_ticks":1,"name":"python3",
+        "launcher":{"agent":"Claude","session":"build-47"},"task":"Compile"});
+    let send = |rows: Value| {
+        submit(&report(
+            json!([{"id":"w-1","state":"running","processes":rows}]),
+        ))
+    };
+    assert!(send(json!([row])).is_ok());
+    for (key, value, expected) in [
+        ("cpu_pct", json!(180), "cpu_pct"),
+        ("memory_bytes", json!(1_u64 << 60), "memory_bytes"),
+        (
+            "launcher",
+            json!({"agent":"Claude","session":"feature/build-47"}),
+            "session",
+        ),
+        ("launcher", Value::Null, "launcher"),
+        ("task", json!("secret\nlabel"), "task label"),
+        ("ssh_link", json!("gpu 1"), "ssh_link"),
+        ("command_hint", json!("--secret"), "command_hint"),
+        ("name", json!("/bin/secret"), "executable name"),
+        ("pid", json!(0), "pid"),
+    ] {
+        let mut bad = row.clone();
+        bad[key] = value;
+        let (code, text) = send(json!([bad])).unwrap_err();
+        assert_eq!(code, 1);
+        assert!(text.contains(expected), "{key}: {text}");
+        assert!(!text.contains("secret") && !text.contains("256"), "{text}");
+    }
+    assert!(send(json!([row, row])).unwrap_err().1.contains("once"));
+    let many: Vec<_> = (1..=257)
+        .map(|pid| json!({"pid":pid,"ppid":0,"start_ticks":1,"name":"sh"}))
+        .collect();
+    assert!(send(json!(many)).unwrap_err().1.contains("256"));
+}
+
 struct Fixture(PathBuf);
 impl Fixture {
     fn new() -> Self {

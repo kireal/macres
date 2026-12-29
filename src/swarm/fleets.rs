@@ -102,10 +102,14 @@ impl Worker {
         }
         if let Some(rows) = &self.processes {
             let mut seen = std::collections::HashSet::new();
-            if rows.len() > 256 || !rows.iter().all(|r| r.valid() && seen.insert(r.pid)) {
-                return Err(
-                    "Each worker may report up to 256 unique processes with pid, ppid, start_ticks and executable name.",
-                );
+            if rows.len() > 256 {
+                return Err("Each worker may report up to 256 processes.");
+            }
+            for row in rows {
+                row.validate()?;
+                if !seen.insert(row.pid) {
+                    return Err("Report each pid once per worker.");
+                }
             }
         }
         if self

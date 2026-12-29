@@ -42,6 +42,7 @@ Optional: label, ttl_seconds (default 300). Workers may include observed_ms,
 label, progress_pct, cpus, cpu_pct, used_ram_bytes and total_ram_bytes.
 Optional processes rows use pid, ppid, start_ticks and name. Set launcher
 with agent and session plus a task label to combine work across workers.
+Agent and session take up to 48 characters without slashes.
 No fleet command contacts a provider or changes personal hosts or placement.
 
 Add and remove change saved SSH targets. Running MacRes picks up changes

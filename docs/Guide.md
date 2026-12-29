@@ -202,7 +202,7 @@ Choose **More → By launcher** in the full tree to see each process alongside i
 
 A shared agent and session put reported branches together. **Linked** means the agent supplied a matching SSH label. **Inferred** marks one possible hop when a reported run contains one unambiguous client and server branch. With several candidates the branches stay side by side. An unreported SSH session stays separate. Identical process names and PIDs on other machines never establish a link. Use a unique session per run.
 
-These desktop views pause browser mirroring. Opening them requests the current tree over the existing sampler connection. The tree itself is held in memory. The [recording setting](#connections-and-recording) still controls sampled leader history.
+These desktop views pause the whole [browser viewer](Viewer.md), including Explore. Opening them requests the current tree over the existing sampler connection. The tree itself is held in memory. The [recording setting](#connections-and-recording) still controls sampled leader history.
 
 ### Monitor a fleet
 

@@ -39,10 +39,10 @@ macres swarm remove devbox --source windows-wsl --dry-run
 macres swarm remove devbox --source windows-wsl
 ```
 
-- Use an SSH alias, hostname, IP address or `user@host`. The default `--source auto` reads macOS or Linux, including the WSL guest. Use `--source windows-wsl` to read Windows through that login.
+- Use an SSH alias, hostname, IP address or `user@host`. The default `--source auto` reads macOS or Linux, including the WSL guest. Use `--source windows-wsl` to read Windows through that login. `--source ssh` means the same as `auto`, so you can pass back the `selected.source` that `resolve` or `reserve` returns.
 - Use the **exact saved address** for `remove`. If both sources share an address, specify the one to remove. Removal ends monitoring of that entry and preserves its history.
 - The CLI edits local configuration. The running app picks up changes on its next checks and may connect or request SSH key approval immediately if monitoring is active. Verify live data separately with `macres swarm now`.
-- `--json` reports `would_change` and `changed`. Adding an identical host or removing an absent one succeeds without a write. To change a label, edit the host in MacRes. If another writer changed the saved list, reread it before retrying. Use `--private` for redacted output.
+- `--json` reports `would_change` and `changed`. Adding an identical host or removing an absent one succeeds without a write. To change a label, edit the host in MacRes. If another writer changed the saved list, reread it before retrying. Use `--private` for redacted output. It lists **Saved host 1**, **Saved host 2** and so on in saved order. These numbers are not the archive IDs that `--host '#ID'` accepts.
 
 The `containers` flag on each saved host is false by default. Use `swarm containers TARGET --state on|off` with the exact saved SSH destination. Supply `--source` if both sources share an address. Enabling it permits a second SSH session for limited Docker readings **only while inspecting that host**. It can trigger SSH approval. See [machine details](Guide.md#inspect-one-machine).
 
@@ -335,7 +335,7 @@ To reproduce a particular week, supply the **exclusive** end date. For example, 
 macres swarm report --since 7d --until 2026-09-14 --by day --json
 ```
 
-`--host` accepts a case-insensitive display name or a quoted `'#ID'` on the history queries above except `runs`. Use an ID when labels repeat. `--private` masks names and omits processor models in the output. Times, capacities, host IDs and activity can still identify a machine.
+`--host` accepts a case-insensitive display name or a quoted `'#ID'` on the history queries above except `runs`. Use an ID when labels repeat. `--private` masks names and omits processor models in the output. **Host N** uses the archive ID. **Process N** is the same executable name on every host within one response, and can change in the next. Times, capacities, host IDs and activity can still identify a machine.
 
 ## JSON contract
 
@@ -359,7 +359,7 @@ A JSON error includes `error` and `exit_code`. An empty history result uses the 
 
 ## Storage and privacy
 
-MacRes stores `~/Library/Application Support/MacRes/History/swarm.sqlite3` in an owner-only directory. The [schema](../src/archive/schema.sql) separates hosts, app runs, connection sessions, the latest observation, load buckets and sampled processes. A single writer batches updates about every five seconds and flushes session changes. If the disk stalls during shutdown MacRes waits up to 1.2 seconds for the writer. An interrupted exit can lose the last batch. A bounded queue keeps disk delays away from the collectors. Check `runs[].dropped` and coverage for gaps.
+MacRes stores `~/Library/Application Support/MacRes/History/swarm.sqlite3` in an owner-only directory. The [schema](../src/archive/schema.sql) separates hosts, app runs, connection sessions, the latest observation, load buckets and sampled processes. A single writer saves the latest reading about every five seconds. It saves the growing minute about every ten seconds, when the minute closes and when a session changes. A one-minute window can therefore miss its most recent seconds. If the disk stalls during shutdown MacRes waits up to 1.2 seconds for the writer. An interrupted exit can lose the last batch. A bounded queue keeps disk delays away from the collectors. Check `runs[].dropped` and coverage for gaps.
 
 - **Load only** is the default. One-minute statistics cover the recent 30 days. Older complete UTC days roll up into hourly statistics per session and remain until cleared. Host labels, platform, processor model and a stable digest of the target are recorded. Without a label the displayed name can contain an address.
 - **Load + processes** samples up to five CPU leaders about every five to six seconds and retains up to five names per minute and session. The running recorder prunes old names hourly after seven days. Recording must be active for cleanup to run. No command lines, executable paths, process IDs or SSH keys are written to this archive.

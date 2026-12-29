@@ -8,7 +8,7 @@ use crate::{
 };
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub(super) type Id = (Origin, Option<Source>);
@@ -33,6 +33,9 @@ pub(super) struct Group {
 pub(super) struct Groups {
     pub read_board: bool,
     pub all_hosts: bool,
+    /// Longest wait for the other hosts after a first new sample.
+    pub pace: Duration,
+    waiting: Option<Instant>,
     from_dashboard: bool,
     reader: Reader<Vec<TreeJob>>,
     jobs: Vec<TreeJob>,
@@ -181,6 +184,28 @@ impl Groups {
             .collect()
     }
 
+    // Every rebuild joins all hosts. Wait for one sample from each instead
+    // of repeating the work as they arrive. A slow host cannot hold back
+    // the others for more than one interval.
+    fn samples_due(&mut self, ctx: &Context, machines: &[Machine], frozen: bool) -> bool {
+        if !machines.iter().any(|m| m.fresh) {
+            return false;
+        }
+        let since = *self.waiting.get_or_insert_with(Instant::now);
+        let mut live = machines
+            .iter()
+            .filter(|m| m.contributes && m.forest.is_some());
+        // Freezing must settle on the samples already held.
+        if frozen || live.all(|m| m.fresh) {
+            return true;
+        }
+        let left = self.pace.saturating_sub(since.elapsed());
+        if !left.is_zero() {
+            ctx.request_repaint_after(left);
+        }
+        left.is_zero()
+    }
+
     pub fn refresh(
         &mut self,
         ctx: &Context,
@@ -205,9 +230,11 @@ impl Groups {
                 .clone()
                 .zip(&self.hosts)
                 .all(|((id, c, live), old)| id == &old.0 && c == old.1 && live == old.2)
+            && !self.samples_due(ctx, machines, frozen)
         {
             return;
         }
+        self.waiting = None;
         self.hosts.clear();
         self.hosts
             .extend(hosts.map(|(id, c, live)| (id.clone(), c, live)));
@@ -221,6 +248,7 @@ impl Groups {
         }
         for (machine, m) in machines.iter_mut().enumerate() {
             m.dirty = false;
+            m.fresh = false;
             let factor = self.hosts[machine].1;
             if !filter.tasks && board.is_some() && factor.is_none() {
                 continue;
@@ -635,6 +663,74 @@ mod tests {
         assert_eq!(groups.items[0].run.hosts, 1);
         assert_eq!(groups.items[0].run.machine[0], 0);
         assert_eq!(groups.items.len(), 4);
+    }
+
+    #[test]
+    fn staggered_hosts_share_one_rebuild_without_hiding_a_disconnect() {
+        let ctx = Context::default();
+        let sample = |m: &mut Machine, cpu: f32| {
+            let mut tasks: Vec<_> = m
+                .forest
+                .iter()
+                .flat_map(|f| f.nodes.iter().map(|n| n.task.clone()))
+                .collect();
+            tasks[1].cpu_pct = Some(cpu);
+            m.update(Input {
+                id: m.id.clone(),
+                host: m.host,
+                title: m.title.clone(),
+                state: m.state.clone(),
+                capacity: m.capacity,
+                memory: m.memory,
+                eligible: true,
+                contributes: true,
+                data: Data::Remote(Some(Arc::new(Forest::new(tasks, false)))),
+            });
+        };
+        let mut machines = [machine(0, 10_000), machine(1, 30)];
+        let filter = Filter {
+            tasks: true,
+            grouped: true,
+            ..Default::default()
+        };
+        let mut groups = Groups {
+            jobs: vec![job(0), job(1)],
+            pace: Duration::from_secs(60),
+            ..Default::default()
+        };
+        let read = |groups: &mut Groups, machines: &mut [Machine], frozen| {
+            groups.refresh(&ctx, machines, &filter, None, frozen, None);
+            groups.tasks.summary()
+        };
+        let first = read(&mut groups, &mut machines, false);
+        // One early host waits. Both samples then arrive in one rebuild.
+        sample(&mut machines[0], 100.);
+        assert_eq!(read(&mut groups, &mut machines, false), first);
+        assert!(machines[0].fresh);
+        sample(&mut machines[1], 100.);
+        let next = read(&mut groups, &mut machines, false);
+        assert_ne!(next, first);
+        assert!(machines.iter().all(|m| !m.fresh && !m.dirty));
+        // A host that never answers cannot hold the others past the pace.
+        sample(&mut machines[0], 50.);
+        assert_eq!(read(&mut groups, &mut machines, false), next);
+        groups.pace = Duration::ZERO;
+        let late = read(&mut groups, &mut machines, false);
+        assert_ne!(late, next);
+        groups.pace = Duration::from_secs(60);
+        // Freezing settles on the samples in hand, then nothing moves.
+        sample(&mut machines[1], 10.);
+        assert_eq!(read(&mut groups, &mut machines, false), late);
+        let frozen = read(&mut groups, &mut machines, true);
+        assert_ne!(frozen, late);
+        assert_eq!(read(&mut groups, &mut machines, true), frozen);
+        // Losing a host or changing the view applies at once.
+        machines[1].contributes = false;
+        let lost = read(&mut groups, &mut machines, false);
+        assert!(lost.contains('~'), "{lost}");
+        sample(&mut machines[0], 20.);
+        machines[0].dirty = true;
+        assert_ne!(read(&mut groups, &mut machines, false), lost);
     }
 
     #[test]
