@@ -41,7 +41,7 @@ fn artwork(path: &str) -> Option<&'static [u8]> {
         "/vega.png" => include_bytes!(concat!(env!("OUT_DIR"), "/vega.png")),
         "/riff.png" => include_bytes!(concat!(env!("OUT_DIR"), "/riff.png")),
         "/mica.png" => include_bytes!(concat!(env!("OUT_DIR"), "/mica.png")),
-        "/dash.png" => include_bytes!(concat!(env!("OUT_DIR"), "/dash.png")),
+        "/quill.png" => include_bytes!(concat!(env!("OUT_DIR"), "/quill.png")),
         _ => return None,
     })
 }

@@ -30,14 +30,13 @@
   --portrait:url("/mica.png"); --sky:url("/coast.png");
   color-scheme:light;
 }
-:root[data-theme="terminal"] {
-  --base:#101218; --header:#161922; --panel:#13161e; --raised:#1d222e; --inset:#101218; --edge:#3b4355; --line:#292f3d;
-  --bright:#f1f3ff; --text:#dbe2f1; --muted:#a8b3ca; --accent:#83e5b2; --secondary:#c5a2ff; --memory:#7dbaff; --positive:#83e5b2;
-  --warning:#ffcf82; --network:#55dbeb; --danger:#ff907f; --upload:#fa92c2; --hover:#212635; --readout-edge:#535e75;
-  --active-bg:#17302d; --active-edge:#3b8369; --alt-bg:#292239; --alt-edge:#785aa6; --bubble-bg:#151b26; --bubble-edge:#343e51;
-  --portrait:url("/dash.png"); --sky:none;
-  --display:var(--mono);
-  font-family:var(--mono);
+:root[data-theme="studio"] {
+  --base:#f6f6f7; --header:#ececee; --panel:#ffffff; --raised:#f0f0f3; --inset:#f9f9fb; --edge:#dedee3; --line:#e7e7eb;
+  --bright:#232329; --text:#36363d; --muted:#5e5e68; --accent:#424bd1; --secondary:#8143ac; --memory:#006f66; --positive:#006f66;
+  --warning:#945400; --network:#09699b; --danger:#b0364e; --upload:#983d8b; --hover:#f2f2fa; --readout-edge:#babac5;
+  --active-bg:#e6e7fc; --active-edge:#babef6; --alt-bg:#f2eafa; --alt-edge:#d7bbeb; --bubble-bg:#f5f5fc; --bubble-edge:#e0e0f5;
+  --portrait:url("/quill.png"); --sky:none;
+  color-scheme:light;
 }
 :root {
   --mono:ui-monospace,"SF Mono",Menlo,monospace; --gap:12px;
@@ -49,8 +48,13 @@ header {
   image-rendering:pixelated; gap:12px;
 }
 header strong { display:flex; align-items:center; font:32px/1 Jersey,monospace; letter-spacing:0; }
-[data-theme="expanse"] header, [data-theme="macos"] header,
-[data-theme="expanse"] .scene, [data-theme="macos"] .scene { image-rendering:auto; }
+:is([data-theme="expanse"],[data-theme="macos"],[data-theme="studio"]) :is(header,.scene) { image-rendering:auto; }
+/* The app icon depicts Byte. Crop the active guide's first pose in Explore. */
+[data-theme]:not([data-theme="night"]) header strong img { display:none; }
+[data-theme]:not([data-theme="night"]) header strong::before {
+  content:""; width:1.6em; aspect-ratio:1; border-radius:25%; margin-right:.4em;
+  background:var(--portrait) center top/auto 500% no-repeat;
+}
 [data-theme="winamp"] header { background-size:100% 100%; }
 header img { margin-right:8px; }
 header small { color:var(--muted); white-space:nowrap; font-size:12px; }
@@ -182,25 +186,28 @@ footer { padding:12px 0 0; justify-content:space-between; }
 [data-theme="winamp"] :is(.panel,#byte) { box-shadow:inset 1px 1px #999bad,inset -1px -1px #070710; }
 [data-theme="winamp"] .values b { background:var(--inset); }
 [data-theme="macos"] :is(.panel,#byte) { border-radius:12px; box-shadow:0 2px 3px #141d3009; }
-[data-theme="macos"] .heading { text-transform:none; }
-[data-theme="terminal"] header strong { text-transform:lowercase; letter-spacing:0; }
-[data-theme="terminal"] header strong::before { content:">_"; color:var(--network); margin-right:.7ch; }
-[data-theme="terminal"] header strong img { display:none; }
-[data-theme="terminal"] :is(.panel,#byte,button,#speech) { border-radius:0; }
-[data-theme="terminal"] :is(#columns span,.columns span:first-child,.track b) { font-family:var(--mono); }
-[data-theme="terminal"] .heading { text-transform:lowercase; }
-[data-theme="terminal"] .heading span { display:none; }
-[data-theme="terminal"] .heading b::before { content:"["; color:var(--color); }
-[data-theme="terminal"] .heading[aria-expanded="false"] b::after { content:"]"; color:var(--color); font:inherit; }
-[data-theme="terminal"] .heading[aria-expanded="true"] b::after { content:"]  ‹ back"; color:var(--color); }
-[data-theme="terminal"] :is(#scope,#tabs,#prompts,#metric) button[aria-pressed="false"] {
-  background:transparent; border-color:transparent; color:var(--muted);
+:is([data-theme="macos"],[data-theme="studio"]) .heading { text-transform:none; }
+[data-theme="studio"] :is(.panel,#byte) { border-radius:14px; }
+[data-theme="studio"] :is(#byte,#columns) { background:var(--header); }
+[data-theme="studio"] :is(header output,header small,#topic,#headline,.axis,article small) { font-family:var(--display); }
+[data-theme="studio"] header output::before { border-radius:50%; }
+[data-theme="studio"] :is(#scope,#tabs,#prompts,#range,#metric) button,
+[data-theme="studio"] :is(#mode,#back,#replayToggle,#resume,#latest,#speech) { border-radius:7px; }
+[data-theme="studio"] :is(#scope,#tabs,#metric) button[aria-pressed="false"] {
+  color:var(--muted); background:transparent; border-color:transparent;
 }
-[data-theme="terminal"] :is(#scope,#tabs,#prompts,#metric) button:enabled:hover { color:var(--bright); background:var(--hover); }
-[data-theme="terminal"] #guide { color:var(--network); }
-[data-theme="terminal"] #speech::before { content:"> "; color:var(--accent); }
+[data-theme="studio"] :is(#scope,#tabs,#metric) button[aria-pressed="false"]:hover { background:var(--hover); }
+[data-theme="studio"] :is(#mode,#replayToggle[aria-pressed="true"]) {
+  background:var(--accent); color:var(--panel); border-color:var(--accent);
+}
+[data-theme="studio"] .heading:not(:hover) b { color:var(--muted); }
+[data-theme="studio"] :not(.pair) > .values b { color:var(--bright); }
+[data-theme="studio"] #guide { color:var(--accent); }
+@media (min-width:651px) {
+  [data-theme="studio"] #speech { background:var(--panel); border-color:var(--edge); }
+}
 :is([data-theme="winamp"],[data-theme="expanse"]) { --display:var(--mono); }
-[data-theme="macos"] { --display:-apple-system,system-ui,sans-serif; }
+:is([data-theme="macos"],[data-theme="studio"]) { --display:-apple-system,system-ui,sans-serif; }
 :where([data-theme]:not([data-theme="night"])) header strong { font:600 20px/1 var(--display); }
 :where([data-theme]:not([data-theme="night"])) :is(.heading b,h2) { font:600 15px/1.15 var(--display); }
 :where([data-theme]:not([data-theme="night"])) .values b { font:550 23px/1.1 var(--display); }
@@ -285,8 +292,6 @@ footer { padding:12px 0 0; justify-content:space-between; }
   .detail canvas { height:clamp(180px,30vh,280px); }
   #byte { overflow:hidden; }
   .scene { width:75px; height:73px; background-size:212px 365px; background-position-x:center; }
-  /* Center the fox and its waving paw on whole pixels in the narrow rail. */
-  [data-theme="terminal"] .scene { width:85px; height:56px; background-size:160px 280px; }
   .bubble { display:flex; flex-direction:column; gap:3px; padding:7px 9px; }
   #byte h2 { font-size:18px; }
   #speech { height:5lh; background:none; border:0; padding:0; font-size:12.5px; line-height:1.34; }

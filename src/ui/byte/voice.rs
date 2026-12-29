@@ -480,9 +480,9 @@ pub(super) fn highlight(guide: Persona, f: &Finding) -> Speech {
                     Persona::Mica => format!(
                         "I noticed a busy stretch. {label} stayed at {limit:.0}% or more for {t} ({when}). {detail}"
                     ),
-                    Persona::Dash => {
-                        format!("{label} busy · {limit:.0}%+ for {t} ({when}). {detail}")
-                    }
+                    Persona::Quill => format!(
+                        "I marked {t} of {label} at {limit:.0}% or higher ({when}). {detail}"
+                    ),
                 },
             )
         }
@@ -507,9 +507,9 @@ pub(super) fn highlight(guide: Persona, f: &Finding) -> Speech {
                     Persona::Mica => format!(
                         "I spotted a jump in {label} {time}. At {n}, it was {factor} the earlier average.{who}"
                     ),
-                    Persona::Dash => {
-                        format!("{label} burst · {n} {time} · {factor} the prior average.{who}")
-                    }
+                    Persona::Quill => format!(
+                        "I found a {label} burst {time}. {n} was {factor} the prior average.{who}"
+                    ),
                 },
             )
         }
@@ -538,8 +538,8 @@ pub(super) fn highlight(guide: Persona, f: &Finding) -> Speech {
                         Persona::Mica => format!(
                             "I noticed {label} reach {n} {time}. {name} used the most at {v:.1}%."
                         ),
-                        Persona::Dash => {
-                            format!("{label} peak · {n} {time}. Top process · {name} at {v:.1}%.")
+                        Persona::Quill => {
+                            format!("{label} reached {n} {time}. At {v:.1}%, {name} led the list.")
                         }
                     }
                 })
@@ -615,7 +615,9 @@ fn load(guide: Persona, r: &Report) -> Speech {
                 Persona::Mica => format!(
                     "I watched for {span}. On average, CPU used {cpu:.1}% and the main GPU used {gpu:.1}%."
                 ),
-                Persona::Dash => format!("{span} average · CPU {cpu:.1}% · main GPU {gpu:.1}%."),
+                Persona::Quill => format!(
+                    "In the {span} overview, CPU averaged {cpu:.1}% and the main GPU averaged {gpu:.1}%."
+                ),
             }
         }),
         (Some(cpu), Some(gpu)) => say(
@@ -715,7 +717,7 @@ fn recap(guide: Persona, r: &Report) -> Speech {
                 Persona::Vega => "Low load confirmed.",
                 Persona::Riff => "A mellow stretch!",
                 Persona::Mica => "Quiet enough for a catnap.",
-                Persona::Dash => "Status · low load.",
+                Persona::Quill => "A quiet stretch in the readings.",
             };
             format!(
                 "{note} CPU and GPU both averaged below 15% over {}.",
@@ -761,7 +763,7 @@ fn leaders(guide: Persona, r: &Report) -> Speech {
             Persona::Vega => format!("{chip} leader · {name} for {span}."),
             Persona::Riff => format!("{name} topped the {chip} chart for {span}."),
             Persona::Mica => format!("{name} spent {span} as the busiest app on {chip}."),
-            Persona::Dash => format!("Top {chip} app · {name} for {span}."),
+            Persona::Quill => format!("{name} led the {chip} list for {span}."),
         }
     };
     let cpu = r

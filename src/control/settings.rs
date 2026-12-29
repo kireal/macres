@@ -6,7 +6,7 @@ pub(super) const USAGE: &str = "MacRes · settings for the running app
 
   macres settings status [--json]
   macres settings configure [--view this-mac|swarm] [--interval-ms 500|1000|2000|5000]
-      [--theme night|expanse|winamp|macos|terminal]
+      [--theme night|expanse|winamp|macos|studio]
       [--monitor swarm|always] [--recording off|load|processes]
       [--byte on|off] [--local-containers on|off] [--dry-run] [--json]
 

@@ -7,6 +7,8 @@ use crate::telemetry::{
 };
 use eframe::App as _;
 
+pub(super) mod guide_navigation;
+
 pub(super) fn fixture() -> (egui::Context, App) {
     fixture_with_still(true)
 }
@@ -552,7 +554,7 @@ fn theme_switches_apply_while_paused_without_resetting_the_window_or_other_conte
             Skin::Expanse,
             Skin::Winamp,
             Skin::MacOS,
-            Skin::Terminal,
+            Skin::Studio,
             Skin::Night,
         ] {
             click_label(&ctx, &mut app, size, theme.name());
@@ -560,7 +562,7 @@ fn theme_switches_apply_while_paused_without_resetting_the_window_or_other_conte
             assert_eq!(palette(&ctx).id, theme);
             assert_eq!(palette(&other).id, Skin::Night);
             assert_eq!(app.dialog, Some(Dialog::Settings));
-            assert_eq!(ctx.theme() == Theme::Light, theme == Skin::MacOS);
+            assert_eq!(ctx.theme() == Theme::Light, theme.light());
             assert_eq!(ctx.global_style().visuals.panel_fill, theme.palette().base);
             assert!(app.schedule.paused && !app.motion && !app.byte_reactions);
             assert_eq!(app.table.filter, "Worker-1");
@@ -592,7 +594,7 @@ fn switching_theme_repaints_every_dashboard_trace_on_the_same_history() {
     for size in [vec2(960., 630.), vec2(1760., 930.)] {
         for skin in [
             Skin::Winamp,
-            Skin::Terminal,
+            Skin::Studio,
             Skin::MacOS,
             Skin::Expanse,
             Skin::Night,

@@ -340,6 +340,8 @@ void mr_menu(void (*dispatch)(uint32_t)) {
         [appMenu insertItem:action(@"Settings…", @",", 10) atIndex:MIN(1, appMenu.numberOfItems)];
         NSMenu *view = submenu(@"View");
         [view addItem:action(@"Dashboard", @"0", 0)];
+        [view addItem:action(@"Edit Layout…", @"l", 17)];
+        [view addItem:NSMenuItem.separatorItem];
         NSArray *names = @[@"CPU", @"GPU", @"Memory", @"Power", @"Network", @"Disk I/O"];
         for (NSInteger i = 1; i <= 6; i++)
             [view addItem:action(names[i-1], [@(i) stringValue], i)];

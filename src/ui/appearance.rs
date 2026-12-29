@@ -11,22 +11,6 @@ pub(super) fn brand(p: &Painter, r: Rect, logo: TextureId, pal: &Palette) -> Rec
     let mark = r.shrink(4.);
     let at = |x: f32, y: f32| mark.min + vec2(x, y) * mark.size();
     match pal.id {
-        Skin::Terminal => {
-            let size = if big { 24. } else { 21. };
-            let start = r.left() + 5.;
-            p.add(Shape::line(
-                vec![
-                    pos2(start, y - 8.),
-                    pos2(start + 9., y),
-                    pos2(start, y + 8.),
-                ],
-                Stroke::new(3., pal.accent),
-            ));
-            let label = left(p, start + 18., y, "macres", mono(size), pal.bright);
-            let cursor = rect(label.right() + 4., y - size * 0.40, size * 0.48, size * 0.8);
-            fill(p, cursor, pal.accent);
-            return label.with_max_x(cursor.right());
-        }
         Skin::Night => {
             p.image(
                 logo,
@@ -54,8 +38,19 @@ pub(super) fn brand(p: &Painter, r: Rect, logo: TextureId, pal: &Palette) -> Rec
                 Stroke::NONE,
             ));
         }
+        Skin::Studio => {
+            super::studio::mark(p, mark, pal);
+            return left(
+                p,
+                x,
+                y,
+                "MacRes",
+                sans(if big { 26. } else { 23. }),
+                pal.bright,
+            );
+        }
         Skin::Winamp | Skin::MacOS => {
-            let mac = pal.id == Skin::MacOS;
+            let mac = pal.id.light();
             if mac {
                 p.rect_filled(mark, 10., pal.accent);
                 p.circle_filled(at(0.23, 0.23), 1.6, Color32::WHITE);
@@ -120,7 +115,7 @@ pub(super) struct Artwork {
 
 impl Artwork {
     pub fn header(&self, p: &Painter, r: Rect, opening: Rect, skin: Skin) {
-        if matches!(skin, Skin::Winamp | Skin::Terminal) {
+        if matches!(skin, Skin::Winamp | Skin::Studio) {
             return;
         }
         let image = self.skies[skin as usize].get_or_init(|| {
@@ -137,7 +132,7 @@ impl Artwork {
                     include_bytes!(concat!(env!("OUT_DIR"), "/coast.png")),
                     TextureOptions::LINEAR,
                 ),
-                Skin::Winamp | Skin::Terminal => unreachable!(),
+                Skin::Winamp | Skin::Studio => unreachable!(),
             };
             texture(p.ctx(), skin.name(), bytes, sampling)
         });

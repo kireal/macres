@@ -409,6 +409,22 @@ mod tests {
         );
     }
     #[test]
+    fn retired_theme_falls_back_without_losing_the_dashboard() {
+        let saved = "tiles=-gpu:S,cpu:L,disk:M,network:L,power:M,memory:S
+byte=false
+history_s=900
+";
+        let prefs = Preferences::parse(&format!(
+            "theme=terminal
+{saved}"
+        ));
+        assert_eq!(prefs.theme, Skin::Night);
+        assert_eq!(prefs, Preferences::parse(saved));
+        assert_ne!(prefs.tiles, Tiles::default());
+        assert_eq!(Preferences::parse(&prefs.encode()), prefs);
+    }
+
+    #[test]
     fn theme_round_trips_and_only_an_explicit_change_wins_the_merge() {
         let legacy = Preferences::parse("interval_ms=5000\nbyte=false\n");
         assert_eq!(legacy.theme, Skin::Night);

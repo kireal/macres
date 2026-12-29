@@ -40,7 +40,9 @@ impl Question {
             Self::Io
         } else if has(&["hosts", "contributors", "missing", "coverage", "connected"]) {
             Self::Coverage
-        } else if has(&["recap", "briefing", "replay", "summary", "swarm", "status"]) {
+        } else if has(&[
+            "recap", "briefing", "replay", "summary", "swarm", "status", "overview",
+        ]) {
             Self::Recap
         } else {
             Self::Help
@@ -185,9 +187,9 @@ impl State {
             Persona::Mica => format!(
                 "I see {free:.1} of {total} logical CPUs free across Swarm. CPU use is {cpu:.1}%."
             ),
-            Persona::Dash => {
-                format!("Swarm CPU · {cpu:.1}% used · {free:.1} of {total} logical CPUs free.")
-            }
+            Persona::Quill => format!(
+                "Across Swarm, CPU use is {cpu:.1}%. That leaves {free:.1} of {total} logical CPUs free."
+            ),
         };
         let included = s.totals.coverage.cpu.count_ones();
         if included < s.expected as u32 {

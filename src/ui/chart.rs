@@ -1,4 +1,4 @@
-//! Shared time axis and inspection for curves, LED levels and terminal blocks.
+//! Shared time axis and inspection for curves and LED levels.
 //! A missed reading interrupts measurement and hit testing in both styles.
 pub(super) mod marker;
 use super::{analyzer, format, glyph::Glyph, style::*, theme::GraphStyle};
@@ -347,7 +347,6 @@ enum TraceStyle {
     Line,
     Area,
     Levels,
-    Blocks,
 }
 
 impl TraceStyle {
@@ -359,12 +358,11 @@ impl TraceStyle {
         match skin.graph_style() {
             GraphStyle::Curve => Self::Area,
             GraphStyle::Levels => Self::Levels,
-            GraphStyle::Blocks => Self::Blocks,
         }
     }
 
     fn columns(self) -> bool {
-        matches!(self, Self::Levels | Self::Blocks)
+        self == Self::Levels
     }
 }
 
@@ -506,23 +504,6 @@ impl Plot {
 
     fn mesh(self, t: &Trace, first: usize) -> Mesh {
         let timeline = Timeline::new(t);
-        if self.style == TraceStyle::Blocks {
-            let load = matches!(t.metric, Metric::Cpu | Metric::Gpu);
-            return analyzer::blocks(
-                self.area,
-                self.ppp,
-                self.invert,
-                timeline.window(),
-                |i, v| self.normalized(&timeline, i, v),
-                |value| {
-                    if load {
-                        self.skin.palette().load_color(value * self.scale)
-                    } else {
-                        self.color
-                    }
-                },
-            );
-        }
         if self.style == TraceStyle::Levels {
             return analyzer::levels(
                 self.area,
@@ -925,12 +906,12 @@ fn paint_graph(
     };
     let g = region_r.shrink(1.0);
     let rows = if g.height() > 110.0 { 5 } else { 3 };
-    let cols = if matches!(pal.id, Skin::MacOS | Skin::Terminal) {
+    let cols = if matches!(pal.id, Skin::MacOS | Skin::Studio) {
         1
     } else {
         (g.width() / 48.0).round().max(4.0) as usize
     };
-    if pal.id == Skin::MacOS {
+    if pal.id.light() {
         p.rect_filled(region_r, 5., pal.inset);
     } else {
         fill(&p, region_r, pal.inset);
@@ -1122,7 +1103,6 @@ mod tests {
         for skin in Skin::ALL {
             let base = match skin {
                 Skin::Winamp => TraceStyle::Levels,
-                Skin::Terminal => TraceStyle::Blocks,
                 _ => TraceStyle::Area,
             };
             assert_eq!(TraceStyle::for_series(skin, false, 1, 0), base);
@@ -1135,27 +1115,6 @@ mod tests {
                     assert_eq!(TraceStyle::for_series(skin, false, n, i), TraceStyle::Line);
                 }
             }
-        }
-    }
-
-    #[test]
-    fn terminal_colors_are_absolute_even_when_a_low_load_fills_the_plot() {
-        let pal = Skin::Terminal.palette();
-        let plot = Plot {
-            skin: Skin::Terminal,
-            area: rect(0., 0., 114., 85.),
-            scale: 25.,
-            previous_scale: 25.,
-            ppp: 2.,
-            invert: false,
-            style: TraceStyle::Blocks,
-            color: pal.danger,
-        };
-        for metric in [Metric::Cpu, Metric::Gpu] {
-            let trace = test_trace(metric, vec![(1., None), (0., Some(24.))], 1., 1., 1.);
-            let mesh = plot.mesh(&trace, 0);
-            assert!(!mesh.is_empty());
-            assert!(mesh.vertices.iter().all(|v| v.color == pal.accent));
         }
     }
 

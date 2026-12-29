@@ -39,7 +39,10 @@ pub(super) fn show(ui: &Ui, bar: Rect, active: Pane, count: &str, unit: &str) ->
         let area = rect(x, y - 16., width, 32.);
         let res = click(ui, area, ("list-pane", pane));
         let hot = res.hovered() || res.has_focus();
-        let (edge, bg, fg) = if pane == active {
+        let studio = pal.id == Skin::Studio;
+        let (edge, bg, fg) = if pane == active && studio {
+            (pal.active_edge, pal.active_bg, pal.accent)
+        } else if pane == active {
             accent = color;
             (
                 blend(pal.edge, color, 0.65),
@@ -48,6 +51,8 @@ pub(super) fn show(ui: &Ui, bar: Rect, active: Pane, count: &str, unit: &str) ->
             )
         } else if hot {
             (blend(pal.edge, color, 0.45), pal.raised, pal.bright)
+        } else if studio {
+            (pal.panel, pal.panel, pal.muted)
         } else {
             (pal.edge, pal.inset, pal.text)
         };
@@ -56,14 +61,16 @@ pub(super) fn show(ui: &Ui, bar: Rect, active: Pane, count: &str, unit: &str) ->
             p,
             pos2(x + 18., y),
             17.,
-            if pane == active || hot {
+            if studio {
+                fg
+            } else if pane == active || hot {
                 color
             } else {
                 pal.muted
             },
         );
         left(p, x + 34., y, label, sans(13.5), fg);
-        if pane == active && pal.id != Skin::MacOS {
+        if pane == active && !pal.id.light() {
             fill(p, rect(x + 3., area.bottom() - 2., width - 6., 2.), color);
         }
         if res.on_hover_text(hint).clicked() {

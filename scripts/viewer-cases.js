@@ -211,25 +211,100 @@
   click('[data-range="60"]');
   const canvas=find(".cpu canvas"), chart={canvas,cols:[1]};
   const themed=data(host(7, 21));
+  const guides=[
+    ["expanse","Vega","#62dfff","Flight navigator","Briefing"],
+    ["winamp","Riff","#71ff40","Studio DJ","Highlights"],
+    ["macos","Mica","#005cc5","Desk companion","Summary"],
+    ["studio","Quill","#424bd1","Librarian","Overview"],
+    ["night","Byte","#59efb4","Activity guide","Recap"]
+  ];
+  function checkGuide([theme,name,,role,recap],topic=role) {
+    const portrait=name.toLowerCase()+".png";
+    const scene=find(".scene");
+    const title=theme==="macos" || theme==="studio"?name:name.toUpperCase();
+    check(find("#guide").textContent===title &&
+      scene.getAttribute("aria-label")===name && scene.clientWidth>0 &&
+      getComputedStyle(scene).backgroundImage.includes(portrait),theme+" guide in "+topic);
+    check(find("#topic").textContent===topic && find('[data-answer="recap"]').textContent===recap,
+      theme+" guide labels in "+topic);
+    const icon=getComputedStyle(find("header strong img")).display;
+    check(theme==="night" ? icon!=="none" : icon==="none" &&
+      getComputedStyle(find("header strong"),"::before").backgroundImage.includes(portrait),
+      theme+" header mark");
+    check(find("main").scrollWidth<=innerWidth,theme+" "+topic+" fits the viewport");
+  }
   let previous;
-  for (const [theme, name, accent] of [
-    ["expanse","Vega","#62dfff"],["winamp","Riff","#71ff40"],
-    ["macos","Mica","#005cc5"],["terminal","Dash","#83e5b2"],["night","Byte","#59efb4"]
-  ]) {
+  for (const skin of guides) {
+    const [theme,name,accent]=skin;
     show({...themed,theme});
-    check(find("#guide").textContent.toLowerCase()===name.toLowerCase(), theme+" uses its guide");
-    check(find(".scene").getAttribute("aria-label")===name, theme+" labels its portrait");
-    check(getComputedStyle(find(".scene")).backgroundImage.includes(name.toLowerCase()+".png"),theme+" portrait");
+    checkGuide(skin);
+    for (const selector of ["#byte","#prompts","#scope","#range","#tabs","#speech"]) {
+      const el=find(selector);
+      check(el.scrollWidth<=el.clientWidth+1,theme+" content fits "+selector);
+    }
     const family=getComputedStyle(find(".heading b")).fontFamily;
-    check(family.includes(theme==="night"?"Jersey":theme==="macos"?"system-ui":"monospace"),
+    check(family.includes(theme==="night"?"Jersey":theme==="macos" || theme==="studio"?"system-ui":"monospace"),
       theme+" chart typeface");
     check(canvas===find(".cpu canvas"), "theme preserves the chart");
-    check(find("main").scrollWidth<=innerWidth,theme+" dashboard fits the viewport");
     const next=MacResCharts.prepare(chart, a.plot, a.plot.points, 60, 7500);
     check(next && next!==previous && chart.paint.colors[0]===accent,theme+" invalidates chart colors");
-    check(!!next.bitmap===(theme==="winamp" || theme==="terminal"),theme+" selects its chart renderer");
+    check(!!next.bitmap===(theme==="winamp"),theme+" selects its chart renderer");
     previous=next;
+    show({...themed,theme,paused:true});
+    check(find(".scene").dataset.pose==="4",theme+" guide pauses");
+    show({...themed,theme,hosts:[{...themed.hosts[0],plot:{stamp:now,points:[],bursts:[]}}]});
+    check(find("#speech").textContent.includes(name) && find(".scene").dataset.pose==="2",
+      theme+" guide introduces itself before sampling");
   }
+  // Change appearance while a detail, a remote host or Replay is already open.
+  // Each path must update both the portrait and labels without losing its place.
+  click(".cpu .heading");
+  for (const skin of guides) {
+    show({...themed,theme:skin[0]});
+    check(find(".cpu .heading").getAttribute("aria-expanded")==="true","detail stays open");
+    checkGuide(skin);
+    for (const answer of ["io","apps","recap"]) {
+      click('[data-answer="'+answer+'"]');
+      check(find('[data-answer="'+answer+'"]').getAttribute("aria-pressed")==="true",answer+" selected");
+      checkGuide(skin);
+    }
+    for (const tab of ["containers","processes","swarm"]) {
+      click('[data-tab="'+tab+'"]');
+      checkGuide(skin);
+    }
+  }
+  click(".cpu .heading");
+  click('#rows button[data-host="1"]');
+  for (const skin of guides) {
+    show({...themed,theme:skin[0]});
+    check(!find("#back").hidden && find("#rows").textContent.includes("Task21"),"same remote host");
+    checkGuide(skin);
+  }
+  click("#back");
+  click("#replayToggle");
+  slider.value="596"; slider.dispatchEvent(new Event("input"));
+  const pinned=find("#replayTime").textContent;
+  for (const skin of guides) {
+    show({...themed,theme:skin[0]});
+    for (const metric of ["memory","network","disk","cpu"]) {
+      click('[data-metric="'+metric+'"]');
+      check(find("#replayTime").textContent===pinned && !find("#latest").disabled,"Replay stays pinned");
+      checkGuide(skin,"Replay");
+    }
+  }
+  click("#replayToggle");
+  click('[data-scope="local"]');
+  show({...themed,theme:"studio"});
+  touch(.6,6,peakY);
+  const peakTime=find("#topic").textContent;
+  check(find("#speech").textContent.includes("CPU peaked at 83.0%"),"Quill inspects the exact CPU peak");
+  for (const skin of guides) {
+    show({...themed,theme:skin[0]});
+    checkGuide(skin,peakTime);
+    check(find(".scene").dataset.pose==="3" && find("#speech").textContent.includes("83.0%"),
+      skin[0]+" guide keeps the selected CPU peak");
+  }
+  click("#resume");
   show({...themed,theme:"winamp"});
   touch(.6,6,peakY);
   check(find("#speech").textContent.includes("hit a high of 83.0%"),"Riff inspects the exact CPU peak");
@@ -295,64 +370,9 @@
     "a write burst is selectable on the lower meter");
   check(!meter([1,2],a.plot.points).bitmap && !meter([1],a.plot.points,[],100).bitmap,
     "overlaid series and cross-host Replay retain curves");
-  const terminal={...themed,theme:"terminal"};
-  show(terminal);
-  const pose=()=>find(".scene").dataset.pose;
-  check(pose()==="0" && find("#topic").textContent==="Shell guide" &&
-    find('[data-answer="recap"]').textContent==="Status" && find("#speech").textContent.startsWith("Status · "),
-    "Dash uses the shell guide status report");
-  check(getComputedStyle(find(".scene")).imageRendering==="pixelated" &&
-    getComputedStyle(find("header strong"),"::before").content.includes(">_"),"Terminal art and prompt");
-  for (const selector of ["#byte","#prompts","#scope","#range","#tabs","#speech"]) {
-    const el=find(selector);
-    check(el.scrollWidth<=el.clientWidth+1,"Terminal content fits "+selector);
-  }
-  touch(.6,6,peakY);
-  check(pose()==="3" && find("#speech").textContent.includes("CPU burst · 83.0%"),"Dash inspects a measured peak");
-  check(getComputedStyle(find(".cpu .values b")).color==="rgb(255, 144, 127)","Terminal peak readout matches its load band");
-  click("#resume");
-  touch(.2,0,h=>h/2);
-  check(pose()==="1" && find(".cpu .values b").textContent==="10.0%","ordinary Terminal scrub");
-  check(getComputedStyle(find(".cpu .values b")).color==="rgb(131, 229, 178)","Terminal scrub restores the low load color");
-  click("#resume");
-  show({...terminal,paused:true});
-  check(pose()==="4","Dash pauses");
-  show({...terminal,hosts:[{...terminal.hosts[0],plot:{stamp:now,points:[],bursts:[]}}]});
-  check(pose()==="2" && find("#speech").textContent.includes("Waiting"),"Dash waits for a sample");
-  show(terminal);
-  function colorAt(box,age,level) {
-    const {ctx,w,h,x,y}=box;
-    const pixel=ctx.getImageData(Math.floor(x(age)*ctx.canvas.width/w),Math.floor(y(level)*ctx.canvas.height/h),1,1).data;
-    return [...pixel.slice(0,3)].map(v=>v.toString(16).padStart(2,"0")).join("");
-  }
-  const blocks=meter([1],[[60000,33],[55000,33],[50000,33],[45000,50],[40000,50],[35000,66.8],[30000,66.8],[0,10]]);
-  check(colorAt(blocks,52500,10)==="83e5b2" && colorAt(blocks,42500,10)==="ffcf82" &&
-    colorAt(blocks,32500,10)==="ff907f" && colorAt(blocks,15000,10)==="101218",
-    "Terminal load colors and real outage");
-  const quiet=meter([7],a.plot.points);
-  check(quiet.max===20 && colorAt(quiet,10000,10)==="83e5b2" &&
-    MacResCharts.capAt(quiet,quiet.x(10000),quiet.y(15))===undefined,
-    "quiet GPU uses actual load thresholds and no false peak target");
-  const brief=meter([1],[[34000,10],[30050,10],[30000,90],[26000,10]]);
-  check(brightest(brief,30025,brief.y(90),0)>230 &&
-    MacResCharts.capAt(brief,brief.x(30025),brief.y(90))===30000,
-    "a short spike retains a thin tick and its measured timestamp");
-  const memory=meter([2],a.plot.points);
-  check(colorAt(memory,20000,20)==="7dbaff","RAM retains its own color");
-  const duplex=meter([5,6],a.plot.points.map(row=>[row[0],0,0,0,0,4000,8000]));
-  check(duplex.mirrored && brightest(duplex,30000,duplex.y(2000,5),1)>200 &&
-    brightest(duplex,30000,duplex.y(4000,6),0)>200,"Terminal I/O mirrors both directions");
-  check(!meter([1,2],a.plot.points).bitmap && !meter([1],a.plot.points,[],100).bitmap,
-    "Terminal preserves overlaid and Replay curves");
-  click('[data-scope="swarm"]');
-  check(find("main").scrollWidth<=innerWidth,"Terminal Swarm fits the viewport");
-  click("#replayToggle");
-  check(!find("#replay").hidden && values()==="10.0%,21.0%" && find("main").scrollWidth<=innerWidth,
-    "Terminal Replay keeps host readings and fits the viewport");
-  click("#replayToggle");
-  click('[data-scope="local"]');
   show({...themed,theme:"unrecognized"});
   check(document.documentElement.dataset.theme==="night", "unknown themes fall back to Night Pixel");
+  checkGuide(guides.find(([theme])=>theme==="night"));
   click('[data-scope="swarm"]');
   click("#replayToggle");
   inspector.clear();

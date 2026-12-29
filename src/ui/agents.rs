@@ -43,7 +43,14 @@ impl Board {
         self.reader.ready()
     }
 
-    pub(super) fn show(&mut self, ui: &mut Ui, r: Rect, y: f32, private: bool, logo: TextureId) {
+    pub(super) fn show(
+        &mut self,
+        ui: &mut Ui,
+        r: Rect,
+        y: f32,
+        private: bool,
+        guide: &super::byte::Byte,
+    ) {
         let pal = palette(ui.ctx());
         self.reader.refresh_button(ui, r, y);
         self.update(ui.ctx(), private);
@@ -67,12 +74,7 @@ impl Board {
         let top = r.top();
         let note = rect(x, top + 8., r.width(), 70.);
         field(p, note, pal.line, pal.inset);
-        p.image(
-            logo,
-            rect(x + 13., top + 19., 48., 48.),
-            Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
-            Color32::WHITE,
-        );
+        guide.avatar(p, rect(x + 13., top + 19., 48., 48.));
         left(
             p,
             x + 76.,

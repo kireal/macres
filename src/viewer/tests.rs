@@ -173,9 +173,11 @@ fn static_shell_and_invalid_requests_never_start_capture() {
     );
     assert_eq!(server.http.key.len(), 64);
     assert!(refresh(&mut server, true).is_none());
-    for name in [
-        "skyline", "coast", "orbit", "byte", "vega", "riff", "mica", "dash",
-    ] {
+    let portraits = crate::ui::Skin::ALL.map(|skin| skin.guide().name().to_ascii_lowercase());
+    for name in ["skyline", "coast", "orbit"]
+        .into_iter()
+        .chain(portraits.iter().map(String::as_str))
+    {
         let reply = call(
             port,
             &format!("GET /{name}.png HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n"),
@@ -189,7 +191,7 @@ fn static_shell_and_invalid_requests_never_start_capture() {
         let expected = match name {
             "skyline" => (480, 40),
             "coast" | "orbit" => (1440, 120),
-            "vega" | "mica" => (480, 168 * 5),
+            "vega" | "mica" | "quill" => (480, 168 * 5),
             _ => (160, 56 * 5),
         };
         assert_eq!(size, expected, "{name}");

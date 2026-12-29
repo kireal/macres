@@ -1,0 +1,304 @@
+//! Exercise the actual guide images, including smaller insets which can
+//! otherwise keep the app icon even when the surrounding UI changes theme.
+use super::*;
+
+fn images(frame: &FullOutput) -> impl Iterator<Item = &Mesh> {
+    frame.shapes.iter().filter_map(|shape| {
+        let Shape::Mesh(mesh) = &shape.shape else {
+            return None;
+        };
+        (mesh.texture_id != TextureId::default()
+            && shape.clip_rect.contains_rect(mesh.calc_bounds()))
+        .then_some(mesh.as_ref())
+    })
+}
+
+/// Inspect the square inset itself. A matching portrait on the dashboard
+/// behind a report should not be able to satisfy this check.
+pub(in crate::ui) fn check_avatar(
+    ctx: &Context,
+    frame: &FullOutput,
+    skin: Skin,
+    edge: f32,
+) -> (TextureId, Rect) {
+    let (rect, brush) = frame
+        .shapes
+        .iter()
+        .find_map(|item| {
+            let Shape::Rect(shape) = &item.shape else {
+                return None;
+            };
+            let brush = shape.brush.as_ref()?;
+            (shape.rect.size() == Vec2::splat(edge) && item.clip_rect.contains_rect(shape.rect))
+                .then_some((shape.rect, brush))
+        })
+        .expect("visible guide avatar");
+    let id = brush.fill_texture_id;
+    assert_eq!(
+        ctx.tex_manager().read().meta(id).unwrap().name,
+        skin.guide().name()
+    );
+    let uv = brush.uv;
+    assert_eq!(uv.top(), 0., "insets should show the idle pose");
+    assert_eq!(uv.bottom(), 0.2);
+    assert!((uv.center().x - 0.5).abs() < 0.001, "centered portrait");
+    assert!(
+        (uv.width() * 160. - 56.).abs() < 0.01,
+        "undistorted portrait"
+    );
+    (id, rect)
+}
+
+fn check_guide(ctx: &Context, frame: &FullOutput, skin: Skin) -> TextureId {
+    let area = portrait(frame).0;
+    let id = images(frame)
+        .find(|m| m.calc_bounds() == area)
+        .unwrap()
+        .texture_id;
+    let guide = skin.guide();
+    assert_eq!(
+        ctx.tex_manager().read().meta(id).unwrap().name,
+        guide.name()
+    );
+    assert!(labels(frame).any(|(s, r)| s == guide.title()
+        && r.center().x >= area.left()
+        && r.bottom() <= area.top()));
+    id
+}
+
+#[test]
+fn settings_repaints_the_open_guide_and_the_agent_board_uses_its_texture() {
+    let (ctx, mut app) = launch_fixture(true, "settings");
+    let size = vec2(1760., 930.);
+    app.private = true;
+    app.schedule.paused = true;
+    let mut portraits = std::collections::HashMap::new();
+    for skin in Skin::ALL {
+        click_label(&ctx, &mut app, size, skin.name());
+        let frame = render(&ctx, &mut app, size, vec![]);
+        let id = check_guide(&ctx, &frame, skin);
+        assert!(portraits.insert(id, skin).is_none());
+        // The selected swatch and the dock must share one sprite sheet.
+        assert_eq!(images(&frame).filter(|m| m.texture_id == id).count(), 2);
+        let reactions = format!("{} reactions", skin.guide().name());
+        assert!(labels(&frame).any(|(s, _)| s == reactions));
+        let shortcut = format!("Show or hide {}", skin.guide().name());
+        assert!(labels(&frame).any(|(s, _)| s == shortcut));
+    }
+
+    render(&ctx, &mut app, size, vec![key(Key::Escape)]);
+    click_label(&ctx, &mut app, size, "Swarm");
+    let frame = render(&ctx, &mut app, size, vec![]);
+    let pos = labels(&frame)
+        .find(|(s, _)| *s == "Agents")
+        .unwrap()
+        .1
+        .center();
+    // The board is discarded when its sheet closes. Inject synthetic data
+    // in the opening frame so the click never reads a real local job.
+    app.agents = Some(agents::Board::empty_fixture());
+    let mut events = vec![Event::PointerMoved(pos)];
+    events.extend([true, false].map(|pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    }));
+    render(&ctx, &mut app, size, events);
+    assert_eq!(app.dialog, Some(Dialog::Agents));
+    // A live theme command can arrive while a sheet is still open.
+    for skin in Skin::ALL {
+        app.theme = skin;
+        skin.install(&ctx);
+        let frame = render(&ctx, &mut app, size, vec![]);
+        let id = check_guide(&ctx, &frame, skin);
+        assert_eq!(portraits[&id], skin);
+        assert!(labels(&frame).any(|(s, _)| s == "NO RECENT JOBS"));
+        assert_eq!(check_avatar(&ctx, &frame, skin, 48.).0, id);
+    }
+}
+
+#[test]
+fn guide_stays_in_sync_across_instruments_and_swarm_tabs() {
+    let (ctx, mut app) = fixture();
+    app.private = true;
+    populate(&mut app, 12);
+    let size = vec2(1760., 930.);
+    for skin in Skin::ALL {
+        app.theme = skin;
+        skin.install(&ctx);
+        let frame = render(&ctx, &mut app, size, vec![]);
+        let id = check_guide(&ctx, &frame, skin);
+        let check = |app: &mut App| {
+            let frame = render(&ctx, app, size, vec![]);
+            assert_eq!(check_guide(&ctx, &frame, skin), id);
+        };
+        let (_, toggle) = labels(&frame)
+            .find(|(s, _)| *s == skin.guide().name())
+            .unwrap();
+        click_at(&ctx, &mut app, size, toggle.center());
+        let hidden = render(&ctx, &mut app, size, vec![]);
+        assert!(!images(&hidden).any(|m| m.texture_id == id));
+        click_label(&ctx, &mut app, size, skin.guide().name());
+        check(&mut app);
+        for kind in Instrument::ALL {
+            let title = kind.style(skin.palette()).0;
+            let frame = render(&ctx, &mut app, size, vec![]);
+            // Skip the analyzer label in the title bar.
+            let (_, r) = labels(&frame)
+                .find(|(s, r)| *s == title && r.center().y > 80.)
+                .unwrap();
+            click_at(&ctx, &mut app, size, r.center());
+            assert_eq!(app.dialog, Some(Dialog::Instrument(kind)), "{skin:?}");
+            check(&mut app);
+            render(&ctx, &mut app, size, vec![key(Key::Escape)]);
+        }
+        for (name, pane) in [
+            ("Containers", Pane::Containers),
+            ("Swarm", Pane::Swarm),
+            ("Processes", Pane::Processes),
+        ] {
+            click_label(&ctx, &mut app, size, name);
+            assert_eq!(app.table.pane, pane);
+            check(&mut app);
+            if pane == Pane::Swarm {
+                click_label(&ctx, &mut app, size, "Trees");
+                assert_eq!(app.dialog, Some(Dialog::Tree));
+                for tab in ["Usage", "Tasks", "Tree"] {
+                    click_label(&ctx, &mut app, size, tab);
+                    check(&mut app);
+                    let panel = app.tree.as_ref().unwrap();
+                    assert_eq!(panel.is_usage(), tab == "Usage");
+                    assert_eq!(panel.is_tasks(), tab != "Tree");
+                }
+                render(&ctx, &mut app, size, vec![key(Key::Escape)]);
+                assert_eq!(app.dialog, None);
+            }
+        }
+        let frame = render(&ctx, &mut app, size, vec![]);
+        let (_, scope) = labels(&frame).find(|(s, _)| *s == "Swarm").unwrap();
+        click_at(&ctx, &mut app, size, scope.center());
+        assert!(app.swarm.combined());
+        for tab in ["Usage", "Tasks", "More", "Process trees"] {
+            click_label(&ctx, &mut app, size, tab);
+            check(&mut app);
+            match tab {
+                "Usage" => assert!(app.card_tree.as_ref().unwrap().is_usage()),
+                "Tasks" => assert!(app.card_tree.as_ref().unwrap().is_tasks()),
+                _ => (),
+            }
+        }
+        assert!(
+            app.card_tree
+                .as_ref()
+                .is_some_and(|t| !t.is_tasks() && !t.is_usage())
+        );
+        let local = if skin == Skin::Studio {
+            "Overview"
+        } else {
+            "This Mac"
+        };
+        let frame = render(&ctx, &mut app, size, vec![]);
+        let (_, scope) = labels(&frame).find(|(s, _)| *s == local).unwrap();
+        click_at(&ctx, &mut app, size, scope.center());
+        assert!(!app.swarm.combined());
+        check(&mut app);
+    }
+}
+
+#[test]
+fn clicking_the_guide_button_opens_the_selected_portrait_in_compact_windows() {
+    let (ctx, mut app) = fixture();
+    let size = vec2(960., 630.);
+    for skin in Skin::ALL {
+        app.theme = skin;
+        skin.install(&ctx);
+        click_label(&ctx, &mut app, size, skin.guide().name());
+        assert_eq!(app.dialog, Some(Dialog::Guide));
+        let frame = render(&ctx, &mut app, size, vec![]);
+        check_guide(&ctx, &frame, skin);
+        click_at(&ctx, &mut app, size, portrait(&frame).0.center());
+        let frame = render(&ctx, &mut app, size, vec![]);
+        assert!(labels(&frame).any(|(s, _)| s == skin.guide().hello()));
+        click_at(&ctx, &mut app, size, portrait(&frame).0.center());
+        render(&ctx, &mut app, size, vec![key(Key::Escape)]);
+        assert_eq!(app.dialog, None);
+    }
+}
+
+#[test]
+fn studio_settings_routes_keep_the_active_guide() {
+    let (ctx, mut app) = fixture();
+    app.private = true;
+    let size = vec2(1760., 930.);
+    app.theme = Skin::Studio;
+    app.theme.install(&ctx);
+    click_label(&ctx, &mut app, size, "Settings");
+    for (label, target) in [
+        ("History", Dialog::Recording),
+        ("Viewer", Dialog::Viewer),
+        ("Licenses", Dialog::Licenses),
+        ("Swarm", Dialog::Swarm),
+    ] {
+        assert_eq!(app.dialog, Some(Dialog::Settings));
+        click_label(&ctx, &mut app, size, label);
+        for skin in Skin::ALL {
+            app.theme = skin;
+            skin.install(&ctx);
+            let frame = render(&ctx, &mut app, size, vec![]);
+            assert_eq!(app.dialog.as_ref(), Some(&target));
+            check_guide(&ctx, &frame, skin);
+        }
+        click_at(&ctx, &mut app, size, pos2(5., 5.));
+    }
+    assert_eq!(app.dialog, None);
+}
+
+#[test]
+fn studio_guide_settings_and_layout_remain_reachable_as_the_sidebar_collapses() {
+    let (ctx, mut app) = fixture();
+    let root = ViewportId::ROOT.root_ui_id();
+    app.theme = Skin::Studio;
+    app.theme.install(&ctx);
+    let guide = app.theme.guide();
+    // The minimum physical window scales to a larger logical surface.
+    // Check both the icon rail and the narrower toolbar fallback.
+    for window in [
+        vec2(740., 480.),
+        vec2(960., 630.),
+        vec2(1024., 720.),
+        vec2(1300., 810.),
+        vec2(1370., 840.),
+    ] {
+        for _ in 0..2 {
+            render(&ctx, &mut app, window / ctx.zoom_factor(), vec![]);
+        }
+        let size = window / ctx.zoom_factor();
+        if !app.byte_docked(&ctx) {
+            click_label(&ctx, &mut app, size, guide.name());
+            assert_eq!(app.dialog, Some(Dialog::Guide), "{window:?}");
+        }
+        let frame = render(&ctx, &mut app, size, vec![]);
+        check_guide(&ctx, &frame, Skin::Studio);
+        if app.dialog.is_some() {
+            render(&ctx, &mut app, size, vec![key(Key::Escape)]);
+            render(&ctx, &mut app, size, vec![]);
+        }
+        let settings = ctx
+            .read_response(root.with(("studio-link", Glyph::Settings)))
+            .or_else(|| ctx.read_response(root.with("settings")))
+            .expect("settings button");
+        assert!(ctx.content_rect().contains_rect(settings.rect));
+        click_at(&ctx, &mut app, size, settings.rect.center());
+        assert_eq!(app.dialog, Some(Dialog::Settings), "{window:?}");
+        for (action, finish) in [("Edit Layout", "Cancel"), ("Layout", "Done")] {
+            click_label(&ctx, &mut app, size, action);
+            assert!(
+                app.tile_editor.is_some() && app.dialog.is_none(),
+                "{action} at {window:?}"
+            );
+            click_label(&ctx, &mut app, size, finish);
+            assert!(app.tile_editor.is_none(), "{finish} at {window:?}");
+        }
+    }
+}

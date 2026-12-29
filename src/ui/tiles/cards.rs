@@ -293,12 +293,7 @@ impl Tile {
             },
         );
         if selected {
-            p.rect_stroke(
-                r.shrink(1.),
-                3.,
-                Stroke::new(if moving { 2.5 } else { 1. }, ink),
-                StrokeKind::Inside,
-            );
+            panel_focus(p, r, Stroke::new(if moving { 2.5 } else { 1. }, ink));
         }
         let y = r.top() + 21.;
         for dx in [12., 17.] {

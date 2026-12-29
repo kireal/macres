@@ -35,13 +35,14 @@ with tempfile.TemporaryDirectory(prefix="MacRes themes ", dir="/tmp") as tmp:
     catalog = run("list")
     choices = {t["key"]: t["guide"] for t in catalog["themes"]}
     assert catalog["default"] == "night"
-    assert choices == dict(night="Byte", expanse="Vega", winamp="Riff", macos="Mica", terminal="Dash")
+    assert choices == dict(night="Byte", expanse="Vega", winamp="Riff", macos="Mica", studio="Quill")
     status = run("status")
     assert not status["running"] and status["theme"] == status["saved_theme"] == "night"
-    preview = run("set", "Dash", "--dry-run")
-    assert preview["theme"] == "terminal" and preview["saved_theme"] == "night"
+    preview = run("set", "Quill", "--dry-run")
+    assert preview["theme"] == "studio" and preview["saved_theme"] == "night"
     assert preview["dry_run"] and preview["would_change"] and not preview["changed"]
-    assert run("set", "missing", code=1)["exit_code"] == 1
+    for unavailable in ("missing", "terminal", "Dash"):
+        assert run("set", unavailable, code=1)["exit_code"] == 1
     assert not settings.parent.exists()
     assert not (home / "started").exists()
 
@@ -56,7 +57,11 @@ with tempfile.TemporaryDirectory(prefix="MacRes themes ", dir="/tmp") as tmp:
     env["MACRES_BIN"] = str(bundle)
     settings.parent.mkdir(parents=True)
     layout = "tiles=network:L,-cpu:M,gpu:S,memory:M,disk:L,-power:S"
-    settings.write_text(f"{layout}\ninterval_ms=5000\nrecording=off\nbyte=false\n")
+    settings.write_text(f"theme=terminal\n{layout}\ninterval_ms=5000\nrecording=off\nbyte=false\n")
+    legacy = settings.read_bytes()
+    assert run("status")["saved_theme"] == "night"
+    assert run("set", "Quill", "--dry-run")["theme"] == "studio"
+    assert settings.read_bytes() == legacy
     for key, guide in choices.items():
         before = settings.read_bytes()
         run("set", key, "--dry-run")
@@ -95,14 +100,14 @@ with tempfile.TemporaryDirectory(prefix="MacRes themes ", dir="/tmp") as tmp:
                 size = int.from_bytes(stream.read(2), "big")
                 command = json.loads(stream.read(size))
                 assert command["settings"] == expected
-                assert command.get("theme") == ("terminal" if expected == "configure" else None)
+                assert command.get("theme") == ("studio" if expected == "configure" else None)
                 if answer is not None:
                     body = json.dumps({"Ok": answer}).encode()
                     conn.sendall(len(body).to_bytes(2, "big") + body)
 
         for code, reply in ((2, status), (3, dict(status, theme="winamp"))):
             with subprocess.Popen(
-                ["/bin/sh", helper, "set", "terminal"], env=env, cwd=home,
+                ["/bin/sh", helper, "set", "studio"], env=env, cwd=home,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             ) as proc:
                 exchange("status", reply)

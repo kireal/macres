@@ -13,7 +13,7 @@ pub(crate) enum Skin {
     Expanse,
     Winamp,
     MacOS,
-    Terminal,
+    Studio,
 }
 
 /// Rendering policy for single and mirrored instrument histories.
@@ -22,7 +22,6 @@ pub(crate) enum Skin {
 pub(super) enum GraphStyle {
     Curve,
     Levels,
-    Blocks,
 }
 
 impl Skin {
@@ -31,7 +30,7 @@ impl Skin {
         Self::Expanse,
         Self::Winamp,
         Self::MacOS,
-        Self::Terminal,
+        Self::Studio,
     ];
     pub const USAGE: &str = "Choose a theme ID from macres theme list.";
 
@@ -47,7 +46,7 @@ impl Skin {
             Self::Expanse => "expanse",
             Self::Winamp => "winamp",
             Self::MacOS => "macos",
-            Self::Terminal => "terminal",
+            Self::Studio => "studio",
         }
     }
 
@@ -57,7 +56,7 @@ impl Skin {
             Self::Expanse => "Expanse",
             Self::Winamp => "Winamp Classic",
             Self::MacOS => "macOS",
-            Self::Terminal => "Terminal",
+            Self::Studio => "Studio",
         }
     }
 
@@ -67,15 +66,18 @@ impl Skin {
             Self::Expanse => &EXPANSE,
             Self::Winamp => &WINAMP,
             Self::MacOS => &MACOS,
-            Self::Terminal => &TERMINAL,
+            Self::Studio => &STUDIO,
         }
+    }
+
+    pub(super) const fn light(self) -> bool {
+        matches!(self, Self::MacOS | Self::Studio)
     }
 
     pub(super) const fn graph_style(self) -> GraphStyle {
         match self {
-            Self::Night | Self::Expanse | Self::MacOS => GraphStyle::Curve,
+            Self::Night | Self::Expanse | Self::MacOS | Self::Studio => GraphStyle::Curve,
             Self::Winamp => GraphStyle::Levels,
-            Self::Terminal => GraphStyle::Blocks,
         }
     }
 
@@ -86,8 +88,8 @@ impl Skin {
             d.insert_temp(id, self);
             before
         });
-        if previous.is_none_or(|old| (old == Skin::Terminal) != (self == Skin::Terminal)) {
-            super::style::install_fonts(ctx, self);
+        if previous.is_none() {
+            super::style::install_fonts(ctx);
         }
         super::style::apply_visuals(ctx, self.palette());
         super::menu::guide(self.guide().name());
@@ -161,19 +163,6 @@ pub(crate) struct Palette {
     pub bubble_edge: Color32,
     pub readout: Color32,
     pub selection: Color32,
-}
-
-impl Palette {
-    /// ANSI load bands use absolute utilization, independent of auto-scaling.
-    pub fn load_color(&self, percent: f32) -> Color32 {
-        if percent <= 100. / 3. {
-            self.accent
-        } else if percent <= 200. / 3. {
-            self.warning
-        } else {
-            self.danger
-        }
-    }
 }
 
 const NIGHT: Palette = Palette {
@@ -328,42 +317,43 @@ const MACOS: Palette = Palette {
     selection: rgb(0xc3ddff),
 };
 
-const TERMINAL: Palette = Palette {
-    id: Skin::Terminal,
-    base: rgb(0x101218),
-    header: rgb(0x161922),
-    panel: rgb(0x13161e),
-    raised: rgb(0x1d222e),
-    inset: rgb(0x101218),
-    edge: rgb(0x3b4355),
-    readout_edge: rgb(0x535e75),
-    line: rgb(0x292f3d),
-    bright: rgb(0xf1f3ff),
-    text: rgb(0xdbe2f1),
-    muted: rgb(0xa8b3ca),
-    dim: rgb(0x99a5bd),
-    accent: rgb(0x83e5b2),
-    secondary: rgb(0xc5a2ff),
-    memory: rgb(0x7dbaff),
-    warning: rgb(0xffcf82),
-    network: rgb(0x55dbeb),
-    danger: rgb(0xff907f),
-    upload: rgb(0xfa92c2),
-    positive: rgb(0x83e5b2),
-    grid_x: rgb(0x191d28),
-    grid_y: rgb(0x222836),
-    axis: rgb(0x626d83),
-    stripe: rgb(0x151922),
-    hover: rgb(0x212635),
-    selected: rgb(0x243145),
-    active_bg: rgb(0x17302d),
-    active_edge: rgb(0x3b8369),
-    alt_bg: rgb(0x292239),
-    alt_edge: rgb(0x785aa6),
-    bubble_bg: rgb(0x151b26),
-    bubble_edge: rgb(0x343e51),
-    readout: rgb(0x1b2431),
-    selection: rgb(0x3b4967),
+// Quiet utility window with white cards, an indigo selection and teal status.
+const STUDIO: Palette = Palette {
+    id: Skin::Studio,
+    base: rgb(0xf6f6f7),
+    header: rgb(0xececee),
+    panel: rgb(0xffffff),
+    raised: rgb(0xf0f0f3),
+    inset: rgb(0xf9f9fb),
+    edge: rgb(0xdedee3),
+    readout_edge: rgb(0xbabac5),
+    line: rgb(0xe7e7eb),
+    bright: rgb(0x232329),
+    text: rgb(0x36363d),
+    muted: rgb(0x5e5e68),
+    dim: rgb(0x63636e),
+    accent: rgb(0x424bd1),
+    secondary: rgb(0x8143ac),
+    memory: rgb(0x006f66),
+    warning: rgb(0x945400),
+    network: rgb(0x09699b),
+    danger: rgb(0xb0364e),
+    upload: rgb(0x983d8b),
+    positive: rgb(0x006f66),
+    grid_x: rgb(0xf2f2f5),
+    grid_y: rgb(0xededf2),
+    axis: rgb(0xc3c3cd),
+    stripe: rgb(0xfafafc),
+    hover: rgb(0xf2f2fa),
+    selected: rgb(0xe8e9fc),
+    active_bg: rgb(0xe6e7fc),
+    active_edge: rgb(0xbabef6),
+    alt_bg: rgb(0xf2eafa),
+    alt_edge: rgb(0xd7bbeb),
+    bubble_bg: rgb(0xf5f5fc),
+    bubble_edge: rgb(0xe0e0f5),
+    readout: rgb(0xf5f5fa),
+    selection: rgb(0xc9ceff),
 };
 
 #[cfg(test)]

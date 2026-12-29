@@ -6,11 +6,16 @@ const inspector = (() => {
   const page = $("inspect"), cards = $("cards");
   // Only apply a curated theme. The Mac supplies an ID, never CSS or a URL.
   const guides = {
-    night:   {name:"Byte", role:"Activity guide", recap:"Recap", intro:"", peak:" jumped to "},
-    expanse: {name:"Vega", role:"Flight navigator", recap:"Briefing", intro:"Systems check. ", peak:" spike detected at "},
-    winamp:  {name:"Riff", role:"Studio DJ", recap:"Highlights", intro:"Here’s the mix. ", peak:" hit a high of "},
-    macos:   {name:"Mica", role:"Desk companion", recap:"Summary", intro:"Here’s what I noticed. ", peak:" climbed to "},
-    terminal:{name:"Dash", role:"Shell guide", recap:"Status", intro:"Status · ", peak:" burst · "}
+    night:   {name:"Byte", role:"Activity guide", recap:"Recap", intro:"", peak:" jumped to ",
+      waiting:"Hi, I’m Byte! I’m taking my first readings."},
+    expanse: {name:"Vega", role:"Flight navigator", recap:"Briefing", intro:"Systems check. ", peak:" spike detected at ",
+      waiting:"Vega on station. Waiting for the first readings before I report on this Mac."},
+    winamp:  {name:"Riff", role:"Studio DJ", recap:"Highlights", intro:"Here’s the mix. ", peak:" hit a high of ",
+      waiting:"Hey, I’m Riff. Give me a moment to get these meters moving."},
+    macos:   {name:"Mica", role:"Desk companion", recap:"Summary", intro:"Here’s what I noticed. ", peak:" climbed to ",
+      waiting:"Hello, I’m Mica. I’m settling in while your Mac takes its first readings."},
+    studio:  {name:"Quill", role:"Librarian", recap:"Overview", intro:"Here’s the overview. ", peak:" peaked at ",
+      waiting:"Quill here. I’ll have an overview when the first readings arrive."}
   };
   let guide = guides.night;
   function appearance(id) {
@@ -19,7 +24,7 @@ const inspector = (() => {
     if (root.dataset.theme===theme) return;
     root.dataset.theme=theme;
     guide=guides[theme];
-    $("guide").textContent=theme==="macos"?guide.name:guide.name.toUpperCase();
+    $("guide").textContent=theme==="macos" || theme==="studio"?guide.name:guide.name.toUpperCase();
     page.querySelector(".scene").setAttribute("aria-label",guide.name);
     $("prompts").firstElementChild.textContent=guide.recap;
     document.querySelector('meta[name="theme-color"]').content=getComputedStyle(root).getPropertyValue("--header").trim();
@@ -202,8 +207,6 @@ const inspector = (() => {
     const index={cpu:0,memory:1,disk:2,network:3}[key];
     side.textContent = machine<0 && !cursor && m.live ? data.coverage[index]+"/"+data.coverage[4]+" hosts" : sub[key];
     values[0].textContent=paired?(first===3?"R ":"↓ ")+shown(first):shown(first);
-    values[0].style.color=box && model.paint.load && number(row?.[first])
-      ? MacResCharts.ink(model.paint,first,0,row[first]) : "";
     values[1].textContent=key==="memory"?used:"";
     values[2].textContent=paired?(first===3?"W ":"↑ ")+shown(first+1):"";
     axis[0].textContent="−"+shortTime(range);
@@ -263,8 +266,8 @@ const inspector = (() => {
         if (!cols.includes(2) && number(p[2])) text+=" Memory was at "+percent(p[2])+".";
         pose=1;
       }
-    } else if (guide===guides.terminal && machine===0 && !row) {
-      text="Dash here. Waiting for the first local samples.";
+    } else if (machine===0 && !row) {
+      text=guide.waiting;
       pose=2;
     } else if (!m.live || !row) {
       text=m.state==="Not monitoring"?"Swarm monitoring is off on the Mac. I can only show measurements the Mac is already collecting.":"Waiting for "+m.name+" to report. Unavailable readings are left blank.";

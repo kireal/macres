@@ -86,43 +86,9 @@ const MacResCharts = (() => {
     return cells;
   }
 
-  // Load thresholds are absolute percentages, even when a quiet CPU or GPU
-  // uses a smaller plot scale. Other metrics keep their own series colors.
-  function ink(paint,col,index,value) {
-    if (paint.load && (col===1 || col===7)) return paint.load[value<=100/3?0:value<=200/3?1:2];
-    return paint.colors[index];
-  }
-
-  // Solid, adjoining terminal blocks with the vertical precision of partial
-  // character cells. Only visible peaks should intercept pointer inspection.
-  function blocks(ctx,cells,max,color,{zero,top,dx,dy,pitch}) {
-    const steps=Math.max(1,Math.round(Math.abs(top-zero)/(2*dy)));
-    const step=(top-zero)/steps;
-    cells.forEach((cell,j)=>{
-      const {sum,weight,peak}=cell;
-      if (peak<0) return;
-      const x=Math.round(2*dx+j*pitch), width=Math.round(2*dx+(j+1)*pitch)-x;
-      if (weight) {
-        const mean=sum/weight;
-        const level=Math.round(mean/max*steps);
-        ctx.fillStyle=color(mean);
-        // A hairline at zero distinguishes idle periods from missing data.
-        ctx.fillRect(x,zero,width,Math.round(level*step) || Math.sign(step));
-        if (peak-mean<=max/steps) {
-          cell.age=undefined;
-          return;
-        }
-      }
-      const py=Math.round(zero+(top-zero)*peak/max);
-      ctx.fillStyle=color(peak);
-      ctx.fillRect(x,py,width,Math.sign(step)*Math.max(1,Math.round(dy)));
-    });
-  }
-
   // Rasterize once per snapshot in backing pixels. Dragging the cursor or
   // animating a sample then costs a single blit, even on a full-width plot.
-  function analyzer({cols,paint},box,rows,gap) {
-    const {bitmap,w,h,seconds,max,y,dpr,theme}=box;
+  function analyzer({cols,paint},{bitmap,w,h,seconds,max,y,dpr},rows,gap) {
     const ctx=bitmap.getContext("2d"), dx=bitmap.width/w, dy=bitmap.height/h;
     const n=Math.min(176,Math.max(1,Math.round((w-4)/5.5)));
     const pitch=(w-4)*dx/n, space=Math.max(1,Math.round(.75*dpr));
@@ -130,16 +96,11 @@ const MacResCharts = (() => {
     ctx.fillRect(0,0,bitmap.width,bitmap.height);
     return cols.map((col,i)=>{
       const zero=Math.round(y(0,col)*dy), top=Math.round(y(max,col)*dy);
-      const cells=levels(rows,col,gap,seconds*1000,n);
-      if (theme==="terminal") {
-        blocks(ctx,cells,max,v=>ink(paint,col,i,v),{zero,top,dx,dy,pitch});
-        return {col,cells};
-      }
       const count=Math.min(56,Math.max(1,Math.floor(Math.abs(top-zero)/Math.max(3.15*dy,space+1))));
       const height=(top-zero)/count, color=paint.colors[i];
       const ramp=ctx.createLinearGradient(0,zero,0,top);
       ramp.addColorStop(0,color+"4d"); ramp.addColorStop(1,color);
-      const caps=new Path2D();
+      const caps=new Path2D(), cells=levels(rows,col,gap,seconds*1000,n);
       cells.forEach(({sum,weight,peak},j)=>{
         const x=Math.round(2*dx+j*pitch+space/2), width=Math.round(2*dx+(j+1)*pitch-space/2)-x;
         const lit=weight ? Math.floor(count*sum/weight/max) : 0;
@@ -175,7 +136,6 @@ const MacResCharts = (() => {
       const style=getComputedStyle(canvas);
       const get=key=>style.getPropertyValue("--"+key).trim();
       model.paint={theme,colors:[get("color"),get("other")],surface:get("panel"),inset:get("inset"),ticks:get("line"),cursor:get("text")};
-      if (theme==="terminal") model.paint.load=[get("accent"),get("warning"),get("danger")];
     }
     const {colors}=model.paint;
     const width=Math.round(w*dpr),height=Math.round(h*dpr);
@@ -188,15 +148,15 @@ const MacResCharts = (() => {
     // Only opposite directions can share a meter. Keep overlaid series
     // and the shared-scale cross-host replay lanes as curves.
     const pair=cols.length===2 && ((cols[0]===3 && cols[1]===4) || (cols[0]===5 && cols[1]===6));
-    const bars=(theme==="winamp" || theme==="terminal") && plot.sharedMax==null && (pair || cols.length===1);
-    const mirrored=bars && pair;
+    const led=theme==="winamp" && plot.sharedMax==null && (pair || cols.length===1);
+    const mirrored=led && pair;
     const base=mirrored?h/2:h-2;
     const y=(v,col)=>{
       const fraction=Math.min(1,Math.max(0,v/max));
       if (mirrored) return base+(col===cols[1]?1:-1)*(2+fraction*(base-5));
       return base-fraction*(h-5);
     };
-    const lines=bars?[]:cols.map((col,i)=>{
+    const lines=led?[]:cols.map((col,i)=>{
       const gradient=ctx.createLinearGradient(0,0,0,h);
       gradient.addColorStop(0,colors[i]+"52"); gradient.addColorStop(1,colors[i]+"08");
       return {...trace(rows,col,gap,x,y,base),gradient};
@@ -206,9 +166,11 @@ const MacResCharts = (() => {
       const py=Math.round(base*i/4)+.5;
       grid.moveTo(0,py); grid.lineTo(w,py);
     }
-    for (let i=1;i<6;i++) {
-      const px=Math.round(w*i/6)+.5;
-      grid.moveTo(px,0); grid.lineTo(px,h);
+    if (theme!=="studio") {
+      for (let i=1;i<6;i++) {
+        const px=Math.round(w*i/6)+.5;
+        grid.moveTo(px,0); grid.lineTo(px,h);
+      }
     }
     let peak;
     if (seconds===60) {
@@ -219,7 +181,7 @@ const MacResCharts = (() => {
       }
     }
     const box={ctx,w,h,base,old,max,x,y,lines,grid,peak,plot,seconds,dpr,theme,mirrored};
-    if (bars) {
+    if (led) {
       const bitmap=cache?.bitmap || document.createElement("canvas");
       if (bitmap.width!==width) bitmap.width=width;
       if (bitmap.height!==height) bitmap.height=height;
@@ -276,16 +238,14 @@ const MacResCharts = (() => {
       ctx.strokeStyle=model.paint.cursor; ctx.lineWidth=1;
       ctx.beginPath(); ctx.moveTo(px,0); ctx.lineTo(px,h); ctx.stroke();
       cols.forEach((col,i)=>{
-        const v=cursor.row?.[col];
-        if (Number.isFinite(v)) dot(px,y(v,col),box.bitmap?ink(model.paint,col,i,v):colors[i],3.8);
+        if (Number.isFinite(cursor.row?.[col])) dot(px,y(cursor.row[col],col),colors[i],3.8);
       });
     } else if (peak) {
       // Keep the label and its touch target on the moving trace. A new
       // sample can start outside the canvas during a scale transition.
       const px=x(peak.age)+offset, py=base+(y(peak.v,peak.col)-base)*scale;
       if (px>w || py<0 || py>h) return;
-      const index=cols.indexOf(peak.col);
-      const color=box.bitmap?ink(model.paint,peak.col,index,peak.v):colors[index];
+      const color=colors[cols.indexOf(peak.col)];
       ctx.font="bold "+(w<235?"10":"12")+"px ui-monospace,Menlo,monospace";
       const title=peak.title??=value(peak.col,peak.v);
       const width=peak.width??=Math.ceil(ctx.measureText(title).width)+10;
@@ -318,5 +278,5 @@ const MacResCharts = (() => {
     const center=box.base+(box.y(cell.peak,col)-box.base)*box.scale;
     if (Math.abs(py-center)<=2) return cell.age;
   }
-  return {prepare,paint,burstAt,capAt,ink};
+  return {prepare,paint,burstAt,capAt};
 })();

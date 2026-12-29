@@ -1,6 +1,6 @@
-//! One frozen report drives every track, event and Byte readout. Navigation
+//! One frozen report drives every track, event and guide readout. Navigation
 //! never queries SQLite or reorders hosts. Only an explicit reload reads again.
-use super::{detail::action, format as fmt, glyph::Glyph, style::*};
+use super::{byte::Byte, detail::action, format as fmt, glyph::Glyph, style::*};
 use crate::archive::{
     analysis::{self, Event, Host, Kind, Report, Usage},
     cli::Profile,
@@ -130,7 +130,7 @@ impl State {
         self.result.is_some()
     }
 
-    fn show(&mut self, ui: &mut Ui, area: Rect, y: f32, logo: TextureId, private: bool) {
+    fn show(&mut self, ui: &mut Ui, area: Rect, y: f32, guide: &Byte, private: bool) {
         let pal = palette(ui.ctx());
         let x = area.right() - 307.;
         for (i, (label, minutes)) in [("1h", 60), ("24h", 1440), ("7d", 10080)]
@@ -184,7 +184,7 @@ impl State {
                     pal.muted,
                     false,
                 );
-                self.replay.draw(ui, area, logo, data, &mut self.profile);
+                self.replay.draw(ui, area, guide, data, &mut self.profile);
                 return;
             }
         };
@@ -343,7 +343,7 @@ impl Replay {
         &mut self,
         ui: &mut Ui,
         area: Rect,
-        logo: TextureId,
+        guide: &Byte,
         data: &Report,
         profile: &mut Profile,
     ) {
@@ -397,7 +397,7 @@ impl Replay {
                 .with_max_y(note.top() - 10.),
             data,
         );
-        self.note(ui, note, data, logo);
+        self.note(ui, note, data, guide);
     }
 
     fn options(&mut self, ui: &mut Ui, line: Rect, data: &Report, profile: &mut Profile) {
@@ -570,7 +570,7 @@ impl Replay {
         }
     }
 
-    fn note(&self, ui: &Ui, area: Rect, data: &Report, logo: TextureId) {
+    fn note(&self, ui: &Ui, area: Rect, data: &Report, guide: &Byte) {
         let pal = palette(ui.ctx());
         let h = &data.hosts[self.host];
         let u = &h.points[self.bin];
@@ -616,12 +616,7 @@ impl Replay {
         let p = ui.painter();
         panel(p, area, pal.edge, pal.inset);
         let y = area.center().y;
-        p.image(
-            logo,
-            rect(area.left() + 12., y - 24., 48., 48.),
-            Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
-            Color32::WHITE,
-        );
+        guide.avatar(p, rect(area.left() + 12., y - 24., 48., 48.));
         let x = area.left() + 74.;
         let name = left(p, x, y - 11., &when, mono(13.), pal.warning);
         let label = format!("{}   ·   {headline}", h.name);
@@ -803,10 +798,10 @@ impl super::App {
             let data = tasks.frozen.clone().unwrap_or_else(|| {
                 self.task_snapshot(ui.ctx(), self.table.pane == super::Pane::Swarm)
             });
-            tasks.show(ui, area, y, self.logo.id(), data);
+            tasks.show(ui, area, y, &self.byte, data);
             self.report.tasks = Some(tasks);
         } else {
-            self.report.show(ui, area, y, self.logo.id(), self.private);
+            self.report.show(ui, area, y, &self.byte, self.private);
         }
     }
 }

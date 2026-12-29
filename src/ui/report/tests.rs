@@ -1,7 +1,7 @@
 use super::*;
 use crate::ui::{
     Dialog,
-    tests::{click_label, fixture, key, labels, render},
+    tests::{click_label, fixture, guide_navigation::check_avatar, key, labels, render},
 };
 use eframe::egui::Event as Input;
 
@@ -85,6 +85,50 @@ fn loaded(data: Report) -> State {
     state
 }
 
+const TRACKS: [(&str, Metric); 5] = [
+    ("Free RAM", Metric::Ram),
+    ("Network", Metric::Network),
+    ("Disk I/O", Metric::Disk),
+    ("Job fit", Metric::Fit(Profile::RustBuild)),
+    ("Apps", Metric::AppCpu),
+];
+
+#[test]
+fn report_footers_follow_the_theme_across_history_and_frozen_tasks() {
+    let (ctx, mut app) = fixture();
+    let size = vec2(1100., 720.);
+    app.private = true;
+    app.byte.enabled = false;
+    app.dialog = Some(Dialog::Report);
+    app.report = loaded(sample(4, 60, 1));
+
+    let check = |app: &mut crate::ui::App, edge: f32| {
+        let frame = render(&ctx, app, size, vec![]);
+        let (_, r) = check_avatar(&ctx, &frame, app.theme, edge);
+        assert!(r.center().y > size.y * 0.6, "expected the footer portrait");
+    };
+    for theme in Skin::ALL {
+        app.theme = theme;
+        theme.install(&ctx);
+        // The guide follows theme changes even while the readings are frozen.
+        if app.report.is_tasks() {
+            check(&mut app, 40.);
+            click_label(&ctx, &mut app, size, "History");
+        }
+        for (label, metric) in TRACKS.into_iter().chain([("CPU", Metric::Cpu)]) {
+            click_label(&ctx, &mut app, size, label);
+            assert_eq!(app.report.replay.metric, metric);
+            check(&mut app, 48.);
+        }
+        click_label(&ctx, &mut app, size, "Tasks now");
+        assert!(app.report.tasks_live());
+        check(&mut app, 40.);
+        click_label(&ctx, &mut app, size, "Freeze");
+        assert!(!app.report.tasks_live());
+        check(&mut app, 40.);
+    }
+}
+
 #[test]
 fn frozen_replay_supports_motion_keys_gaps_and_clicks_without_requerying() {
     let size = vec2(1100., 720.);
@@ -108,13 +152,7 @@ fn frozen_replay_supports_motion_keys_gaps_and_clicks_without_requerying() {
     frame(&mut app, vec![Input::PointerMoved(pos2(530., y))]);
     assert_eq!(app.report.replay.host, 0);
     assert!((23..35).contains(&app.report.replay.bin));
-    for (label, metric) in [
-        ("Free RAM", Metric::Ram),
-        ("Network", Metric::Network),
-        ("Disk I/O", Metric::Disk),
-        ("Job fit", Metric::Fit(Profile::RustBuild)),
-        ("Apps", Metric::AppCpu),
-    ] {
+    for (label, metric) in TRACKS {
         click_label(&ctx, &mut app, size, label);
         assert_eq!(app.report.replay.metric, metric);
         if matches!(metric, Metric::Fit(_)) {

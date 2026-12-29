@@ -16,6 +16,7 @@ mod reader;
 mod report;
 use preferences::Preferences;
 mod settings;
+mod studio;
 mod style;
 mod swarm;
 mod table;
@@ -141,6 +142,24 @@ pub struct App {
     logo: TextureHandle,
     artwork: appearance::Artwork,
     capture: Option<Capture>,
+}
+
+fn title_drag(ui: &Ui, area: Rect, index: usize) {
+    if !area.is_positive() {
+        return;
+    }
+    let drag = ui.interact(
+        area,
+        ui.scope_id().with(("title-bar", index)),
+        Sense::click_and_drag(),
+    );
+    if drag.double_clicked() {
+        let maxed = ui.input(|i| i.viewport().maximized.unwrap_or(false));
+        ui.ctx()
+            .send_viewport_cmd(ViewportCommand::Maximized(!maxed));
+    } else if drag.drag_started() {
+        ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+    }
 }
 
 impl App {
@@ -777,6 +796,30 @@ impl App {
         }
     }
 
+    fn dashboard_status(&self, ctx: &Context) -> (Tone, &'static str) {
+        let combined = self.table.pane == Pane::Swarm && self.swarm.combined();
+        let (mut light, mut state) = self.status(ctx);
+        if combined && !self.schedule.paused && !matches!(state, "DELAYED" | "STOPPED") {
+            let (live, total) = self.swarm.coverage();
+            (light, state) = if live == 0 {
+                (Tone::Neutral, "WAITING")
+            } else if live < total {
+                (Tone::Warning, "PARTIAL")
+            } else {
+                (Tone::Live, "LIVE")
+            };
+        }
+        (light, state)
+    }
+
+    fn settings_hint(&self) -> &'static str {
+        self.recorder.problem().unwrap_or(if self.viewer.enabled() {
+            "Settings • Viewer enabled  [F1]"
+        } else {
+            "Settings and shortcuts  [F1]"
+        })
+    }
+
     fn header(&mut self, ui: &Ui, r: Rect) {
         let pal = palette(ui.ctx());
         let p = ui.painter();
@@ -790,7 +833,6 @@ impl App {
             fill(p, r, pal.header);
         }
 
-        let maxed = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
         let start = r.right() - 316.;
         // Keep the native traffic lights accessible even at the smallest zoom.
         let brand_x = r.left() + (78. / ctx.zoom_factor()).max(74.);
@@ -817,19 +859,9 @@ impl App {
         hline(p, r.left(), r.bottom() - 1.0, r.width(), pal.edge);
         vline(p, x - 1.0, y - 10.0, 20.0, pal.edge);
         let combined = self.table.pane == Pane::Swarm && self.swarm.combined();
-        let (mut light, mut state) = self.status(ctx);
-        if combined && !self.schedule.paused && !matches!(state, "DELAYED" | "STOPPED") {
-            let (live, total) = self.swarm.coverage();
-            (light, state) = if live == 0 {
-                (Tone::Neutral, "WAITING")
-            } else if live < total {
-                (Tone::Warning, "PARTIAL")
-            } else {
-                (Tone::Live, "LIVE")
-            };
-        }
+        let (light, state) = self.dashboard_status(ctx);
         let light = light.color(pal);
-        if matches!(pal.id, Skin::MacOS | Skin::Expanse) {
+        if matches!(pal.id, Skin::MacOS | Skin::Expanse | Skin::Studio) {
             p.circle_filled(pos2(x + 19., y), 4., light);
         } else {
             fill(p, rect(x + 15.0, y - 4.0, 8.0, 8.0), light);
@@ -859,19 +891,7 @@ impl App {
         .into_iter()
         .enumerate()
         {
-            if !area.is_positive() {
-                continue;
-            }
-            let drag = ui.interact(
-                area,
-                ui.scope_id().with(("title-bar", i)),
-                Sense::click_and_drag(),
-            );
-            if drag.double_clicked() {
-                ctx.send_viewport_cmd(ViewportCommand::Maximized(!maxed));
-            } else if drag.drag_started() {
-                ctx.send_viewport_cmd(ViewportCommand::StartDrag);
-            }
+            title_drag(ui, area, i);
         }
         field(p, toggle, pal.edge, pal.inset);
         for (i, (label, glyph, color, hint)) in [
@@ -933,19 +953,25 @@ impl App {
                 self.set_dashboard(i == 1);
             }
         }
-        let origin = r.right() - 51.;
-        if button(
-            ui,
-            rect(origin, y - 17.0, 34.0, 34.0),
-            "settings",
-            Glyph::Settings,
-            false,
-            self.recorder.problem().unwrap_or(if self.viewer.enabled() {
-                "Settings • Viewer enabled  [F1]"
-            } else {
-                "Settings and shortcuts  [F1]"
-            }),
-        ) {
+        self.header_controls(ui, r, false);
+    }
+
+    fn header_controls(&mut self, ui: &Ui, r: Rect, sidebar: bool) {
+        let ctx = ui.ctx();
+        let pal = palette(ctx);
+        let p = ui.painter();
+        let y = r.center().y;
+        let origin = r.right() - if sidebar { 113. } else { 51. };
+        if !sidebar
+            && button(
+                ui,
+                rect(origin, y - 17., 34., 34.),
+                "settings",
+                Glyph::Settings,
+                false,
+                self.settings_hint(),
+            )
+        {
             self.dialog = Some(Dialog::Settings);
         }
         if button(
@@ -1015,11 +1041,22 @@ impl App {
                 }
             }
         });
-        let guide = rect(speed.left() - 92., y - 17., 84., 34.);
+        let guide = if sidebar {
+            rect(origin + 2., y - 17., 95., 34.)
+        } else {
+            rect(speed.left() - 92., y - 17., 84., 34.)
+        };
         let talk = click(ui, guide, "toggle-byte");
         let active = self.byte_docked(ctx);
         let hot = talk.hovered() || talk.has_focus();
-        let (fg, edge, bg) = if active {
+        let (fg, edge, bg) = if sidebar {
+            let indigo = if hot {
+                blend(pal.accent, pal.bright, 0.15)
+            } else {
+                pal.accent
+            };
+            (Color32::WHITE, indigo, indigo)
+        } else if active {
             (
                 pal.secondary,
                 if hot { pal.secondary } else { pal.alt_edge },
@@ -1031,15 +1068,20 @@ impl App {
             (pal.text, pal.edge, pal.raised)
         };
         field(p, guide, edge, bg);
-        Glyph::Talk.paint(p, pos2(guide.left() + 19., y), 18., fg);
+        let label_x = guide.left() + if sidebar { 7. } else { 0. };
+        Glyph::Talk.paint(p, pos2(label_x + 19., y), 18., fg);
         let name = pal.id.guide().name();
-        left(p, guide.left() + 36., y, name, sans(14.), fg);
+        left(p, label_x + 36., y, name, sans(14.), fg);
         if talk
             .on_hover_text(format!("Show or hide {name}  [B]"))
             .clicked()
         {
             self.toggle_byte(ctx);
         }
+        if sidebar {
+            return;
+        }
+        let start = r.right() - 316.;
         if self.viewer.enabled() {
             let color = if self.viewer.watching() {
                 pal.accent
@@ -1418,7 +1460,19 @@ impl eframe::App for App {
         let margin = if compact { 10.0 } else { 15.0 };
         let gap = if compact { 9.0 } else { 12.0 };
         let footer_h = if compact { 34.0 } else { 40.0 };
-        self.header(ui, r.with_max_y(r.top() + header_h));
+        let original_left = r.left();
+        let r = if pal.id == Skin::Studio {
+            self.studio_sidebar(ui, r, margin, gap)
+        } else {
+            r
+        };
+        let title = r.with_max_y(r.top() + header_h);
+        if r.left() > original_left {
+            self.studio_title(ui, title, margin);
+            self.header_controls(ui, title, true);
+        } else {
+            self.header(ui, title);
+        }
         let mut body = rect(
             r.left() + margin,
             r.top() + header_h + gap,

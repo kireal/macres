@@ -16,7 +16,7 @@ fn pixel_family() -> FontFamily {
 }
 impl Palette {
     pub fn backdrop(&self, opacity: u8) -> Color32 {
-        let opacity = if self.id == Skin::MacOS {
+        let opacity = if self.id.light() {
             opacity / 2
         } else {
             opacity
@@ -31,8 +31,7 @@ impl Palette {
             Skin::Night => FontId::new(size, pixel_family()),
             Skin::Expanse => mono((size * 0.60).max(11.)),
             Skin::Winamp => mono((size * 0.61).max(11.)),
-            Skin::MacOS => sans((size * 0.68).max(12.)),
-            Skin::Terminal => mono((size * 0.59).max(11.)),
+            Skin::MacOS | Skin::Studio => sans((size * 0.68).max(12.)),
         }
     }
 }
@@ -43,7 +42,7 @@ pub fn sans(size: f32) -> FontId {
     FontId::proportional(size)
 }
 
-pub(super) fn install_fonts(ctx: &egui::Context, theme: Skin) {
+pub(super) fn install_fonts(ctx: &egui::Context) {
     let mut defs = FontDefinitions::default();
     for (name, family, bytes) in [
         (
@@ -73,24 +72,11 @@ pub(super) fn install_fonts(ctx: &egui::Context, theme: Skin) {
         .get_mut(&pixel_family())
         .unwrap()
         .push("Geist".into());
-    // Swap the window's body face as well as its display type. Compact
-    // labels have space for a narrower face than the numeric columns.
-    if theme == Skin::Terminal {
-        let mut body = FontData::from_static(include_bytes!(
-            "../../assets/fonts/JetBrainsMono-Medium.ttf"
-        ));
-        body.tweak.scale = 0.90;
-        defs.font_data.insert("TerminalBody".into(), body.into());
-        defs.families
-            .get_mut(&FontFamily::Proportional)
-            .unwrap()
-            .insert(0, "TerminalBody".into());
-    }
     ctx.set_fonts(defs);
 }
 
 pub(super) fn apply_visuals(ctx: &egui::Context, pal: &Palette) {
-    let mut visuals = if pal.id == Skin::MacOS {
+    let mut visuals = if pal.id.light() {
         ctx.set_theme(Theme::Light);
         Visuals::light()
     } else {
@@ -99,8 +85,8 @@ pub(super) fn apply_visuals(ctx: &egui::Context, pal: &Palette) {
     };
     let radius = match pal.id {
         Skin::Night => 3,
-        Skin::MacOS => 10,
-        Skin::Expanse | Skin::Winamp | Skin::Terminal => 1,
+        Skin::MacOS | Skin::Studio => 10,
+        Skin::Expanse | Skin::Winamp => 1,
     };
     visuals.window_fill = pal.raised;
     visuals.panel_fill = pal.base;
@@ -215,21 +201,54 @@ fn bevel(p: &Painter, r: Rect, edge: Color32, bg: Color32, recessed: bool) {
     }
 }
 
-fn chassis(p: &Painter, r: Rect, border: Color32, bg: Color32) {
-    let cut = 7.0_f32.min(r.height() * 0.25).min(r.width() * 0.25);
-    let points = vec![
+fn chassis_points(r: Rect, cut: f32) -> Vec<Pos2> {
+    vec![
         r.left_top() + vec2(cut, 0.),
         r.right_top(),
         r.right_bottom() - vec2(0., cut),
         r.right_bottom() - vec2(cut, 0.),
         r.left_bottom(),
         r.left_top() + vec2(0., cut),
-    ];
-    p.add(Shape::convex_polygon(points, bg, Stroke::new(1., border)));
+    ]
+}
+
+fn chassis(p: &Painter, r: Rect, border: Color32, bg: Color32) {
+    let cut = 7.0_f32.min(r.height() * 0.25).min(r.width() * 0.25);
+    p.add(Shape::convex_polygon(
+        chassis_points(r, cut),
+        bg,
+        Stroke::new(1., border),
+    ));
     if r.width() > 150. && r.height() > 100. {
         let tick = blend(border, rgb(0x82d4f0), 0.50);
         hline(p, r.left() + cut, r.top(), 19., tick);
         hline(p, r.right() - cut - 19., r.bottom() - 1., 19., tick);
+    }
+}
+
+fn panel_radius(skin: Skin) -> f32 {
+    match skin {
+        Skin::Studio => 14.,
+        Skin::MacOS => 12.,
+        Skin::Night => 4.,
+        Skin::Winamp | Skin::Expanse => 0.,
+    }
+}
+
+pub(super) fn panel_focus(p: &Painter, r: Rect, stroke: Stroke) {
+    let skin = palette(p.ctx()).id;
+    if skin == Skin::Expanse {
+        p.add(Shape::closed_line(
+            chassis_points(r.shrink(1.5), 6.),
+            stroke,
+        ));
+    } else {
+        p.rect_stroke(
+            r.shrink(1.),
+            (panel_radius(skin) - 1.).max(0.),
+            stroke,
+            StrokeKind::Inside,
+        );
     }
 }
 
@@ -241,9 +260,6 @@ pub fn panel(p: &Painter, r: Rect, border: Color32, bg: Color32) {
     match pal.id {
         Skin::Night => night_panel(p, r, border, bg),
         Skin::Expanse => chassis(p, r, border, bg),
-        Skin::Terminal => {
-            p.rect(r, 6., bg, Stroke::new(1., border), StrokeKind::Inside);
-        }
         Skin::Winamp => {
             fill(p, r, rgb(0x090910));
             bevel(p, r.shrink(1.), border, bg, false);
@@ -261,13 +277,16 @@ pub fn panel(p: &Painter, r: Rect, border: Color32, bg: Color32) {
                 );
             }
         }
-        Skin::MacOS => {
-            p.rect_filled(
-                r.translate(vec2(0., 1.5)),
-                12.,
-                Color32::from_black_alpha(10),
-            );
-            p.rect(r, 12., bg, Stroke::new(1., border), StrokeKind::Inside);
+        Skin::MacOS | Skin::Studio => {
+            let radius = panel_radius(pal.id);
+            if pal.id == Skin::MacOS {
+                p.rect_filled(
+                    r.translate(vec2(0., 1.5)),
+                    radius,
+                    Color32::from_black_alpha(10),
+                );
+            }
+            p.rect(r, radius, bg, Stroke::new(1., border), StrokeKind::Inside);
         }
     }
 }
@@ -282,14 +301,14 @@ pub fn field(p: &Painter, r: Rect, border: Color32, bg: Color32) {
             step_fill(p, r, 2.0, border);
             step_fill(p, r.shrink(1.0), 2.0, bg);
         }
-        Skin::Expanse | Skin::Terminal => {
+        Skin::Expanse => {
             p.rect(r, 0., bg, Stroke::new(1., border), StrokeKind::Inside);
         }
         Skin::Winamp => {
             let recessed = bg == pal.inset || bg == pal.active_bg || bg == pal.alt_bg;
             bevel(p, r, border, bg, recessed);
         }
-        Skin::MacOS => {
+        Skin::MacOS | Skin::Studio => {
             p.rect(r, 7., bg, Stroke::new(1., border), StrokeKind::Inside);
         }
     }
@@ -395,7 +414,7 @@ pub fn choice(ui: &Ui, r: Rect, id: &str, text: &str, selected: bool) -> bool {
 
 pub fn segmented(p: &Painter, r: Rect, pct: f32, c: Color32, pitch: f32) {
     let pal = palette(p.ctx());
-    if pal.id == Skin::MacOS {
+    if pal.id.light() {
         let radius = r.height() * 0.5;
         p.rect_filled(r, radius, pal.line);
         let width = r.width() * pct.clamp(0., 100.) * 0.01;

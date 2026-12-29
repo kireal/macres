@@ -425,7 +425,10 @@ impl Glyph {
     }
 
     pub fn paint(self, p: &Painter, center: Pos2, size: f32, ink: Color32) {
-        if matches!(palette(p.ctx()).id, Skin::Expanse | Skin::MacOS) {
+        if matches!(
+            palette(p.ctx()).id,
+            Skin::Expanse | Skin::MacOS | Skin::Studio
+        ) {
             return symbol::paint(self, p, center, size, ink);
         }
         let rows = self.art();

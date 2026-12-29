@@ -2,8 +2,6 @@ use std::{env, fs, path::PathBuf, process::Command};
 
 #[path = "assets/coast.rs"]
 mod coast;
-#[path = "assets/dash.rs"]
-mod dash;
 #[path = "assets/lookout.rs"]
 mod lookout;
 #[path = "assets/mascot.rs"]
@@ -14,6 +12,8 @@ mod mica;
 mod orbit;
 #[path = "assets/portrait.rs"]
 mod portrait;
+#[path = "assets/quill.rs"]
+mod quill;
 #[path = "assets/riff.rs"]
 mod riff;
 #[path = "assets/skyline.rs"]
@@ -76,7 +76,7 @@ fn main() {
         }),
     );
     image("riff.png", 160, 56 * 5, &portrait::strip(1, riff::draw));
-    image("dash.png", 160, 56 * 5, &portrait::strip(1, dash::draw));
+    image("quill.png", 480, 168 * 5, &portrait::strip(3, quill::draw));
     image(
         "mica.png",
         480,

@@ -220,8 +220,10 @@ mod tests {
             "set night extra",
             "set macos --byte off",
             "list --dry-run",
-            "status terminal",
-            "change dash",
+            "status studio",
+            "change quill",
+            "set terminal",
+            "set dash",
         ] {
             assert!(
                 parse(

@@ -91,6 +91,7 @@ impl App {
                 13 => self.table.pane = Pane::Containers,
                 15 => self.table.pane = Pane::Swarm,
                 16 => self.dialog = Some(Dialog::Report),
+                17 => self.edit_layout(),
                 9 | 14 => {
                     if ctx.content_rect().width() >= 1300. && !self.table.expanded {
                         self.byte.enabled = true;
@@ -119,6 +120,29 @@ impl App {
 mod tests {
     use super::*;
     use eframe::egui::vec2;
+
+    #[test]
+    fn layout_menu_resumes_an_existing_draft_from_the_full_list() {
+        use super::super::tests::{fixture, key, render};
+        use eframe::egui::Key;
+        let (ctx, mut app) = fixture();
+        let size = vec2(1100., 700.);
+        app.schedule.paused = true;
+        dispatch(17);
+        render(&ctx, &mut app, size, vec![]);
+        render(&ctx, &mut app, size, vec![key(Key::Delete)]);
+        let draft = app.tile_editor.as_ref().unwrap().layout();
+        assert_ne!(draft, app.tiles);
+        dispatch(8);
+        render(&ctx, &mut app, size, vec![]);
+        assert!(app.table.expanded);
+        dispatch(17);
+        render(&ctx, &mut app, size, vec![]);
+        assert!(!app.table.expanded && app.schedule.paused);
+        assert_eq!(app.tile_editor.as_ref().unwrap().layout(), draft);
+        assert_ne!(draft, app.tiles);
+    }
+
     #[test]
     fn menu_opens_the_correct_list_and_patterns_on_both_layouts() {
         let (ctx, mut app) = super::super::tests::fixture();

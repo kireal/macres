@@ -31,7 +31,7 @@ impl Instrument {
         Self::Disk,
     ];
     pub fn style(self, pal: &Palette) -> (&'static str, Glyph, Color32) {
-        let mac = pal.id == Skin::MacOS;
+        let mac = pal.id.light();
         match self {
             Self::Cpu => ("CPU", Glyph::Cpu, pal.accent),
             Self::Gpu => ("GPU", Glyph::Gpu, pal.secondary),
@@ -159,15 +159,9 @@ impl Dashboard<'_> {
         let response = click(ui, r, ("panel", kind));
         let p = ui.painter().with_clip_rect(r.expand(2.0));
         let hovered = response.hovered() || response.has_focus();
-        let terminal = pal.id == Skin::Terminal;
-        let frame = if terminal {
-            r.with_min_y(r.top() + 10.)
-        } else {
-            r
-        };
         panel(
             &p,
-            frame,
+            r,
             if hovered {
                 blend(pal.edge, accent, 0.72)
             } else {
@@ -184,28 +178,22 @@ impl Dashboard<'_> {
             Instrument::Power | Instrument::Network | Instrument::Disk
         );
         let small = bottom && r.width() < 300.;
-        let top = if terminal {
-            if bottom {
-                frame.top() + 24.
+        let top = r.top() + if r.height() < 145. { 20. } else { 25. };
+        let header = if pal.id == Skin::Studio {
+            let mark = if bottom && hovered {
+                Glyph::Expand
             } else {
-                frame.top()
-            }
-        } else {
-            r.top() + if r.height() < 145. { 20. } else { 25. }
-        };
-        let header = if terminal {
-            // The shortcut belongs to the instrument even after a layout change.
-            let key = Instrument::ALL
-                .iter()
-                .position(|&which| which == kind)
-                .unwrap()
-                + 1;
-            let label = p.layout_no_wrap(title.to_owned(), mono(13.5), pal.bright);
-            let strip = rect(x - 4., frame.top() - 9., label.size().x + 35., 18.);
-            fill(&p, strip, pal.base);
-            left(&p, x + 2., frame.top(), key, mono(13.), pal.network);
-            left(&p, x + 18., frame.top(), title, mono(13.5), accent);
-            strip
+                glyph
+            };
+            mark.paint(&p, pos2(x + 9., top), 18., accent);
+            left(
+                &p,
+                x + 25.,
+                top,
+                title,
+                sans(if small { 13.5 } else { 14.5 }),
+                pal.muted,
+            )
         } else {
             let mark = if bottom && hovered {
                 Glyph::Expand
@@ -235,14 +223,7 @@ impl Dashboard<'_> {
             // Meter values occupy the title row. Keep the charts aligned at
             // both edges, independent of the current units or digit count.
             let row = Rect::from_min_max(
-                pos2(
-                    if terminal {
-                        x
-                    } else {
-                        header.right() + if small { 5. } else { 10. }
-                    },
-                    top - 17.,
-                ),
+                pos2(header.right() + if small { 5. } else { 10. }, top - 17.),
                 pos2(inner.right(), top + 17.),
             );
             let plot = body.shrink2(vec2(0., 3.));
@@ -282,8 +263,8 @@ impl Dashboard<'_> {
             };
             let text = fmt::percent(value);
             let font = mono(15.);
-            let color = if terminal && matches!(metric, Metric::Cpu | Metric::Gpu) {
-                value.map_or(pal.muted, |pct| pal.load_color(pct))
+            let color = if pal.id == Skin::Studio {
+                pal.bright
             } else {
                 accent
             };
@@ -293,15 +274,6 @@ impl Dashboard<'_> {
                 inner.right() - header.right() - 5.,
                 28.,
             );
-            if terminal {
-                // Break the top border behind the reading, as for the title.
-                let w = p.layout_no_wrap(text.clone(), font.clone(), color).size().x;
-                fill(
-                    &p,
-                    rect(slot.right() - w - 5., top - 9., w + 10., 18.),
-                    pal.base,
-                );
-            }
             fit(&p, slot, &text, font, color, true);
             graph(
                 ui,
@@ -321,16 +293,6 @@ impl Dashboard<'_> {
             end - header.right() - 9.,
             26.,
         );
-        if terminal && !name.is_empty() {
-            let w = p
-                .layout_no_wrap(name.clone(), font.clone(), pal.muted)
-                .size()
-                .x;
-            let cover = subtitle
-                .with_min_x((end - w).max(subtitle.left()))
-                .shrink2(vec2(-5., 4.));
-            fill(&p, cover, pal.base);
-        }
         fit(&p, subtitle, &name, font, pal.muted, true);
         if hovered {
             Glyph::Expand.paint(&p, pos2(inner.right() - 6.0, top), 11.0, accent);
@@ -811,11 +773,8 @@ pub fn reading(
     if pal.id == Skin::Winamp && suffix == "%" && n.is_finite() && n.is_sign_positive() {
         return super::analyzer::digits(p, pos2(x, y), &value, size, accent);
     }
-    let accent = if pal.id == Skin::Terminal
-        && suffix == "%"
-        && (accent == pal.accent || accent == pal.secondary)
-    {
-        pal.load_color(n)
+    let accent = if pal.id == Skin::Studio {
+        pal.bright
     } else {
         accent
     };
@@ -930,9 +889,7 @@ pub fn core_grid(
     hovered
 }
 fn core_color(pal: &Palette, load: f32) -> Color32 {
-    if pal.id == Skin::Terminal {
-        pal.load_color(load)
-    } else if load >= 90.0 {
+    if load >= 90.0 {
         pal.danger
     } else if load >= 75.0 {
         pal.warning
@@ -998,7 +955,7 @@ fn core_meters(
         let color = core_color(pal, level);
         let off = if active { pal.readout_edge } else { pal.line };
         let bottom = y + height;
-        if pal.id == Skin::MacOS && right - left >= 6. && height >= 5. {
+        if pal.id.light() && right - left >= 6. && height >= 5. {
             let track = Rect::from_min_max(pos2(left, y), pos2(right, bottom));
             let bar = track.with_min_y(bottom - height * (level / 100.).clamp(0., 1.));
             p.rect_filled(track, 3., off);

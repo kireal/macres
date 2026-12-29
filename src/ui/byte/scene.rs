@@ -16,9 +16,30 @@ pub(super) struct Scene {
     heart: Option<f64>,
 }
 
+// Center the face without squeezing the 160 × 56 scene into a square.
+// All insets share the guide's first frame and lazy texture cache.
+fn portrait_uv(r: Rect) -> Rect {
+    let width = (r.aspect_ratio() * 56. / 160.).min(1.);
+    Rect::from_center_size(pos2(0.5, 0.1), vec2(width, 0.2))
+}
+
 impl super::Byte {
     pub(in crate::ui) fn preview(&self, p: &Painter, r: Rect, skin: Skin) {
-        self.scene.paint(p, r, skin, 0);
+        p.image(
+            self.scene.texture(p.ctx(), skin),
+            r,
+            portrait_uv(r),
+            Color32::WHITE,
+        );
+    }
+
+    pub(in crate::ui) fn avatar(&self, p: &Painter, r: Rect) {
+        let skin = palette(p.ctx()).id;
+        let radius = if skin.light() { 9. } else { 2. };
+        p.add(
+            epaint::RectShape::filled(r, radius, Color32::WHITE)
+                .with_texture(self.scene.texture(p.ctx(), skin), portrait_uv(r)),
+        );
     }
 }
 
@@ -57,9 +78,9 @@ impl Scene {
                         include_bytes!(concat!(env!("OUT_DIR"), "/mica.png")),
                         TextureOptions::LINEAR,
                     ),
-                    Persona::Dash => (
-                        include_bytes!(concat!(env!("OUT_DIR"), "/dash.png")),
-                        TextureOptions::NEAREST,
+                    Persona::Quill => (
+                        include_bytes!(concat!(env!("OUT_DIR"), "/quill.png")),
+                        TextureOptions::LINEAR,
                     ),
                 };
                 super::super::appearance::texture(ctx, guide.name(), bytes, sampling)
@@ -271,21 +292,18 @@ impl Pixels {
                 }
                 (114, 14, 5)
             }
-            Persona::Dash => {
-                // Pulse the shell cursor on sampling frames. Hover lights up
-                // the corresponding key on the exposed bottom row.
-                let cursor = if tick.rem_euclid(2) == 0 {
-                    MINT
-                } else {
-                    0x367c6e
-                };
-                self.bar(31, 30, 5, 9, cursor);
-                if let Some(pt) = hover {
-                    let key = ((pt.x / 160. * 15.) as i32).clamp(0, 14);
-                    self.bar(43 + key * 5, 49, 4, 2, MINT);
-                    self.spark(144, 35, GOLD);
+            Persona::Quill => {
+                // Glint on the brass lamp and a moving tab in the notebook.
+                let n = hover.map_or(0, |pt| ((pt.x / 160.) * 10.) as i32);
+                self.bar(87 + n, 49, 2, 4, 0x5a60df);
+                if tick.rem_euclid(5) == 0 {
+                    self.spark(124, 16, 0xfff4b0);
                 }
-                (43, 12, 7)
+                if hover.is_some() {
+                    self.spark(98, 9, 0xffec91);
+                    self.spark(57, 20, 0xffffff);
+                }
+                (49, 10, 7)
             }
             Persona::Byte => return,
         };

@@ -35,7 +35,9 @@ impl Byte {
             Persona::Mica => format!(
                 "I spotted a jump in {what} to {high}. It averaged {quiet} during quieter stretches."
             ),
-            Persona::Dash => format!("{what} spike · {high} · quiet average {quiet}."),
+            Persona::Quill => {
+                format!("I found a {what} peak at {high}. The nearby quiet average was {quiet}.")
+            }
         };
         if mark.scope == Scope::Local
             && let Some(actor) = self.journal.spike_actor(&spike)

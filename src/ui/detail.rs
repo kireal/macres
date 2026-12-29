@@ -81,7 +81,7 @@ impl App {
             }
             Dialog::Settings => (
                 vec2(742.0, 629. + appearance::PICKER_HEIGHT).min(dims),
-                if pal.id == Skin::MacOS {
+                if pal.id.light() {
                     "Settings"
                 } else {
                     "SETTINGS"
@@ -271,7 +271,7 @@ impl App {
                             content,
                             y,
                             self.private,
-                            self.logo.id(),
+                            &self.byte,
                         );
                     }
                     Dialog::Report => {
@@ -651,6 +651,7 @@ impl App {
             left(p, x, line, name, sans(15.0), pal.text);
         };
         row("This Mac dashboard", y - 42.);
+        right(p, r.right() - 156., y - 42., "Cmd L", mono(12.5), pal.muted);
         if action(
             ui,
             rect(r.right() - 143., y - 57., 143., 30.),
@@ -758,7 +759,7 @@ impl App {
             p,
             x,
             y + 262.,
-            if pal.id == Skin::MacOS {
+            if pal.id.light() {
                 "Shortcuts"
             } else {
                 "SHORTCUTS"
@@ -1079,7 +1080,7 @@ fn toggle(ui: &Ui, r: Rect, y: f32, name: &str, hint: &str, on: bool) -> bool {
 pub(super) fn switch(p: &Painter, edge: f32, y: f32, on: bool) {
     let pal = palette(p.ctx());
     let field_r = rect(edge - 48.0, y - 10.0, 48.0, 23.0);
-    if pal.id == Skin::MacOS {
+    if pal.id.light() {
         let track = field_r.with_min_x(edge - 40.);
         let knob = pos2(
             if on { edge - 11.5 } else { track.left() + 11.5 },
