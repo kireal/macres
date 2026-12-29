@@ -621,7 +621,26 @@ impl App {
 
     fn settings(&mut self, ui: &Ui, r: Rect) {
         let top = r.top() + appearance::PICKER_HEIGHT;
-        self.theme = appearance::picker(ui, r.with_max_y(top), self.theme, &self.byte);
+        if let Some(choice) = appearance::picker(
+            ui,
+            r.with_max_y(top),
+            self.theme,
+            &self.byte,
+            self.theme_error,
+        ) {
+            // Selecting an already previewed skin explicitly saves it, too.
+            // A snapshot or throwaway display session has no preferences.
+            self.theme_error = None;
+            if let Some(initial) = &mut self.preferences {
+                match choice.save() {
+                    Ok(_) => initial.theme = choice,
+                    Err(error) => self.theme_error = Some(error),
+                }
+            }
+            if self.theme_error.is_none() {
+                self.theme = choice;
+            }
+        }
         let r = r.with_min_y(top);
         let pal = palette(ui.ctx());
         let x = r.left();

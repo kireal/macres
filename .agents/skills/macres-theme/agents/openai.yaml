@@ -1,0 +1,4 @@
+interface:
+  display_name: "MacRes Themes"
+  short_description: "List, preview and change the local MacRes theme"
+  default_prompt: "Use $macres-theme to show my current MacRes theme and the available choices."

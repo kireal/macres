@@ -11,6 +11,22 @@ pub(super) fn brand(p: &Painter, r: Rect, logo: TextureId, pal: &Palette) -> Rec
     let mark = r.shrink(4.);
     let at = |x: f32, y: f32| mark.min + vec2(x, y) * mark.size();
     match pal.id {
+        Skin::Terminal => {
+            let size = if big { 24. } else { 21. };
+            let start = r.left() + 5.;
+            p.add(Shape::line(
+                vec![
+                    pos2(start, y - 8.),
+                    pos2(start + 9., y),
+                    pos2(start, y + 8.),
+                ],
+                Stroke::new(3., pal.accent),
+            ));
+            let label = left(p, start + 18., y, "macres", mono(size), pal.bright);
+            let cursor = rect(label.right() + 4., y - size * 0.40, size * 0.48, size * 0.8);
+            fill(p, cursor, pal.accent);
+            return label.with_max_x(cursor.right());
+        }
         Skin::Night => {
             p.image(
                 logo,
@@ -104,7 +120,7 @@ pub(super) struct Artwork {
 
 impl Artwork {
     pub fn header(&self, p: &Painter, r: Rect, opening: Rect, skin: Skin) {
-        if skin == Skin::Winamp {
+        if matches!(skin, Skin::Winamp | Skin::Terminal) {
             return;
         }
         let image = self.skies[skin as usize].get_or_init(|| {
@@ -121,7 +137,7 @@ impl Artwork {
                     include_bytes!(concat!(env!("OUT_DIR"), "/coast.png")),
                     TextureOptions::LINEAR,
                 ),
-                Skin::Winamp => unreachable!(),
+                Skin::Winamp | Skin::Terminal => unreachable!(),
             };
             texture(p.ctx(), skin.name(), bytes, sampling)
         });
@@ -174,17 +190,34 @@ impl Artwork {
 
 pub(super) const PICKER_HEIGHT: f32 = 148.;
 
-pub(super) fn picker(ui: &Ui, r: Rect, current: Skin, guides: &super::byte::Byte) -> Skin {
+pub(super) fn picker(
+    ui: &Ui,
+    r: Rect,
+    current: Skin,
+    guides: &super::byte::Byte,
+    error: Option<&str>,
+) -> Option<Skin> {
     let pal = current.palette();
     let p = ui.painter();
     let y = r.top() + 16.;
     left(p, r.left(), y, "Theme", sans(15.), pal.bright);
     let guide = current.guide();
     let hint = format!("{}  ·  {}", guide.name(), guide.role());
-    right(p, r.right(), y, hint, sans(12.5), pal.muted);
-    let gap = 10.;
+    right(
+        p,
+        r.right(),
+        y,
+        error.unwrap_or(&hint),
+        sans(12.5),
+        if error.is_some() {
+            pal.warning
+        } else {
+            pal.muted
+        },
+    );
+    let gap = 8.;
     let pitch = (r.width() + gap) / Skin::ALL.len() as f32;
-    let mut next = current;
+    let mut next = None;
     for (i, id) in Skin::ALL.into_iter().enumerate() {
         let tile = rect(
             r.left() + i as f32 * pitch,
@@ -229,7 +262,19 @@ pub(super) fn picker(ui: &Ui, r: Rect, current: Skin, guides: &super::byte::Byte
         guides.preview(p, preview, id);
         let y = tile.bottom() - 33.;
         let fg = if selected { pal.accent } else { pal.bright };
-        left(p, tile.left() + 10., y, id.name(), sans(13.5), fg);
+        let name = rect(
+            tile.left() + 8.,
+            y - 9.,
+            tile.width() - if selected { 32. } else { 16. },
+            18.,
+        );
+        let font = sans(13.5);
+        let width = p
+            .layout_no_wrap(id.name().into(), font.clone(), fg)
+            .size()
+            .x;
+        let scale = (name.width() / width).min(1.);
+        left(p, name.left(), y, id.name(), sans(font.size * scale), fg);
         if selected {
             let check = pos2(tile.right() - 16., y);
             p.circle_filled(check, 7.5, fg);
@@ -237,7 +282,7 @@ pub(super) fn picker(ui: &Ui, r: Rect, current: Skin, guides: &super::byte::Byte
         }
         left(
             p,
-            tile.left() + 10.,
+            tile.left() + 8.,
             y + 18.,
             guide.name(),
             sans(12.),
@@ -252,7 +297,7 @@ pub(super) fn picker(ui: &Ui, r: Rect, current: Skin, guides: &super::byte::Byte
             p.circle(at, 4., c, Stroke::new(0.6, pal.edge));
         }
         if res.on_hover_text(guide.hello()).clicked() {
-            next = id;
+            next = Some(id);
         }
     }
     hline(p, r.left(), r.bottom(), r.width(), pal.line);

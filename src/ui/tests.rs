@@ -548,7 +548,13 @@ fn theme_switches_apply_while_paused_without_resetting_the_window_or_other_conte
     let last = app.byte.journal.latest();
     for size in [vec2(960., 630.), vec2(1760., 930.)] {
         app.dialog = Some(Dialog::Settings);
-        for theme in [Skin::Expanse, Skin::Winamp, Skin::MacOS, Skin::Night] {
+        for theme in [
+            Skin::Expanse,
+            Skin::Winamp,
+            Skin::MacOS,
+            Skin::Terminal,
+            Skin::Night,
+        ] {
             click_label(&ctx, &mut app, size, theme.name());
             assert_eq!(app.theme, theme);
             assert_eq!(palette(&ctx).id, theme);
@@ -584,7 +590,13 @@ fn switching_theme_repaints_every_dashboard_trace_on_the_same_history() {
     ]
     .map(analyzer::peak_color);
     for size in [vec2(960., 630.), vec2(1760., 930.)] {
-        for skin in [Skin::Winamp, Skin::MacOS, Skin::Expanse, Skin::Night] {
+        for skin in [
+            Skin::Winamp,
+            Skin::Terminal,
+            Skin::MacOS,
+            Skin::Expanse,
+            Skin::Night,
+        ] {
             app.theme = skin;
             skin.install(&ctx);
             let frame = render(&ctx, &mut app, size, vec![]);

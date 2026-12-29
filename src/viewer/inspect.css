@@ -30,6 +30,15 @@
   --portrait:url("/mica.png"); --sky:url("/coast.png");
   color-scheme:light;
 }
+:root[data-theme="terminal"] {
+  --base:#101218; --header:#161922; --panel:#13161e; --raised:#1d222e; --inset:#101218; --edge:#3b4355; --line:#292f3d;
+  --bright:#f1f3ff; --text:#dbe2f1; --muted:#a8b3ca; --accent:#83e5b2; --secondary:#c5a2ff; --memory:#7dbaff; --positive:#83e5b2;
+  --warning:#ffcf82; --network:#55dbeb; --danger:#ff907f; --upload:#fa92c2; --hover:#212635; --readout-edge:#535e75;
+  --active-bg:#17302d; --active-edge:#3b8369; --alt-bg:#292239; --alt-edge:#785aa6; --bubble-bg:#151b26; --bubble-edge:#343e51;
+  --portrait:url("/dash.png"); --sky:none;
+  --display:var(--mono);
+  font-family:var(--mono);
+}
 :root {
   --mono:ui-monospace,"SF Mono",Menlo,monospace; --gap:12px;
   background:var(--base); color:var(--text); font-variant-numeric:tabular-nums;
@@ -167,13 +176,29 @@ footer { padding:12px 0 0; justify-content:space-between; }
 #ranking em { display:block; color:var(--muted); font:11.5px/1.5 var(--mono); margin-top:3px; }
 #ranking span:last-child em { color:var(--memory); }
 #rows svg, #rows meter { display:none; }
-/* Preserve target sizes and chart geometry across all four appearances. */
+/* Preserve target sizes and chart geometry across appearances. */
 :is([data-theme="winamp"],[data-theme="expanse"]) :is(.panel,#byte,button,#speech) { border-radius:1px; }
 [data-theme="expanse"] .panel { border-top-color:var(--readout-edge); }
 [data-theme="winamp"] :is(.panel,#byte) { box-shadow:inset 1px 1px #999bad,inset -1px -1px #070710; }
 [data-theme="winamp"] .values b { background:var(--inset); }
 [data-theme="macos"] :is(.panel,#byte) { border-radius:12px; box-shadow:0 2px 3px #141d3009; }
 [data-theme="macos"] .heading { text-transform:none; }
+[data-theme="terminal"] header strong { text-transform:lowercase; letter-spacing:0; }
+[data-theme="terminal"] header strong::before { content:">_"; color:var(--network); margin-right:.7ch; }
+[data-theme="terminal"] header strong img { display:none; }
+[data-theme="terminal"] :is(.panel,#byte,button,#speech) { border-radius:0; }
+[data-theme="terminal"] :is(#columns span,.columns span:first-child,.track b) { font-family:var(--mono); }
+[data-theme="terminal"] .heading { text-transform:lowercase; }
+[data-theme="terminal"] .heading span { display:none; }
+[data-theme="terminal"] .heading b::before { content:"["; color:var(--color); }
+[data-theme="terminal"] .heading[aria-expanded="false"] b::after { content:"]"; color:var(--color); font:inherit; }
+[data-theme="terminal"] .heading[aria-expanded="true"] b::after { content:"]  ‹ back"; color:var(--color); }
+[data-theme="terminal"] :is(#scope,#tabs,#prompts,#metric) button[aria-pressed="false"] {
+  background:transparent; border-color:transparent; color:var(--muted);
+}
+[data-theme="terminal"] :is(#scope,#tabs,#prompts,#metric) button:enabled:hover { color:var(--bright); background:var(--hover); }
+[data-theme="terminal"] #guide { color:var(--network); }
+[data-theme="terminal"] #speech::before { content:"> "; color:var(--accent); }
 :is([data-theme="winamp"],[data-theme="expanse"]) { --display:var(--mono); }
 [data-theme="macos"] { --display:-apple-system,system-ui,sans-serif; }
 :where([data-theme]:not([data-theme="night"])) header strong { font:600 20px/1 var(--display); }
@@ -260,6 +285,8 @@ footer { padding:12px 0 0; justify-content:space-between; }
   .detail canvas { height:clamp(180px,30vh,280px); }
   #byte { overflow:hidden; }
   .scene { width:75px; height:73px; background-size:212px 365px; background-position-x:center; }
+  /* Center the fox and its waving paw on whole pixels in the narrow rail. */
+  [data-theme="terminal"] .scene { width:85px; height:56px; background-size:160px 280px; }
   .bubble { display:flex; flex-direction:column; gap:3px; padding:7px 9px; }
   #byte h2 { font-size:18px; }
   #speech { height:5lh; background:none; border:0; padding:0; font-size:12.5px; line-height:1.34; }

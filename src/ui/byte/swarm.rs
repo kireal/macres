@@ -185,6 +185,9 @@ impl State {
             Persona::Mica => format!(
                 "I see {free:.1} of {total} logical CPUs free across Swarm. CPU use is {cpu:.1}%."
             ),
+            Persona::Dash => {
+                format!("Swarm CPU · {cpu:.1}% used · {free:.1} of {total} logical CPUs free.")
+            }
         };
         let included = s.totals.coverage.cpu.count_ones();
         if included < s.expected as u32 {
@@ -747,7 +750,7 @@ mod tests {
     #[test]
     fn history_choices_fit_compact_and_regular_swarm_panels() {
         let ctx = Context::default();
-        configure(&ctx, crate::ui::Skin::Night);
+        crate::ui::Skin::Night.install(&ctx);
         let mut byte = Byte::new(&ctx, true, 900);
         byte.swarm = Some(state(Instant::now()));
         byte.archive_enabled = true;

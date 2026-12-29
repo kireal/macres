@@ -32,6 +32,7 @@ impl Palette {
             Skin::Expanse => mono((size * 0.60).max(11.)),
             Skin::Winamp => mono((size * 0.61).max(11.)),
             Skin::MacOS => sans((size * 0.68).max(12.)),
+            Skin::Terminal => mono((size * 0.59).max(11.)),
         }
     }
 }
@@ -42,7 +43,7 @@ pub fn sans(size: f32) -> FontId {
     FontId::proportional(size)
 }
 
-pub fn configure(ctx: &egui::Context, theme: Skin) {
+pub(super) fn install_fonts(ctx: &egui::Context, theme: Skin) {
     let mut defs = FontDefinitions::default();
     for (name, family, bytes) in [
         (
@@ -72,8 +73,20 @@ pub fn configure(ctx: &egui::Context, theme: Skin) {
         .get_mut(&pixel_family())
         .unwrap()
         .push("Geist".into());
+    // Swap the window's body face as well as its display type. Compact
+    // labels have space for a narrower face than the numeric columns.
+    if theme == Skin::Terminal {
+        let mut body = FontData::from_static(include_bytes!(
+            "../../assets/fonts/JetBrainsMono-Medium.ttf"
+        ));
+        body.tweak.scale = 0.90;
+        defs.font_data.insert("TerminalBody".into(), body.into());
+        defs.families
+            .get_mut(&FontFamily::Proportional)
+            .unwrap()
+            .insert(0, "TerminalBody".into());
+    }
     ctx.set_fonts(defs);
-    theme.install(ctx);
 }
 
 pub(super) fn apply_visuals(ctx: &egui::Context, pal: &Palette) {
@@ -87,7 +100,7 @@ pub(super) fn apply_visuals(ctx: &egui::Context, pal: &Palette) {
     let radius = match pal.id {
         Skin::Night => 3,
         Skin::MacOS => 10,
-        Skin::Expanse | Skin::Winamp => 1,
+        Skin::Expanse | Skin::Winamp | Skin::Terminal => 1,
     };
     visuals.window_fill = pal.raised;
     visuals.panel_fill = pal.base;
@@ -228,6 +241,9 @@ pub fn panel(p: &Painter, r: Rect, border: Color32, bg: Color32) {
     match pal.id {
         Skin::Night => night_panel(p, r, border, bg),
         Skin::Expanse => chassis(p, r, border, bg),
+        Skin::Terminal => {
+            p.rect(r, 6., bg, Stroke::new(1., border), StrokeKind::Inside);
+        }
         Skin::Winamp => {
             fill(p, r, rgb(0x090910));
             bevel(p, r.shrink(1.), border, bg, false);
@@ -266,7 +282,7 @@ pub fn field(p: &Painter, r: Rect, border: Color32, bg: Color32) {
             step_fill(p, r, 2.0, border);
             step_fill(p, r.shrink(1.0), 2.0, bg);
         }
-        Skin::Expanse => {
+        Skin::Expanse | Skin::Terminal => {
             p.rect(r, 0., bg, Stroke::new(1., border), StrokeKind::Inside);
         }
         Skin::Winamp => {

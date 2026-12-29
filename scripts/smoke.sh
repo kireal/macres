@@ -68,6 +68,7 @@ python3 "$project_root/scripts/check-jobs.py" "$bin"
 python3 "$project_root/scripts/check-fleets.py" "$bin"
 cli settings --help > settings.txt
 grep -q 'macres settings configure' settings.txt
+python3 "$project_root/scripts/check-themes.py" "$bin" "$app/Contents/Resources/skills/macres-theme"
 rc=0
 cli settings status --json --private > settings-status.json || rc=$?
 test "$rc" = 3

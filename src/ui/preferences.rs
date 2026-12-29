@@ -89,6 +89,28 @@ impl Default for Preferences {
 fn location() -> Option<PathBuf> {
     Some(crate::support_dir().ok()?.join("preferences.ini"))
 }
+
+impl Skin {
+    /// Reading a theme for an agent must distinguish a new profile from
+    /// an inaccessible one. In particular a dry run never creates a file.
+    pub(crate) fn saved() -> Result<Self, &'static str> {
+        let path = location().ok_or("Cannot find MacRes settings.")?;
+        match Preferences::read(&path) {
+            Ok(prefs) => Ok(prefs.theme),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(_) => Err("Cannot read saved MacRes settings."),
+        }
+    }
+
+    pub(crate) fn save(self) -> Result<bool, &'static str> {
+        Preferences::save_settings(&crate::control::settings::Request {
+            settings: crate::control::settings::Operation::Configure,
+            theme: Some(self),
+            ..Default::default()
+        })
+    }
+}
+
 impl Preferences {
     fn parse(text: &str) -> Self {
         let mut p = Self::default();
@@ -258,8 +280,14 @@ impl Preferences {
         }
     }
 
-    pub fn save_settings(r: &crate::control::settings::Request) -> Result<(), &'static str> {
-        Self::update(|p| p.apply_settings(r))
+    pub fn save_settings(r: &crate::control::settings::Request) -> Result<bool, &'static str> {
+        let mut changed = false;
+        Self::update(|p| {
+            let before = p.clone();
+            p.apply_settings(r);
+            changed = *p != before;
+        })?;
+        Ok(changed)
     }
 
     pub fn save_local_containers(on: bool) -> Result<(), &'static str> {

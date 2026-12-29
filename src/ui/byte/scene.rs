@@ -1,4 +1,4 @@
-//! All four guides share the original 160 × 56 desk coordinates.
+//! All guides share the original 160 × 56 desk coordinates.
 use super::{ANIMATION, Duration, Persona, Report, Skin, click, hline, palette, rgb};
 use eframe::egui::*;
 
@@ -56,6 +56,10 @@ impl Scene {
                     Persona::Mica => (
                         include_bytes!(concat!(env!("OUT_DIR"), "/mica.png")),
                         TextureOptions::LINEAR,
+                    ),
+                    Persona::Dash => (
+                        include_bytes!(concat!(env!("OUT_DIR"), "/dash.png")),
+                        TextureOptions::NEAREST,
                     ),
                 };
                 super::super::appearance::texture(ctx, guide.name(), bytes, sampling)
@@ -266,6 +270,22 @@ impl Pixels {
                     self.bar(x, y, 1, 2, 0x60474b);
                 }
                 (114, 14, 5)
+            }
+            Persona::Dash => {
+                // Pulse the shell cursor on sampling frames. Hover lights up
+                // the corresponding key on the exposed bottom row.
+                let cursor = if tick.rem_euclid(2) == 0 {
+                    MINT
+                } else {
+                    0x367c6e
+                };
+                self.bar(31, 30, 5, 9, cursor);
+                if let Some(pt) = hover {
+                    let key = ((pt.x / 160. * 15.) as i32).clamp(0, 14);
+                    self.bar(43 + key * 5, 49, 4, 2, MINT);
+                    self.spark(144, 35, GOLD);
+                }
+                (43, 12, 7)
             }
             Persona::Byte => return,
         };

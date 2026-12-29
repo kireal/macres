@@ -13,11 +13,27 @@ pub(crate) enum Skin {
     Expanse,
     Winamp,
     MacOS,
+    Terminal,
+}
+
+/// Rendering policy for single and mirrored instrument histories.
+/// Multiple readings on the same axis always use curves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum GraphStyle {
+    Curve,
+    Levels,
+    Blocks,
 }
 
 impl Skin {
-    pub const ALL: [Self; 4] = [Self::Night, Self::Expanse, Self::Winamp, Self::MacOS];
-    pub const USAGE: &str = "Choose --theme night, expanse, winamp or macos.";
+    pub const ALL: [Self; 5] = [
+        Self::Night,
+        Self::Expanse,
+        Self::Winamp,
+        Self::MacOS,
+        Self::Terminal,
+    ];
+    pub const USAGE: &str = "Choose a theme ID from macres theme list.";
 
     pub fn parse(value: &str) -> Option<Self> {
         Self::ALL
@@ -31,6 +47,7 @@ impl Skin {
             Self::Expanse => "expanse",
             Self::Winamp => "winamp",
             Self::MacOS => "macos",
+            Self::Terminal => "terminal",
         }
     }
 
@@ -40,6 +57,7 @@ impl Skin {
             Self::Expanse => "Expanse",
             Self::Winamp => "Winamp Classic",
             Self::MacOS => "macOS",
+            Self::Terminal => "Terminal",
         }
     }
 
@@ -49,11 +67,28 @@ impl Skin {
             Self::Expanse => &EXPANSE,
             Self::Winamp => &WINAMP,
             Self::MacOS => &MACOS,
+            Self::Terminal => &TERMINAL,
+        }
+    }
+
+    pub(super) const fn graph_style(self) -> GraphStyle {
+        match self {
+            Self::Night | Self::Expanse | Self::MacOS => GraphStyle::Curve,
+            Self::Winamp => GraphStyle::Levels,
+            Self::Terminal => GraphStyle::Blocks,
         }
     }
 
     pub fn install(self, ctx: &Context) {
-        ctx.data_mut(|d| d.insert_temp(Id::unique("macres-theme"), self));
+        let id = Id::unique("macres-theme");
+        let previous = ctx.data_mut(|d| {
+            let before = d.get_temp::<Skin>(id);
+            d.insert_temp(id, self);
+            before
+        });
+        if previous.is_none_or(|old| (old == Skin::Terminal) != (self == Skin::Terminal)) {
+            super::style::install_fonts(ctx, self);
+        }
         super::style::apply_visuals(ctx, self.palette());
         super::menu::guide(self.guide().name());
         ctx.request_repaint();
@@ -126,6 +161,19 @@ pub(crate) struct Palette {
     pub bubble_edge: Color32,
     pub readout: Color32,
     pub selection: Color32,
+}
+
+impl Palette {
+    /// ANSI load bands use absolute utilization, independent of auto-scaling.
+    pub fn load_color(&self, percent: f32) -> Color32 {
+        if percent <= 100. / 3. {
+            self.accent
+        } else if percent <= 200. / 3. {
+            self.warning
+        } else {
+            self.danger
+        }
+    }
 }
 
 const NIGHT: Palette = Palette {
@@ -278,6 +326,44 @@ const MACOS: Palette = Palette {
     bubble_edge: rgb(0xdcd6ed),
     readout: rgb(0xf0f4fb),
     selection: rgb(0xc3ddff),
+};
+
+const TERMINAL: Palette = Palette {
+    id: Skin::Terminal,
+    base: rgb(0x101218),
+    header: rgb(0x161922),
+    panel: rgb(0x13161e),
+    raised: rgb(0x1d222e),
+    inset: rgb(0x101218),
+    edge: rgb(0x3b4355),
+    readout_edge: rgb(0x535e75),
+    line: rgb(0x292f3d),
+    bright: rgb(0xf1f3ff),
+    text: rgb(0xdbe2f1),
+    muted: rgb(0xa8b3ca),
+    dim: rgb(0x99a5bd),
+    accent: rgb(0x83e5b2),
+    secondary: rgb(0xc5a2ff),
+    memory: rgb(0x7dbaff),
+    warning: rgb(0xffcf82),
+    network: rgb(0x55dbeb),
+    danger: rgb(0xff907f),
+    upload: rgb(0xfa92c2),
+    positive: rgb(0x83e5b2),
+    grid_x: rgb(0x191d28),
+    grid_y: rgb(0x222836),
+    axis: rgb(0x626d83),
+    stripe: rgb(0x151922),
+    hover: rgb(0x212635),
+    selected: rgb(0x243145),
+    active_bg: rgb(0x17302d),
+    active_edge: rgb(0x3b8369),
+    alt_bg: rgb(0x292239),
+    alt_edge: rgb(0x785aa6),
+    bubble_bg: rgb(0x151b26),
+    bubble_edge: rgb(0x343e51),
+    readout: rgb(0x1b2431),
+    selection: rgb(0x3b4967),
 };
 
 #[cfg(test)]

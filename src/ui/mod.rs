@@ -98,6 +98,7 @@ fn saves_view_preferences(view: &str) -> bool {
 
 pub struct App {
     theme: Skin,
+    theme_error: Option<&'static str>,
     monitor: Monitor,
     recorder: crate::archive::Recorder,
     viewer: web::Viewer,
@@ -169,7 +170,7 @@ impl App {
         // display merge will only save a subsequent change made in Settings.
         let theme = options.theme.unwrap_or(prefs.theme);
         prefs.theme = theme;
-        configure(ctx, theme);
+        theme.install(ctx);
         let schedule = Schedule {
             paused: false,
             millis: prefs.millis,
@@ -228,6 +229,7 @@ impl App {
             .flatten();
         Ok(Self {
             theme,
+            theme_error: None,
             monitor: start(ctx.clone(), schedule, recorder.sink.clone())?,
             viewer: web::Viewer::new(&prefs, control.is_some()),
             control,

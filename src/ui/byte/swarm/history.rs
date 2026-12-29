@@ -197,7 +197,7 @@ fn parse(text: &str) -> Option<Request> {
     } else if has(&["away", "happened", "history", "report"])
         || window.is_some()
             && (has(&[
-                "recap", "briefing", "replay", "load", "cpu", "summary", "swarm",
+                "recap", "briefing", "replay", "load", "cpu", "summary", "swarm", "status",
             ]) || lower == "last hour")
     {
         Topic::Recap
@@ -568,6 +568,7 @@ mod tests {
             ("briefing 15m", Topic::Recap, 15),
             ("replay 1h", Topic::Recap, 60),
             ("summary 30m", Topic::Recap, 30),
+            ("status 15m", Topic::Recap, 15),
             ("Which machine is unexpectedly busy?", Topic::CpuJump, 60),
             ("CPU jumps", Topic::CpuJump, 60),
             ("CPU spikes", Topic::CpuJump, 60),
@@ -643,6 +644,7 @@ mod tests {
         }
         for prompt in [
             "recap",
+            "status",
             "headroom",
             "changes",
             "temperature 30m",

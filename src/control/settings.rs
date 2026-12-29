@@ -6,11 +6,12 @@ pub(super) const USAGE: &str = "MacRes · settings for the running app
 
   macres settings status [--json]
   macres settings configure [--view this-mac|swarm] [--interval-ms 500|1000|2000|5000]
-      [--theme night|expanse|winamp|macos]
+      [--theme night|expanse|winamp|macos|terminal]
       [--monitor swarm|always] [--recording off|load|processes]
       [--byte on|off] [--local-containers on|off] [--dry-run] [--json]
 
 Run MacRes on this account. Use --dry-run to preview without saving or connecting.
+For themes with the app open or closed, use macres theme --help.
 --view changes the live dashboard for this session. Other choices are saved.
 --monitor swarm monitors saved hosts in Swarm only. always includes This Mac.
 Switching to Swarm or choosing always may trigger SSH approval. Paused stays paused.
@@ -86,8 +87,9 @@ impl Request {
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Status {
     pub view: View,
-    #[serde(default)]
-    pub theme: Skin,
+    // A pre-0.6.2 peer has no theme field. Missing support must not be
+    // confused with the default theme on a compatible app.
+    pub theme: Option<Skin>,
     pub interval_ms: u64,
     pub monitor: Monitor,
     pub recording: Mode,
@@ -167,7 +169,7 @@ pub(super) fn format(req: &Request, state: &Status, json: bool) -> String {
     if json {
         let mut reply = serde_json::json!(state);
         reply["schema_version"] = 1.into();
-        reply["guide"] = state.theme.guide().name().into();
+        reply["guide"] = serde_json::json!(state.theme.map(|t| t.guide().name()));
         reply["command"] = serde_json::json!(req.settings);
         return reply.to_string();
     }
@@ -189,10 +191,10 @@ pub(super) fn format(req: &Request, state: &Status, json: bool) -> String {
     let paused = if state.paused { " · paused" } else { "" };
     format!(
         "{prefix}{view}{paused} · {} · {} ms · monitor {monitor} · recording {} · {} {} · local container detail {}",
-        state.theme.name(),
+        state.theme.map_or("Themes unavailable", Skin::name),
         state.interval_ms,
         state.recording.label(),
-        state.theme.guide().name(),
+        state.theme.map_or("Guide", |t| t.guide().name()),
         yes(state.byte),
         yes(state.local_containers)
     )

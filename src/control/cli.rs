@@ -94,9 +94,9 @@ fn format_status(req: &Request, mut status: Status, json: bool, private: bool) -
 
 pub fn command() -> Option<i32> {
     let mut args = std::env::args_os().skip(1);
-    let app = match args.next()?.to_str()? {
-        "viewer" | "http" => false,
-        "settings" => true,
+    let domain = args.next()?;
+    let domain = match domain.to_str()? {
+        s @ ("viewer" | "http" | "settings" | "theme") => s,
         _ => return None,
     };
     let args = args
@@ -106,32 +106,23 @@ pub fn command() -> Option<i32> {
         .iter()
         .any(|a| matches!(a.as_str(), "--help" | "-h" | "help"))
     {
-        println!("{}", if app { settings::USAGE } else { USAGE });
+        println!(
+            "{}",
+            match domain {
+                "theme" => super::theme::USAGE,
+                "settings" => settings::USAGE,
+                _ => USAGE,
+            }
+        );
         return Some(0);
     }
     let json = args.iter().any(|a| a == "--json");
     let private = args.iter().any(|a| a == "--private");
-    let request = if app {
-        settings::parse(&args).map(Command::Settings)
+    let outcome = if domain == "theme" {
+        super::theme::run(&args, json)
     } else {
-        parse(&args).map(Command::Viewer)
+        live(&args, domain == "settings", json, private)
     };
-    let outcome = request.map_err(|e| (1, e.to_owned())).and_then(|req| {
-        let unavailable = if app {
-            "Cannot confirm settings. Open this version of MacRes on this account and check macres settings status."
-        } else {
-            "Cannot confirm viewer state. Open MacRes on this account and check macres viewer status."
-        };
-        let answer = directory()
-            .and_then(|dir| exchange(&dir, &req))
-            .map_err(|_| (3, unavailable.to_owned()))?
-            .map_err(|e| (2, e))?;
-        match (req, answer) {
-            (Command::Viewer(r), Reply::Viewer(v)) => Ok(format_status(&r, v, json, private)),
-            (Command::Settings(r), Reply::Settings(v)) => Ok(settings::format(&r, &v, json)),
-            _ => Err((3, unavailable.to_owned())),
-        }
-    });
     let mut out = io::stdout().lock();
     Some(match outcome {
         Ok(s) => {
@@ -149,6 +140,30 @@ pub fn command() -> Option<i32> {
                 let _ = writeln!(io::stderr(), "{e}");
             }
             code
+        }
+    })
+}
+
+fn live(args: &[String], app: bool, json: bool, private: bool) -> Result<String, (i32, String)> {
+    let request = if app {
+        settings::parse(args).map(Command::Settings)
+    } else {
+        parse(args).map(Command::Viewer)
+    };
+    request.map_err(|e| (1, e.to_owned())).and_then(|req| {
+        let unavailable = if app {
+            "Cannot confirm settings. Open this version of MacRes on this account and check macres settings status."
+        } else {
+            "Cannot confirm viewer state. Open MacRes on this account and check macres viewer status."
+        };
+        let answer = directory()
+            .and_then(|dir| exchange(&dir, &req))
+            .map_err(|_| (3, unavailable.to_owned()))?
+            .map_err(|e| (2, e))?;
+        match (req, answer) {
+            (Command::Viewer(r), Reply::Viewer(v)) => Ok(format_status(&r, v, json, private)),
+            (Command::Settings(r), Reply::Settings(v)) => Ok(settings::format(&r, &v, json)),
+            _ => Err((3, unavailable.to_owned())),
         }
     })
 }

@@ -1,7 +1,7 @@
-//! Shared time axis and inspection for curves and Winamp LED levels.
+//! Shared time axis and inspection for curves, LED levels and terminal blocks.
 //! A missed reading interrupts measurement and hit testing in both styles.
 pub(super) mod marker;
-use super::{analyzer, format, glyph::Glyph, style::*};
+use super::{analyzer, format, glyph::Glyph, style::*, theme::GraphStyle};
 use crate::history::{History, MAX_INTERVAL, Metric, Series, Stats};
 use eframe::egui::{
     epaint::{PathStroke, tessellator::Path},
@@ -347,19 +347,24 @@ enum TraceStyle {
     Line,
     Area,
     Levels,
+    Blocks,
 }
 
 impl TraceStyle {
     fn for_series(skin: Skin, mirrored: bool, count: usize, index: usize) -> Self {
-        if skin == Skin::Winamp && (count == 1 || mirrored) {
-            Self::Levels
-        } else if mirrored || index == 0 {
-            // Overlaid charts keep their lines. Filling every series would
-            // obscure GPU memory, pressure and the separate power readings.
-            Self::Area
-        } else {
-            Self::Line
+        if count > 1 && !mirrored {
+            // Overlays always keep curves. Fill only the first reading.
+            return if index == 0 { Self::Area } else { Self::Line };
         }
+        match skin.graph_style() {
+            GraphStyle::Curve => Self::Area,
+            GraphStyle::Levels => Self::Levels,
+            GraphStyle::Blocks => Self::Blocks,
+        }
+    }
+
+    fn columns(self) -> bool {
+        matches!(self, Self::Levels | Self::Blocks)
     }
 }
 
@@ -377,18 +382,14 @@ struct Plot {
 
 impl Plot {
     /// The closest timestamp may miss a spike when many readings share one
-    /// pixel or LED column. Check only the connected readings that contribute
+    /// pixel or column. Check only the connected readings that contribute
     /// to that pixel or column, never across a missing value.
     fn hit(self, trace: &Trace, cursor: Pos2) -> Option<(usize, Pos2)> {
         let timeline = Timeline::new(trace);
         let age = age_at(self.area, cursor.x, timeline.seconds);
         // At the fastest cadence a missed interval is 0.5 s. Keep the
-        // middle of that hole clear of both LED columns' snap targets.
-        let limit = if self.style == TraceStyle::Levels {
-            0.125
-        } else {
-            0.25
-        };
+        // middle of that hole clear of both columns' snap targets.
+        let limit = if self.style.columns() { 0.125 } else { 0.25 };
         let tolerance = (2.0 * timeline.seconds / (self.area.width() - 4.0)).min(limit);
         let index = timeline.nearest(age, tolerance)?;
         let points = &trace.data.points;
@@ -402,7 +403,7 @@ impl Plot {
                 && stamp <= trace.data.seconds
             {
                 let pt = self.position(&timeline, i, v);
-                let outside = if self.style == TraceStyle::Levels {
+                let outside = if self.style.columns() {
                     !timeline.window().covers(i, self.area, cursor.x)
                 } else {
                     (pt.x - cursor.x).abs() * self.ppp > 1.0
@@ -505,6 +506,23 @@ impl Plot {
 
     fn mesh(self, t: &Trace, first: usize) -> Mesh {
         let timeline = Timeline::new(t);
+        if self.style == TraceStyle::Blocks {
+            let load = matches!(t.metric, Metric::Cpu | Metric::Gpu);
+            return analyzer::blocks(
+                self.area,
+                self.ppp,
+                self.invert,
+                timeline.window(),
+                |i, v| self.normalized(&timeline, i, v),
+                |value| {
+                    if load {
+                        self.skin.palette().load_color(value * self.scale)
+                    } else {
+                        self.color
+                    }
+                },
+            );
+        }
         if self.style == TraceStyle::Levels {
             return analyzer::levels(
                 self.area,
@@ -639,7 +657,7 @@ fn draw_trace(
     // Level columns stay anchored to the screen while time advances.
     // Translating the cached curve prefix would move the LED grid itself.
     let slide = if animated
-        && style != TraceStyle::Levels
+        && !style.columns()
         && previous_scale == top
         && t.data.previous_seconds == t.data.seconds
         && timeline.step > 0.
@@ -890,7 +908,7 @@ pub(super) fn draw_graph(
     };
     let g = region_r.shrink(1.0);
     let rows = if g.height() > 110.0 { 5 } else { 3 };
-    let cols = if pal.id == Skin::MacOS {
+    let cols = if matches!(pal.id, Skin::MacOS | Skin::Terminal) {
         1
     } else {
         (g.width() / 48.0).round().max(4.0) as usize
@@ -1076,12 +1094,12 @@ mod tests {
     }
 
     #[test]
-    fn levels_are_reserved_for_winamp_single_and_mirrored_plots() {
+    fn theme_columns_apply_to_single_and_mirrored_plots_only() {
         for skin in Skin::ALL {
-            let base = if skin == Skin::Winamp {
-                TraceStyle::Levels
-            } else {
-                TraceStyle::Area
+            let base = match skin {
+                Skin::Winamp => TraceStyle::Levels,
+                Skin::Terminal => TraceStyle::Blocks,
+                _ => TraceStyle::Area,
             };
             assert_eq!(TraceStyle::for_series(skin, false, 1, 0), base);
             for i in 0..2 {
@@ -1093,6 +1111,27 @@ mod tests {
                     assert_eq!(TraceStyle::for_series(skin, false, n, i), TraceStyle::Line);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn terminal_colors_are_absolute_even_when_a_low_load_fills_the_plot() {
+        let pal = Skin::Terminal.palette();
+        let plot = Plot {
+            skin: Skin::Terminal,
+            area: rect(0., 0., 114., 85.),
+            scale: 25.,
+            previous_scale: 25.,
+            ppp: 2.,
+            invert: false,
+            style: TraceStyle::Blocks,
+            color: pal.danger,
+        };
+        for metric in [Metric::Cpu, Metric::Gpu] {
+            let trace = test_trace(metric, vec![(1., None), (0., Some(24.))], 1., 1., 1.);
+            let mesh = plot.mesh(&trace, 0);
+            assert!(!mesh.is_empty());
+            assert!(mesh.vertices.iter().all(|v| v.color == pal.accent));
         }
     }
 

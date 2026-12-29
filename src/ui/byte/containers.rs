@@ -456,7 +456,7 @@ mod tests {
     fn paused_answers_fit_the_narrow_panel_and_use_the_held_snapshot() {
         use eframe::egui::{Pos2, RawInput, Rect, Shape, vec2};
         let ctx = Context::default();
-        super::super::configure(&ctx, crate::ui::Skin::Night);
+        crate::ui::Skin::Night.install(&ctx);
         let mut byte = Byte::new(&ctx, true, 900);
         byte.set_containers(Some(&engines()));
         byte.draft = "Container CPU last 30m".into();

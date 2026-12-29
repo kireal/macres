@@ -9,7 +9,8 @@ const inspector = (() => {
     night:   {name:"Byte", role:"Activity guide", recap:"Recap", intro:"", peak:" jumped to "},
     expanse: {name:"Vega", role:"Flight navigator", recap:"Briefing", intro:"Systems check. ", peak:" spike detected at "},
     winamp:  {name:"Riff", role:"Studio DJ", recap:"Highlights", intro:"Here’s the mix. ", peak:" hit a high of "},
-    macos:   {name:"Mica", role:"Desk companion", recap:"Summary", intro:"Here’s what I noticed. ", peak:" climbed to "}
+    macos:   {name:"Mica", role:"Desk companion", recap:"Summary", intro:"Here’s what I noticed. ", peak:" climbed to "},
+    terminal:{name:"Dash", role:"Shell guide", recap:"Status", intro:"Status · ", peak:" burst · "}
   };
   let guide = guides.night;
   function appearance(id) {
@@ -260,6 +261,9 @@ const inspector = (() => {
         if (!cols.includes(2) && number(p[2])) text+=" Memory was at "+percent(p[2])+".";
         pose=1;
       }
+    } else if (guide===guides.terminal && machine===0 && !row) {
+      text="Dash here. Waiting for the first local samples.";
+      pose=2;
     } else if (!m.live || !row) {
       text=m.state==="Not monitoring"?"Swarm monitoring is off on the Mac. I can only show measurements the Mac is already collecting.":"Waiting for "+m.name+" to report. Unavailable readings are left blank.";
       pose=2;

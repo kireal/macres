@@ -8,6 +8,7 @@ pub(crate) enum Persona {
     Vega,
     Riff,
     Mica,
+    Dash,
 }
 
 impl Skin {
@@ -17,6 +18,7 @@ impl Skin {
             Self::Expanse => Persona::Vega,
             Self::Winamp => Persona::Riff,
             Self::MacOS => Persona::Mica,
+            Self::Terminal => Persona::Dash,
         }
     }
 }
@@ -28,6 +30,7 @@ impl Persona {
             Self::Vega => "Vega",
             Self::Riff => "Riff",
             Self::Mica => "Mica",
+            Self::Dash => "Dash",
         }
     }
 
@@ -37,6 +40,7 @@ impl Persona {
             Self::Vega => "VEGA",
             Self::Riff => "RIFF",
             Self::Mica => "Mica",
+            Self::Dash => "DASH",
         }
     }
 
@@ -46,6 +50,7 @@ impl Persona {
             Self::Vega => "Flight navigator",
             Self::Riff => "Studio DJ",
             Self::Mica => "Desk companion",
+            Self::Dash => "Shell guide",
         }
     }
 
@@ -55,6 +60,7 @@ impl Persona {
             Self::Vega => "Briefing",
             Self::Riff => "Replay",
             Self::Mica => "Summary",
+            Self::Dash => "Status",
         }
     }
 
@@ -72,6 +78,9 @@ impl Persona {
             Self::Mica => {
                 "I’m Mica. I’ll keep an eye on your Mac from my sunny spot. Pick a reading and we’ll take a closer look."
             }
+            Self::Dash => {
+                "Dash here, your shell guide. Try “status 15m” for a recap or “top apps” for the leaders."
+            }
         }
     }
 
@@ -87,6 +96,7 @@ impl Persona {
             Self::Mica => {
                 "Hello, I’m Mica. I’m settling in while your Mac takes its first readings."
             }
+            Self::Dash => "Dash here. Waiting for the first local samples.",
         }
     }
 
@@ -103,6 +113,9 @@ impl Persona {
             }
             Self::Mica => {
                 "Let’s start small. Try “RAM”, “Which apps are growing?” or “CPU 15m”. I use local readings only."
+            }
+            Self::Dash => {
+                "Try “status 15m”, “CPU peak” or “top apps”. I read local counters and never run shell commands."
             }
         }
     }
@@ -121,6 +134,7 @@ impl Persona {
             Self::Mica => {
                 "I couldn’t match that to a reading. Would a recap help? You can also ask about CPU or memory."
             }
+            Self::Dash => "No matching counter. Try “status”, “CPU”, “RAM”, “disk” or “network”.",
         }
     }
 
@@ -187,6 +201,18 @@ mod tests {
                 swarm::Question::Recap
             );
         }
+    }
+
+    #[test]
+    fn dash_accepts_status_without_swallowing_the_shell_process_name() {
+        let guide = Skin::Terminal.guide();
+        assert_eq!(guide, Persona::Dash);
+        assert_eq!(guide.addressed("CPU for dash"), "CPU for dash");
+        assert_eq!(guide.addressed("dash"), "dash");
+        assert_eq!(
+            voice::parse(guide.addressed("DASH: status 15m")),
+            (Ask::Recap, Some(900))
+        );
     }
 
     #[test]

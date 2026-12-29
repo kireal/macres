@@ -173,13 +173,26 @@ fn static_shell_and_invalid_requests_never_start_capture() {
     );
     assert_eq!(server.http.key.len(), 64);
     assert!(refresh(&mut server, true).is_none());
-    for name in ["skyline", "coast", "orbit", "byte", "vega", "riff", "mica"] {
+    for name in [
+        "skyline", "coast", "orbit", "byte", "vega", "riff", "mica", "dash",
+    ] {
         let reply = call(
             port,
             &format!("GET /{name}.png HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n"),
         );
         assert!(reply.starts_with(b"HTTP/1.1 200 OK"), "{name}");
-        assert!(reply.windows(8).any(|s| s == b"\x89PNG\r\n\x1a\n"));
+        let start = reply.windows(4).position(|s| s == b"\r\n\r\n").unwrap() + 4;
+        let image = png::Decoder::new(std::io::Cursor::new(&reply[start..]))
+            .read_info()
+            .unwrap();
+        let size = image.info().size();
+        let expected = match name {
+            "skyline" => (480, 40),
+            "coast" | "orbit" => (1440, 120),
+            "vega" | "mica" => (480, 168 * 5),
+            _ => (160, 56 * 5),
+        };
+        assert_eq!(size, expected, "{name}");
     }
     for path in [
         "/",

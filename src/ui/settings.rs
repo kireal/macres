@@ -46,7 +46,7 @@ impl App {
 
     fn current_settings(&self) -> Status {
         Status {
-            theme: self.theme,
+            theme: Some(self.theme),
             interval_ms: self.schedule.millis,
             monitor: if self.swarm.background {
                 Monitor::Always
@@ -71,7 +71,7 @@ impl App {
     fn update_settings(
         &mut self,
         request: Request,
-        save: impl FnOnce(&Request) -> Result<(), &'static str>,
+        save: impl FnOnce(&Request) -> Result<bool, &'static str>,
     ) -> Result<Status, &'static str> {
         request.validate()?;
         let current = self.current_settings();
@@ -89,7 +89,7 @@ impl App {
             );
         }
         let mut next = Status {
-            theme: request.theme.unwrap_or(current.theme),
+            theme: request.theme.or(current.theme),
             interval_ms: request.interval_ms.unwrap_or(current.interval_ms),
             monitor: request.monitor.unwrap_or(current.monitor),
             recording: request.recording.unwrap_or(current.recording),
@@ -100,11 +100,18 @@ impl App {
         };
         next.would_change = next != current || (request.view.is_some() && self.table.expanded);
         if request.dry_run {
+            // A one-launch override may already have the requested appearance
+            // even though the next launch would still use another theme.
+            if let Some(theme) = request.theme
+                && !next.would_change
+            {
+                next.would_change = theme != super::Skin::saved()?;
+            }
             next.dry_run = true;
             return Ok(next);
         }
         if request.persists() {
-            save(&request)?;
+            next.would_change |= save(&request)?;
             // Ignore these already saved choices when merging later GUI changes on exit.
             if let Some(initial) = self.preferences.as_mut() {
                 initial.apply_settings(&request);
@@ -122,7 +129,10 @@ impl App {
             self.confirm_clear = false;
         }
         self.swarm.background = next.monitor == Monitor::Always;
-        self.theme = next.theme;
+        if let Some(theme) = request.theme {
+            self.theme = theme;
+            self.theme_error = None;
+        }
         self.swarm.local_containers = next.local_containers;
         self.byte.enabled = next.byte;
         next.changed = next.would_change;
@@ -154,19 +164,19 @@ mod tests {
             .update_settings(request, |_| panic!("preview must be read-only"))
             .unwrap();
         assert!(result.would_change && !result.changed && result.paused && result.local_containers);
-        assert_eq!(result.theme, crate::ui::Skin::MacOS);
+        assert_eq!(result.theme, Some(crate::ui::Skin::MacOS));
         assert_eq!(app.current_settings(), before);
         request.dry_run = false;
         assert!(app.update_settings(request, |_| Err("busy")).is_err());
         assert_eq!(app.current_settings(), before);
-        let result = app.update_settings(request, |_| Ok(())).unwrap();
+        let result = app.update_settings(request, |_| Ok(true)).unwrap();
         assert!(result.changed && result.paused && !result.byte);
         assert_eq!(app.theme, crate::ui::Skin::MacOS);
         assert_eq!(app.current_settings().view, View::Swarm);
         assert_eq!(app.schedule.millis, 5000);
         assert!(app.swarm.background && app.swarm.local_containers);
         assert_eq!(app.recorder.mode, Mode::Processes);
-        assert!(!app.update_settings(request, |_| Ok(())).unwrap().changed);
+        assert!(!app.update_settings(request, |_| Ok(false)).unwrap().changed);
         let back = Request {
             settings: Operation::Configure,
             view: Some(View::ThisMac),

@@ -1,4 +1,4 @@
-//! Classic player-style meters. Columns are elapsed time, newest at right.
+//! Winamp and terminal meters. Columns are elapsed time, newest at right.
 use super::style::{blend, field, mono, palette, rgb};
 use crate::history::{MAX_INTERVAL, Series};
 use eframe::egui::{Align2, Color32, Mesh, Painter, Pos2, Rect, emath::GuiRounding, pos2, vec2};
@@ -173,6 +173,57 @@ struct Span {
 
 pub(super) fn peak_color(ink: Color32) -> Color32 {
     blend(ink, Color32::WHITE, 0.21)
+}
+
+/// Contiguous terminal cells in eighth-block increments. Each edge is
+/// snapped once for both neighboring columns, including at fractional zoom.
+pub(super) fn blocks(
+    area: Rect,
+    ppp: f32,
+    invert: bool,
+    window: Window<'_>,
+    shown: impl Fn(usize, f32) -> f32,
+    ink: impl Fn(f32) -> Color32,
+) -> Mesh {
+    let mut mesh = Mesh::default();
+    let r = area.shrink2(vec2(2., 1.5));
+    let pixel = 1. / ppp;
+    if r.height() < 2. * pixel || r.width() < pixel {
+        return mesh;
+    }
+    let n = count(area);
+    let mut buf = [Column::default(); MAX_COLUMNS];
+    let columns = &mut buf[..n];
+    window.collect(columns, shown);
+    let height = r.height() - pixel;
+    let step = (16.0_f32 / 8.).max(pixel);
+    let edge = |i: usize| (r.left() + i as f32 * r.width() / n as f32).round_to_pixels(ppp);
+    let y = |offset: f32| {
+        if invert {
+            r.top() + offset
+        } else {
+            r.bottom() - offset
+        }
+    };
+    mesh.reserve_vertices(n * 8);
+    mesh.reserve_triangles(n * 4);
+    for (i, col) in columns.iter().rev().enumerate() {
+        let Some(peak) = col.peak else { continue };
+        let mut cell = |start: f32, end: f32, color| {
+            let cell = Rect::from_two_pos(pos2(edge(i), y(start)), pos2(edge(i + 1), y(end)));
+            mesh.add_colored_rect(cell.round_to_pixels(ppp), color);
+        };
+        let mean = col.mean().clamp(0., 1.);
+        let level = ((mean * height / step).round() * step).clamp(pixel, height);
+        if col.duration > 0. {
+            cell(0., level, ink(mean));
+        }
+        let tick = peak.clamp(0., 1.) * height;
+        if col.duration == 0. || tick > level + step {
+            cell(tick, tick + pixel, ink(peak));
+        }
+    }
+    mesh
 }
 
 /// One cached mesh per trace. Keep the peak at its unquantized height so
@@ -437,6 +488,56 @@ mod tests {
         assert_eq!(bars[0].mean(), 0.8);
         assert!(bars[1..].iter().all(|c| c.peak == Some(0.4)));
         assert!(bars.iter().all(|c| c.duration == 1.));
+    }
+
+    #[test]
+    fn terminal_cells_touch_without_bridging_missing_readings_at_fractional_zoom() {
+        let series = Series {
+            seconds: 20.,
+            points: vec![
+                (20., None),
+                (19., Some(0.16)),
+                (18., Some(0.5)),
+                (17., Some(0.9)),
+                (1., None),
+                (0., Some(0.)),
+            ],
+            ..Default::default()
+        };
+        let area = Rect::from_min_size(pos2(3.2, 5.4), vec2(114., 64.));
+        let pal = crate::ui::Skin::Terminal.palette();
+        for ppp in [0.75, 1., 1.5, 2.] {
+            for invert in [false, true] {
+                let mesh = blocks(
+                    area,
+                    ppp,
+                    invert,
+                    Window::cpu(&series),
+                    |_, v| v,
+                    |v| pal.load_color(100. * v),
+                );
+                let (quads, extra) = mesh.vertices.as_chunks::<4>();
+                assert!(extra.is_empty());
+                assert_eq!(quads.len(), 4);
+                let cells = quads
+                    .iter()
+                    .map(|q| Rect::from_two_pos(q[0].pos, q[3].pos))
+                    .collect::<Vec<_>>();
+                assert!(
+                    cells
+                        .iter()
+                        .all(|cell| area.contains_rect(*cell) && cell.is_positive())
+                );
+                assert_eq!(cells[0].right(), cells[1].left());
+                assert_eq!(cells[1].right(), cells[2].left());
+                assert!(cells[3].left() - cells[2].right() > 80.);
+                assert_eq!(cells[2].center().y > cells[0].center().y, invert);
+                assert!((cells[3].height() * ppp - 1.).abs() < 0.001);
+                assert_eq!(quads[0][0].color, pal.accent);
+                assert_eq!(quads[1][0].color, pal.warning);
+                assert_eq!(quads[2][0].color, pal.danger);
+            }
+        }
     }
 
     #[test]

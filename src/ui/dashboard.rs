@@ -163,9 +163,15 @@ impl Dashboard<'_> {
         let response = click(ui, r, ("panel", kind));
         let p = ui.painter().with_clip_rect(r.expand(2.0));
         let hovered = response.hovered() || response.has_focus();
+        let terminal = pal.id == Skin::Terminal;
+        let frame = if terminal {
+            r.with_min_y(r.top() + 10.)
+        } else {
+            r
+        };
         panel(
             &p,
-            r,
+            frame,
             if hovered {
                 blend(pal.edge, accent, 0.72)
             } else {
@@ -175,32 +181,56 @@ impl Dashboard<'_> {
         );
         let margin = if r.width() < 320.0 { 12.0 } else { 16.0 };
         let inner = r.shrink(margin);
-        let top = r.top() + if r.height() < 145.0 { 20.0 } else { 25.0 };
+
         let x = inner.left();
         let bottom = matches!(
             kind,
             Instrument::Power | Instrument::Network | Instrument::Disk
         );
         let small = bottom && r.width() < 300.;
-        let mark = if bottom && hovered {
-            Glyph::Expand
+        let top = if terminal {
+            if bottom {
+                frame.top() + 24.
+            } else {
+                frame.top()
+            }
         } else {
-            glyph
+            r.top() + if r.height() < 145. { 20. } else { 25. }
         };
-        mark.paint(
-            &p,
-            pos2(x + 11.0, top),
-            if bottom && hovered { 15. } else { 24. },
-            accent,
-        );
-        let header = left(
-            &p,
-            x + if small { 28. } else { 32. },
-            top,
-            title,
-            pal.display(if small { 22. } else { 25. }),
-            pal.bright,
-        );
+        let header = if terminal {
+            // The shortcut belongs to the instrument even after a layout change.
+            let key = Instrument::ALL
+                .iter()
+                .position(|&which| which == kind)
+                .unwrap()
+                + 1;
+            let label = p.layout_no_wrap(title.to_owned(), mono(13.5), pal.bright);
+            let strip = rect(x - 4., frame.top() - 9., label.size().x + 35., 18.);
+            fill(&p, strip, pal.base);
+            left(&p, x + 2., frame.top(), key, mono(13.), pal.network);
+            left(&p, x + 18., frame.top(), title, mono(13.5), accent);
+            strip
+        } else {
+            let mark = if bottom && hovered {
+                Glyph::Expand
+            } else {
+                glyph
+            };
+            mark.paint(
+                &p,
+                pos2(x + 11., top),
+                if bottom && hovered { 15. } else { 24. },
+                accent,
+            );
+            left(
+                &p,
+                x + if small { 28. } else { 32. },
+                top,
+                title,
+                pal.display(if small { 22. } else { 25. }),
+                pal.bright,
+            )
+        };
         let body = Rect::from_min_max(
             pos2(inner.left(), top + 18.0),
             pos2(inner.right(), r.bottom() - 13.0),
@@ -209,7 +239,14 @@ impl Dashboard<'_> {
             // Meter values occupy the title row. Keep the charts aligned at
             // both edges, independent of the current units or digit count.
             let row = Rect::from_min_max(
-                pos2(header.right() + if small { 5. } else { 10. }, top - 17.),
+                pos2(
+                    if terminal {
+                        x
+                    } else {
+                        header.right() + if small { 5. } else { 10. }
+                    },
+                    top - 17.,
+                ),
                 pos2(inner.right(), top + 17.),
             );
             let plot = body.shrink2(vec2(0., 3.));
@@ -236,19 +273,24 @@ impl Dashboard<'_> {
         }
         let name = self.subtitle(kind);
         let end = inner.right() - if hovered { 20.0 } else { 0.0 };
-        fit(
-            &p,
-            rect(
-                header.right() + 9.0,
-                top - 13.0,
-                end - header.right() - 9.0,
-                26.0,
-            ),
-            &name,
-            sans(if r.width() < 330.0 { 12.0 } else { 13.5 }),
-            pal.muted,
-            true,
+        let font = sans(if r.width() < 330. { 12. } else { 13.5 });
+        let subtitle = rect(
+            header.right() + 9.,
+            top - 13.,
+            end - header.right() - 9.,
+            26.,
         );
+        if terminal && !name.is_empty() {
+            let w = p
+                .layout_no_wrap(name.clone(), font.clone(), pal.muted)
+                .size()
+                .x;
+            let cover = subtitle
+                .with_min_x((end - w).max(subtitle.left()))
+                .shrink2(vec2(-5., 4.));
+            fill(&p, cover, pal.base);
+        }
+        fit(&p, subtitle, &name, font, pal.muted, true);
         if hovered {
             Glyph::Expand.paint(&p, pos2(inner.right() - 6.0, top), 11.0, accent);
         }
@@ -723,6 +765,14 @@ pub fn reading(
     if pal.id == Skin::Winamp && suffix == "%" && n.is_finite() && n.is_sign_positive() {
         return super::analyzer::digits(p, pos2(x, y), &value, size, accent);
     }
+    let accent = if pal.id == Skin::Terminal
+        && suffix == "%"
+        && (accent == pal.accent || accent == pal.secondary)
+    {
+        pal.load_color(n)
+    } else {
+        accent
+    };
     let a = left(p, x, y, value, pal.display(size), accent);
     left(
         p,
@@ -834,7 +884,9 @@ pub fn core_grid(
     hovered
 }
 fn core_color(pal: &Palette, load: f32) -> Color32 {
-    if load >= 90.0 {
+    if pal.id == Skin::Terminal {
+        pal.load_color(load)
+    } else if load >= 90.0 {
         pal.danger
     } else if load >= 75.0 {
         pal.warning
