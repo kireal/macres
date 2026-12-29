@@ -410,16 +410,13 @@ mod tests {
     }
     #[test]
     fn retired_theme_falls_back_without_losing_the_dashboard() {
-        let saved = "tiles=-gpu:S,cpu:L,disk:M,network:L,power:M,memory:S
-byte=false
-history_s=900
-";
-        let prefs = Preferences::parse(&format!(
-            "theme=terminal
-{saved}"
-        ));
+        let saved =
+            "tiles=-gpu:S,cpu:L,disk:M,network:L,power:M,memory:S\nbyte=false\nhistory_s=900\n";
+        let prefs = Preferences::parse(&format!("theme=terminal\n{saved}"));
         assert_eq!(prefs.theme, Skin::Night);
         assert_eq!(prefs, Preferences::parse(saved));
+        assert_eq!(prefs.history, 900);
+        assert!(!prefs.byte);
         assert_ne!(prefs.tiles, Tiles::default());
         assert_eq!(Preferences::parse(&prefs.encode()), prefs);
     }

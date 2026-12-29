@@ -16,7 +16,12 @@ async function checkGallery() {
   const reports = ['report', 'report-tasks', 'agents'];
   const screens = ['dashboard', 'edit', 'layout', 'compact', ...instruments, ...reports, 'settings'];
   const tiles = [...get('themes').children];
+  const heading = document.querySelector('h1').getBoundingClientRect();
+  const compare = get('compare').getBoundingClientRect();
+  check(heading.top < compare.bottom && compare.top < heading.bottom, 'Compare should stay beside the title');
   check(tiles.length === 5 && get('right-name').length === tiles.length, 'theme count');
+  check(tiles.map(tile => tile.dataset.theme).join(' ') === 'night expanse winamp macos studio',
+    'gallery shortcuts follow the app catalog');
   for (const [i, tile] of tiles.entries()) {
     key(String(i + 1));
     const theme = tile.dataset.theme;

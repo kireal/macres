@@ -163,7 +163,7 @@ kbd { font: inherit; padding: 2px 5px; background: var(--panel); border: 1px sol
   #themes strong { font-size: 13px; }
   #companions { padding: 0; }
 }
-@media (max-width: 830px) {
+@media (max-width: 920px) {
   #views { order: 3; flex: 1 0 100%; }
   #themes button { text-align: center; }
   #themes strong, #themes small { margin-inline: 0; }

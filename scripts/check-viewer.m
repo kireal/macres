@@ -65,7 +65,7 @@ int main(void) {
         NSURL *file = [NSURL fileURLWithPath:@"docs/themes/index.html"];
         NSString *gallery = [readFile(@"scripts/gallery-cases.js")
             stringByAppendingString:@"\nreturn await checkGallery();"];
-        for (NSNumber *width in @[@320, @1440]) {
+        for (NSNumber *width in @[@320, @840, @1440]) {
             WKWebView *page = [[WKWebView alloc] initWithFrame:NSMakeRect(0,0,width.doubleValue,844)
                                                   configuration:config];
             [page loadFileURL:file allowingReadAccessToURL:file.URLByDeletingLastPathComponent];
