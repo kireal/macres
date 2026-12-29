@@ -2,6 +2,8 @@
 
 Open the dashboard on a phone, tablet or computer. **Explore** is the initial view. Each browser has its own controls for navigating the readings. The Mac keeps its own screen, sampling interval and settings.
 
+Explore follows the [theme and companion](Themes.md) selected on the Mac. When the Mac resumes sharing after a change in Settings, the next dashboard update brings the new colors and portrait. The examples below use Night Pixel and Byte.
+
 - Choose **This Mac** or **Swarm**. Use the **Swarm** tab to open a machine. **‹ Swarm** returns to the combined charts.
 - Choose **30s**, **1m** or **5m**. Tap a title to expand its chart, then select it again to return. Slide across a chart to inspect that instant on all charts. A mouse and the arrow keys work too. **Live** or Esc clears the cursor. Byte describes the measured point. The one-minute view labels isolated bursts. Tap a label or its dot to select the recorded peak.
 - Choose **Swarm → Replay** to compare up to five minutes of activity from the existing charts. Tap or slide along any row, or use the slider and arrow keys. All machines share a time cursor and scale. **Disk** adds reads and writes. **Net** adds downloads and uploads. Byte compares the nearest available samples, excludes nested guests and shows how many hosts reported. A dash marks a missing reading. **Latest** follows new samples. Select **Replay** again or press Esc to return to the dashboard.

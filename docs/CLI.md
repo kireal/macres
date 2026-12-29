@@ -159,6 +159,7 @@ Use the account running MacRes. `settings status` reads the current app. `config
 
 ```sh
 macres settings status --json --private
+macres settings configure --theme expanse --dry-run --json
 macres settings configure --interval-ms 5000 --view swarm --dry-run --json
 macres settings configure --interval-ms 5000 --view swarm --json
 macres settings configure --view this-mac --json
@@ -168,10 +169,13 @@ macres settings configure --view this-mac --json
 | --- | --- |
 | `--interval-ms 500\|1000\|2000\|5000` | Set a single sampling interval for the local and remote resource graphs. |
 | `--view this-mac\|swarm` | Switch the live dashboard for this session. Pause stays in effect. Close any open dialog first. |
+| `--theme night\|expanse\|winamp\|macos` | Apply and save a [theme and companion](Themes.md). Keeps the current view and visibility of the guide. |
 | `--monitor swarm\|always` | Monitor saved SSH hosts in Swarm only or continuously while the app runs. Opening Swarm or selecting `always` may trigger SSH approval. |
 | `--recording off\|load\|processes` | Stop new writes, record load only or also retain sampled leaders for seven days. Existing history remains. |
-| `--byte on\|off` | Show or hide Byte. Close dialogs first. |
+| `--byte on\|off` | Show or hide the current guide. Close dialogs first. |
 | `--local-containers on\|off` | Control this Mac’s machine detail. The local Containers tab works independently. |
+
+The JSON response includes the `theme` key, the companion’s name in `guide` and the existing `byte` visibility flag. For a one-launch preview, pass [`--theme` to the app executable](Guide.md#launch-options).
 
 All choices except `--view` are saved. `--private` is accepted for consistency. Settings responses contain no host names, process names or credentials. The settings and viewer commands use the same local socket and exit codes. Exit 1 indicates invalid arguments, 2 a rejected operation, and 3 a result the app could not confirm.
 

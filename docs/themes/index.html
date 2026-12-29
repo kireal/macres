@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>MacRes · Themes</title>
+  <link rel="icon" href="icon.webp">
+  <link rel="stylesheet" href="gallery.css">
+  <script defer src="gallery.js"></script>
+</head>
+<body>
+  <header>
+    <h1><img width="36" height="36" src="icon.webp" alt="">MacRes <span>Themes</span></h1>
+    <div class="switch" id="views" role="group" aria-label="Preview">
+      <button data-view="dashboard">Dashboard</button>
+      <button data-view="compact">Compact</button>
+      <button data-view="cpu">CPU</button>
+      <button data-view="settings">Settings</button>
+      <button data-view="companions">Companions</button>
+    </div>
+    <button id="compare" aria-pressed="false" aria-label="Compare two themes">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 1v18M7 4H4a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3M13 4h3a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-3"/></svg>
+      Compare
+    </button>
+  </header>
+  <main>
+    <div id="themes" role="group" aria-label="Theme"></div>
+    <div class="stage">
+      <div id="pair" hidden>
+        <span id="left-name"></span>
+        <button id="swap" aria-label="Swap themes" title="Swap themes">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 6h16l-4-4M18 14H2l4 4"/></svg>
+        </button>
+        <select id="right-name" aria-label="Compare with"></select>
+      </div>
+      <figure id="screens">
+        <div id="screen">
+          <img id="primary" src="night.webp" alt="Night Pixel dashboard with Byte" draggable="false">
+          <img id="secondary" hidden alt="" draggable="false">
+          <div id="divider" hidden>
+            <input id="split" type="range" aria-label="Reveal more of the left theme" min="0" max="100" value="50">
+            <div><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m7 6-4 4 4 4m6-8 4 4-4 4"/></svg></div>
+          </div>
+        </div>
+        <figcaption>
+          <span id="caption"></span>
+          <a id="original" href="night.webp" target="_blank" rel="noopener">Full size</a>
+        </figcaption>
+      </figure>
+      <section id="companions" aria-label="Companion expressions and example answers" hidden>
+        <div class="switch" id="situations" role="group" aria-label="Situation">
+          <button data-pose="1">Hello</button>
+          <button data-pose="0">Load</button>
+          <button data-pose="2">Busy CPU</button>
+          <button data-pose="3">Burst</button>
+          <button data-pose="4">Paused</button>
+        </div>
+        <div id="desks" aria-live="polite"></div>
+        <p>Try “Who are you?” in MacRes with <kbd>⌘B</kbd>.</p>
+      </section>
+    </div>
+  </main>
+  <footer>
+    <span>MacRes preview · Simulated readings</span>
+    <span id="keys"><kbd>1</kbd>–<kbd>4</kbd> Theme <kbd>C</kbd> Compare</span>
+  </footer>
+  <noscript>Open a dashboard directly.
+    <a href="night.webp">Night Pixel</a> / <a href="expanse.webp">Expanse</a> /
+    <a href="winamp.webp">Winamp Classic</a> / <a href="macos.webp">macOS</a>
+  </noscript>
+</body>
+</html>

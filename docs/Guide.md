@@ -278,6 +278,8 @@ Destinations and labels are in `~/Library/Application Support/MacRes/swarm.json`
 
 ## Ask Byte
 
+Byte is the default guide. The [other themes](Themes.md) pair Expanse with Vega, Winamp Classic with Riff and macOS with Mica. The examples below work with every guide. The overview button reads **Recap**, **Briefing**, **Replay** or **Summary** depending on the guide.
+
 Press `⌘B` to ask a question. Try “What happened in the last 30 minutes?”, “Who was writing to disk?”, “RAM change”, “Energy 1h” or “GPU temperature”. Click **Recap**, **I/O bursts**, **Top apps**, a highlighted event or a summary reading for more detail. Type `help` for examples.
 
 Click the arrow beside a highlight or pattern to open that process. If several processes share the name, or it has closed, Processes opens filtered to it. Byte can’t look up a clock time or day such as “at 3pm” or “this morning”. Ask about a recent interval or press `⌘R` for older activity.
@@ -290,7 +292,7 @@ On **This Mac**, Byte uses the selected **15 minutes**, **30 minutes** or **1 ho
 
 Byte uses local rules without an account or network service. Byte’s journal and questions stay in memory and disappear on exit. The [SQLite archive](CLI.md) persists separately from that journal. A disk leader’s total counts only the intervals it led. An asterisk marks incomplete coverage.
 
-Move the pointer across Byte’s desk, hover over the mug or plant, or click Byte to say hello. A selected answer stays on its topic when Byte waves. Click the bubble to return to automatic observations. Set smooth updates to Off if you prefer a still desk.
+Click the portrait during automatic observations or ask “Who are you?” for an introduction. A click during a selected answer keeps that topic open. Click the bubble to return to automatic observations. Turn the guide’s **reactions** off in Settings if you prefer a still portrait.
 
 ### App patterns
 
@@ -320,7 +322,7 @@ Byte checks about every ten seconds. Some findings can appear after 15–30 seco
 | M / Command-K | Toggle Swarm / open Swarm |
 | Command-R | Open the Swarm report |
 | Command-9 | Open App Patterns |
-| B / Command-B | Toggle Byte / ask a question |
+| B / Command-B | Toggle the current guide / ask a question |
 | F / G | Toggle full list / group by application in Processes |
 | T | Open Tree from the Mac process views, return to Process from Tree, or toggle trees on the Swarm dashboard |
 | G in Swarm | Open Tasks from the CPU ranking or toggle launcher grouping in a tree |
@@ -335,7 +337,9 @@ Byte checks about every ten seconds. Some findings can appear after 15–30 seco
 
 ## Settings
 
-Choose a sample interval of 0.5, 1, 2 or 5 seconds for all hosts. **Smooth updates** animates charts and meters. **Byte reactions** controls the portrait separately. Both follow the Mac’s Reduce Motion preference when set to **System**. Turn smooth updates off and leave reactions on to keep Byte responsive between readings, even at five-second intervals. MacRes keeps sampling in the background while the computer is awake. Pause to stop sampling, the network helper and any Swarm connections. On resume, a fresh pair of samples supplies the first rates.
+Choose **Theme** to change the look of the dashboard and its companion. Night Pixel is the default. You can [compare all four designs](Themes.md) while keeping the same graph range, filter, pause state and conversation.
+
+Choose a sample interval of 0.5, 1, 2 or 5 seconds for all hosts. **Smooth updates** animates charts and meters. **Byte reactions** takes the current guide’s name and controls the portrait separately. Both follow the Mac’s Reduce Motion preference when set to **System**. Turn smooth updates off and leave reactions on to keep the guide responsive between readings, even at five-second intervals. MacRes keeps sampling in the background while the computer is awake. Pause to stop sampling, the network helper and any Swarm connections. On resume, a fresh pair of samples supplies the first rates.
 
 From 0.6.1, closing the window hides MacRes. Sampling, recording and viewer sharing continue. Click its Dock icon to return, or press `⌘Q` to quit. In earlier versions, closing the window quits.
 
@@ -354,6 +358,7 @@ To start an installed copy from Terminal, use its executable directly.
 ```sh
 app=/Applications/MacRes.app/Contents/MacOS/MacRes
 "$app" --view processes --size 1440x850
+"$app" --theme expanse --view byte
 "$app" --still --counters-only
 "$app" --snapshot "$HOME/Desktop/MacRes.png" --private --after 30
 ```
@@ -361,8 +366,9 @@ app=/Applications/MacRes.app/Contents/MacOS/MacRes
 Adjust the path if you installed the app in your own Applications folder. For a local build, set `app=dist/MacRes.app/Contents/MacOS/MacRes`.
 
 - `--view` accepts `dashboard`, `byte`, `patterns`, `processes`, `groups`, `tree`, `tasks`, `usage`, `containers`, `swarm`, `swarm-overview`, `swarm-tree`, `swarm-groups`, `swarm-tasks`, `swarm-usage`, `swarm-byte`, `swarm-settings`, `history`, `report`, `agents`, `fleets`, `fleet-tree`, `fleet-launchers`, `fleet-tasks`, `cpu`, `gpu`, `memory`, `power`, `network`, `disk`, `settings` and `licenses`.
+- `--theme` accepts `night`, `expanse`, `winamp` and `macos`. It previews the theme for this launch. To save one, use Settings in a normal session or [configure the running app](CLI.md#configure-the-running-app). Snapshots ignore saved preferences and default to Night Pixel.
 - `--view groups` opens the dashboard with application grouping on for this launch.
 - `--size WIDTHxHEIGHT` uses logical points. PNGs use the display’s backing resolution.
-- `--still` starts with chart motion and Byte reactions off. `--counters-only` skips optional Apple silicon sensors for that session.
+- `--still` starts with chart motion and guide reactions off. `--counters-only` skips optional Apple silicon sensors for that session.
 - `--snapshot PATH` saves a PNG and closes the window. Snapshots always skip history recording, saved Swarm hosts and SSH connections, even without `--private`. Explicit `--view report`, `--view agents` and fleet snapshots (including `fleet-tasks`, `fleet-tree` and `fleet-launchers`) read the selected local data and omit the dashboard. Process and task snapshots skip the personal agent board. Use `--private` to hide identifying labels, processes and job details. `--after` accepts 1–900 seconds and defaults to 10. Choose an existing folder you can write to. If macOS asks for access to an external drive, you can save the snapshot in your home folder instead.
 - `--private` masks app and process names, PIDs, fleet names and worker identities, container and engine identifiers, image names, status messages and selected hardware labels in snapshots. It preserves group counts and totals and omits App Patterns. Inspect the image before sharing. Capacities, uptime, CPU layout and activity can still be visible.

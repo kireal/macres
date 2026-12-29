@@ -24,6 +24,7 @@ This page follows `main`. **Process trees, Usage, Tasks and Fleets require MacRe
 
 ## Try it
 
+- **[Choose a theme](docs/Themes.md).** In the theme preview build, open **Settings → Theme** with `⌘,`. Night Pixel keeps Byte at the city desk. Expanse brings Vega aboard, Winamp Classic puts Riff at the turntables, and macOS gives Mica a sunny window.
 - **Inspect a chart.** Hover to read a sample in a fixed spot. Click a panel to compare that sample with the current, minimum, average and peak readings. Choose a range from 30 seconds to one hour.
 - **Check individual cores.** Hover over a meter above Power for one core’s load. Press `1` to compare CPU load with temperature and see clocks for each core. Press `2` for GPU activity and unified memory.
 - **Find a process.** Press `⌘F`, type `cpu>2 ram>1g` and click a heading to sort. Press `G` to group apps with their helpers. Open a group and choose **Show processes** to inspect its members. Press `W` to compare CPU, GPU and combined power estimates.
@@ -37,12 +38,12 @@ This page follows `main`. **Process trees, Usage, Tasks and Fleets require MacRe
 - **Replay Swarm history.** Press `⌘R` for the [pixel-art report](docs/SwarmAnalytics.md). Compare host timelines, sampled apps and workload fit over the last hour, day or week. Open **Swarm → Agents** to see who reported each job and why.
 - **Inspect a burst.** Hover over the labeled point on a quiet CPU, GPU, network or disk chart. Byte compares the burst with the quiet level and can identify a local process that was busy at the same time.
 - **Ask Byte.** Press `⌘B` and try “What happened in the last 30 minutes?” or “Which apps are growing?” Open [App Patterns](docs/Guide.md#app-patterns) with `⌘9` for rising RAM use, repeated bursts and sustained load. Try `CPU for Final Cut Pro` or `PID 1234`. On This Mac, Byte uses the last hour of this session. In Swarm, try `recap 30m` or `efficiency 7d` against the archive.
-- **Say hello.** Move across Byte’s desk, hover over the mug or plant, then click Byte for a wave. Click the speech bubble to return to automatic updates.
-- **Tune the display.** Press `⌘,` to set the sampling interval, chart motion and Byte reactions independently. Press `Space` to pause.
+- **Say hello.** Click the portrait during automatic updates or ask “Who are you?” with `⌘B`. Click the speech bubble to return to automatic updates.
+- **Tune the display.** Press `⌘,` to set the sampling interval, chart motion and companion reactions independently. Press `Space` to pause.
 
 Temperature, fan and power readings depend on your Mac. Press `4` to see the power source. **SMC** identifies the system meter. **CPU + GPU** covers only those two components. Process watts are estimates. A dash marks a missing reading or a counter that needs another sample.
 
-[User guide](docs/Guide.md) · [Shortcuts](docs/Guide.md#controls) · [Process filters](docs/Guide.md#find-a-process) · [How readings work](docs/Measurements.md)
+[User guide](docs/Guide.md) · [Theme guide](docs/Themes.md) · [Compare themes offline](docs/themes/index.html) · [Shortcuts](docs/Guide.md#controls) · [Process filters](docs/Guide.md#find-a-process) · [How readings work](docs/Measurements.md)
 
 ## Query recent and past load
 
