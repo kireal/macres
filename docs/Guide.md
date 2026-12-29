@@ -52,11 +52,18 @@ For the portable ZIP, use `shasum -a 256 MacRes-apple-silicon.zip`. Compare the 
 
 ## Arrange tiles on This Mac
 
-Right-click a tile and choose **Edit Layout**, or open **Settings → Edit Layout**. Drag a tile onto another tile to move it to that position. The arrows move it one place at a time. Choose **S**, **M** or **L** to change how much of the row it uses. When only one tile remains, its size changes its height.
+Click **Layout** beside uptime, press `⌘L` or choose **Settings → Edit Layout**. You can also right-click a tile to start with a size change or hide that tile.
 
-Use **×** to remove a tile. Select its name beside **Add** to bring it back. If you remove every tile, **Edit Layout** stays above the list. **Reset** restores the original six tiles. Choose **Done** or press `Esc` to finish.
+- **Move** a chart by dragging it. The other charts make room before you drop it. Release outside the tiles or press `Esc` during a drag to abandon that move. Use the arrow buttons to move one place at a time.
+- **Resize** with **S**, **M** or **L**, or drag the handle on the tile’s edge. When a single tile fills the row, drag its bottom handle to change its height.
+- **Hide** a tile with **×**. Click its name under **Add back** to restore its position and size.
+- **Presets** offers Essentials, Compute, Transfers and Processes only. Choose **Reset** for the original six tiles.
 
-MacRes remembers the layout when you close the window or quit. Each hidden tile keeps its slot and size until you restore it. The `1`–`6` shortcuts still open CPU, GPU, Memory, Power, Network and Disk I/O in that order, even for hidden tiles. Swarm and exported snapshots keep their own layouts. The browser’s Explore view adapts to its screen. Mirror shows your window.
+**Undo** (`⌘Z`) and **Redo** (`⇧⌘Z`) work across moves, size changes and presets. **Done** (`⌘Return`) applies the layout. **Cancel** or `Esc` discards the draft. MacRes saves the applied layout when you close the window or quit.
+
+With the keyboard, use `←` and `→` to select a tile, hold `Shift` to move it, press `+` or `−` to resize and press `Delete` to hide it. Press `A` to focus **Add back**, then `Tab` to choose a tile and `Return` to restore it.
+
+The `1`–`6` shortcuts still open CPU, GPU, Memory, Power, Network and Disk I/O in that order, even for hidden tiles. Swarm and exported snapshots keep their own layouts. The browser’s Explore view adapts to its screen. Mirror shows your window.
 
 | [Edit Layout](themes/index.html#terminal/edit) | [Rearranged dashboard](themes/index.html#terminal/layout) |
 | --- | --- |

@@ -139,21 +139,17 @@ impl Dashboard<'_> {
                 "Edit Layout",
                 Glyph::Edit,
             )
-            .then_some(Action::Edit);
+            .then(|| Action::Edit(super::tiles::Editor::new(self.tiles)));
         }
         let mut action = None;
         for (kind, panel) in panels {
             if self.instrument(ui, panel, kind) {
                 action = Some(Action::Open(kind));
             }
+            if let Some(edit) = self.tiles.context_menu(ui, panel, kind) {
+                action = Some(edit);
+            }
         }
-        ui.interact(r, ui.scope_id().with("dashboard-menu"), Sense::hover())
-            .container_context_menu(|ui| {
-                if ui.button("Edit Layout").clicked() {
-                    action = Some(Action::Edit);
-                    ui.close();
-                }
-            });
         action
     }
 

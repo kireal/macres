@@ -657,8 +657,7 @@ impl App {
             "Edit Layout",
             Glyph::Edit,
         ) {
-            self.set_dashboard(false);
-            self.editing_tiles = true;
+            self.edit_layout();
             self.dialog = None;
         }
         row("Refresh all hosts", y);

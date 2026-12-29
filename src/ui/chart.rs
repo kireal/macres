@@ -895,6 +895,23 @@ pub(super) fn draw_graph(
     mirrored: bool,
     axis: bool,
 ) -> Option<Inspection> {
+    paint_graph(ui, r, traces, mirrored, axis, true)
+}
+
+/// Layout previews share the actual graph renderer and sample cache. The
+/// pointer belongs to the drag controls, so skip inspection and markers.
+pub(super) fn preview(ui: &Ui, r: Rect, traces: &[Trace]) {
+    paint_graph(ui, r, traces, traces.len() == 2, false, false);
+}
+
+fn paint_graph(
+    ui: &Ui,
+    r: Rect,
+    traces: &[Trace],
+    mirrored: bool,
+    axis: bool,
+    inspect: bool,
+) -> Option<Inspection> {
     let pal = palette(ui.ctx());
     if r.width() < 8.0 || r.height() < 8.0 || traces.is_empty() {
         return None;
@@ -961,7 +978,11 @@ pub(super) fn draw_graph(
     } else {
         0.0
     };
-    let cursor = inspect_pointer(ui, g);
+    let cursor = if inspect {
+        inspect_pointer(ui, g)
+    } else {
+        None
+    };
     let mut plots = Vec::new();
     let mut peak: Option<(&Trace, Plot)> = None;
     for (i, t) in traces.iter().enumerate() {
@@ -992,6 +1013,9 @@ pub(super) fn draw_graph(
             sans(12.5),
             pal.muted,
         );
+        return None;
+    }
+    if !inspect {
         return None;
     }
     let mut reserved = Rect::NOTHING;

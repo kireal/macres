@@ -111,7 +111,7 @@ pub struct App {
     waiting_since: Option<Instant>,
     preferences: Option<Preferences>,
     tiles: tiles::Tiles,
-    editing_tiles: bool,
+    tile_editor: Option<tiles::Editor>,
     motion_override: Option<bool>,
     motion: bool,
     reactions_override: Option<bool>,
@@ -243,7 +243,7 @@ impl App {
             last_read: None,
             waiting_since: Some(Instant::now()),
             tiles: prefs.tiles,
-            editing_tiles: false,
+            tile_editor: None,
             preferences: (options.snapshot.is_none()
                 && !options.counters_only
                 && !options.still
@@ -480,6 +480,20 @@ impl App {
             _ => None,
         }
     }
+    fn edit_layout(&mut self) {
+        self.set_dashboard(false);
+        self.tile_editor
+            .get_or_insert_with(|| tiles::Editor::new(self.tiles));
+    }
+
+    fn finish_layout(&mut self, finish: tiles::Finish) {
+        if let Some(editor) = self.tile_editor.take()
+            && finish == tiles::Finish::Done
+        {
+            self.tiles = editor.layout();
+        }
+    }
+
     fn keyboard(&mut self, ctx: &egui::Context) {
         if ctx.memory(|m| {
             swarm::typing(m)
@@ -522,6 +536,18 @@ impl App {
             if self.dialog == Some(Dialog::Guide) && key(Key::B) {
                 self.dialog = None;
             }
+            return;
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::L)) {
+            self.edit_layout();
+            return;
+        }
+        if !self.table.expanded
+            && !(self.table.pane == Pane::Swarm && self.swarm.combined())
+            && let Some(editor) = &mut self.tile_editor
+            && let Some(finish) = editor.keyboard(ctx)
+        {
+            self.finish_layout(finish);
             return;
         }
         let focus_free = ctx.memory(|m| m.focused().is_none());
@@ -614,10 +640,6 @@ impl App {
             }
         }
         if key(Key::Escape) {
-            if self.editing_tiles {
-                self.editing_tiles = false;
-                return;
-            }
             let active = match self.table.pane {
                 Pane::Swarm => self.card_tree.as_mut(),
                 Pane::Processes => self.local_tree.as_mut(),
@@ -1070,7 +1092,25 @@ impl App {
         )
         .right()
             + 20.0;
-        if r.width() > 1060.0 {
+        if !(self.table.pane == Pane::Swarm && self.swarm.combined()) && self.tile_editor.is_none()
+        {
+            let edit = rect(x, y - 12., 87., 24.);
+            let res = click(ui, edit, "edit-tiles");
+            let hot = res.hovered() || res.has_focus();
+            field(
+                p,
+                edit,
+                if hot { pal.active_edge } else { pal.edge },
+                pal.raised,
+            );
+            Glyph::Edit.paint(p, pos2(x + 15., y), 13., pal.accent);
+            left(p, x + 29., y, "Layout", sans(12.5), pal.text);
+            if res.on_hover_text("Edit Layout   ⌘L").clicked() {
+                self.edit_layout();
+            }
+            x += 102.;
+        }
+        if x + 194. < r.center().x - 137. {
             vline(p, x, y - 7.0, 14.0, pal.edge);
             let sampling = rect(x + 9.0, y - 13.0, 185.0, 26.0);
             left(
@@ -1400,35 +1440,37 @@ impl eframe::App for App {
             None
         };
         let combined = self.table.pane == Pane::Swarm && self.swarm.combined();
-        if self.table.expanded || combined {
-            self.editing_tiles = false;
-        }
         if !self.table.expanded {
             let top_h = (r.height() * 0.268).clamp(190.0, 322.0).round();
             let bottom_h = (r.height() * 0.173).clamp(130.0, 224.0).round();
+            // Switching to Swarm or expanding the table suspends the draft.
             let height = if combined {
-                top_h + bottom_h + gap
-            } else {
-                self.tiles.height(top_h, bottom_h, gap)
-            };
-            let panels = body.with_max_y(body.top() + height);
-            if combined {
+                let height = top_h + bottom_h + gap;
+                let panels = body.with_max_y(body.top() + height);
                 let area =
                     self.swarm
                         .overview_graphs(ui, panels, gap, self.window, self.transition);
                 self.swarm_processes(ui, area);
-            } else if self.editing_tiles {
-                if self.tiles.edit(ui, panels, top_h, gap) {
-                    self.editing_tiles = false;
+                height
+            } else if let Some(mut editor) = self.tile_editor.take() {
+                let (height, finish) =
+                    editor.show(ui, &self.dashboard(), body, top_h, bottom_h, gap);
+                self.tile_editor = Some(editor);
+                if let Some(finish) = finish {
+                    self.finish_layout(finish);
                 }
+                height
             } else {
+                let height = self.tiles.height(top_h, bottom_h, gap);
+                let panels = body.with_max_y(body.top() + height);
                 match self.dashboard().show(ui, panels, top_h, gap) {
                     Some(tiles::Action::Open(kind)) => self.dialog = Some(Dialog::Instrument(kind)),
-                    Some(tiles::Action::Edit) => self.editing_tiles = true,
+                    Some(tiles::Action::Edit(editor)) => self.tile_editor = Some(editor),
                     None => (),
                 }
-            }
-            body.set_top(panels.bottom() + gap);
+                height
+            };
+            body.set_top(body.top() + height + gap);
         }
         match self.table.pane {
             Pane::Containers => {
