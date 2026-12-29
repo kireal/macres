@@ -17,7 +17,7 @@ pub(crate) struct Spike {
 impl Series {
     pub(super) fn excursion(&self, metric: Metric) -> Option<(usize, f32, f32)> {
         let floor = match metric {
-            Metric::Cpu | Metric::Gpu(_) => 8.,
+            Metric::Cpu | Metric::Gpu => 8.,
             Metric::Download | Metric::Upload => 8. * 1024.,
             Metric::Read | Metric::Write => 64. * 1024.,
             _ => return None,
@@ -78,7 +78,7 @@ impl Series {
         }
         let typical = sum / quiet;
         let prominent = match metric {
-            Metric::Cpu | Metric::Gpu(_) => s.max >= typical * 1.5,
+            Metric::Cpu | Metric::Gpu => s.max >= typical * 1.5,
             _ => s.max >= typical * 4.,
         };
         (prominent && s.max - typical >= floor).then_some((index, typical, interval))

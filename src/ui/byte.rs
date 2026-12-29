@@ -839,7 +839,7 @@ impl Byte {
                 (format!("CPU {}", avg(t.cpu)), format!("GPU {}", avg(t.gpu))),
                 Topic::Cpu,
                 Ask::Load,
-                "Time-weighted averages. GPU refers to the primary adapter.",
+                "Time-weighted averages.",
             ),
             (
                 Glyph::Network,

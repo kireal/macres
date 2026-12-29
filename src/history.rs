@@ -12,7 +12,6 @@ use std::{
 };
 pub(crate) use viewer::Plot;
 
-pub type AdapterId = (u64, u32);
 const MAX_GAP: Duration = Duration::from_millis(7500);
 pub(crate) const MAX_INTERVAL: f32 = MAX_GAP.as_secs_f32();
 pub(crate) const MAX_SECONDS: u64 = 3600;
@@ -26,8 +25,8 @@ pub enum Metric {
     CpuTemp,
     Memory,
     Pressure,
-    Gpu(AdapterId),
-    Vram(AdapterId),
+    Gpu,
+    Vram,
     Power(Rail),
     CpuPower,
     GpuPower,
@@ -36,13 +35,6 @@ pub enum Metric {
     Read,
     Write,
 }
-#[derive(Clone, Debug)]
-struct Adapter {
-    id: AdapterId,
-    load: Option<f32>,
-    memory: Option<f32>,
-}
-
 struct Record {
     at: Instant,
     cpu: Option<f32>,
@@ -51,7 +43,8 @@ struct Record {
     system_source: Option<&'static str>,
     memory: Option<f32>,
     pressure: Option<f32>,
-    gpus: Vec<Adapter>,
+    gpu: Option<f32>,
+    vram: Option<f32>,
     power: (Rail, Option<f32>),
     cpu_w: Option<f32>,
     gpu_w: Option<f32>,
@@ -79,6 +72,7 @@ impl Record {
     fn from_sample(at: Instant, data: &Sample) -> Self {
         let h = &data.host;
         let m = &h.memory;
+        let gpu = data.gpu.as_ref();
         Self {
             at,
             cpu: h.cpu_valid.then_some(h.cpu_pct),
@@ -89,19 +83,11 @@ impl Record {
             disk_valid: h.disk.valid,
             memory: percent(m.used, m.total),
             pressure: m.pressure_pct.map(f32::from),
-            gpus: data
-                .gpu
-                .adapters
-                .iter()
-                .map(|g| Adapter {
-                    id: (g.luid, g.physical_index),
-                    load: g.usage_pct,
-                    memory: g.vram_used.and_then(|v| percent(v, g.vram_total)),
-                })
-                .collect(),
+            gpu: gpu.and_then(|g| g.usage_pct),
+            vram: gpu.and_then(|g| percent(g.vram_used?, g.vram_total)),
             power: data.power_reading(),
             cpu_w: data.power.cpu_watts,
-            gpu_w: data.board_watts(),
+            gpu_w: data.gpu_watts(),
             down: h.network.down_bps as f32,
             up: h.network.up_bps as f32,
             read: h.disk.read_bps as f32,
@@ -115,8 +101,8 @@ impl Record {
             Metric::CpuTemp => self.cpu_temp,
             Metric::Memory => self.memory,
             Metric::Pressure => self.pressure,
-            Metric::Gpu(id) => self.gpus.iter().find(|g| g.id == id)?.load,
-            Metric::Vram(id) => self.gpus.iter().find(|g| g.id == id)?.memory,
+            Metric::Gpu => self.gpu,
+            Metric::Vram => self.vram,
             Metric::Power(rail) => self.power.1.filter(|_| self.power.0 == rail),
             Metric::CpuPower => self.cpu_w,
             Metric::GpuPower => self.gpu_w,
@@ -400,7 +386,7 @@ impl History {
             let row = &self.records[draw_start + index];
             let other = match metric {
                 Metric::Cpu => Metric::Memory,
-                Metric::Gpu(_) => Metric::Cpu,
+                Metric::Gpu => Metric::Cpu,
                 Metric::Download => Metric::Upload,
                 Metric::Upload => Metric::Download,
                 Metric::Read => Metric::Write,
@@ -424,7 +410,7 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::telemetry::gpu::GpuAdapter;
+    use crate::telemetry::gpu::Gpu;
 
     #[test]
     fn half_second_history_covers_both_long_windows_and_every_metric() {
@@ -442,24 +428,12 @@ mod tests {
         s.power.temp_source = Some("Die");
         s.power.cpu_temp_c = Some(62.);
         s.power.total_source = Some("SMC PSTR");
-        s.gpu.adapters = vec![
-            GpuAdapter {
-                luid: 7,
-                separate_meter: true,
-                usage_pct: Some(80.),
-                vram_used: Some(3),
-                vram_total: 4,
-                ..Default::default()
-            },
-            GpuAdapter {
-                luid: 7,
-                physical_index: 1,
-                usage_pct: Some(15.),
-                vram_used: Some(1),
-                vram_total: 8,
-                ..Default::default()
-            },
-        ];
+        s.gpu = Some(Gpu {
+            usage_pct: Some(80.),
+            vram_used: Some(3),
+            vram_total: 4,
+            ..Default::default()
+        });
         let start = Instant::now();
         let mut batch = History::default();
         for n in 0..=7204 {
@@ -470,14 +444,7 @@ mod tests {
             };
             s.power.total_watts = (n % 4 == 0).then_some(110.);
             s.power.cpu_watts = (n % 4 != 3).then_some(75.);
-            let board = s
-                .gpu
-                .adapters
-                .iter_mut()
-                .find(|a| a.separate_meter)
-                .unwrap();
-            board.power_w = (n % 4 != 2).then_some(30.);
-            s.gpu.adapters.swap(0, 1);
+            s.gpu.as_mut().unwrap().power_w = (n % 4 != 2).then_some(30.);
             batch.push(start + Duration::from_millis(n * 500), &s);
         }
         let mut history = History::default();
@@ -499,10 +466,8 @@ mod tests {
                 (Metric::CpuTemp, 62.),
                 (Metric::Memory, 25.),
                 (Metric::Pressure, 50.),
-                (Metric::Gpu((7, 0)), 80.),
-                (Metric::Gpu((7, 1)), 15.),
-                (Metric::Vram((7, 0)), 75.),
-                (Metric::Vram((7, 1)), 12.5),
+                (Metric::Gpu, 80.),
+                (Metric::Vram, 75.),
                 (Metric::Download, 100.),
                 (Metric::Upload, 200.),
                 (Metric::Read, 300.),
@@ -523,7 +488,6 @@ mod tests {
                 (Metric::CpuPower, 75., 3 * n / 4 + 1),
                 (Metric::GpuPower, 30., 3 * n / 4 + 1),
                 (Metric::Power(Rail::Unavailable), 0., 0),
-                (Metric::Gpu((8, 0)), 0., 0),
             ] {
                 let stats = history.series(metric, window).stats;
                 assert_eq!((stats.avg, stats.count), (watts, count), "{metric:?}");

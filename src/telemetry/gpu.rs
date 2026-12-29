@@ -1,28 +1,11 @@
 use std::collections::HashMap;
 
-/// Adapter LUID, physical index and engine ordinal.
-pub type EngineId = (u64, u32, u32);
-pub type EngineReadings = HashMap<u32, Vec<(EngineId, f32)>>;
-
+/// The integrated Apple GPU.
 #[derive(Clone, Debug, Default)]
-pub struct GpuSample {
-    /// The integrated Apple GPU.
-    pub adapters: Vec<GpuAdapter>,
-    /// Per-PID busiest engine and sum of memory allocations across adapters.
-    pub processes: HashMap<u32, ProcessGpu>,
-    /// Only positive observations are stored. Use ProcessGpu.usage_pct to
-    /// distinguish a reported zero from a missing counter.
-    pub engines: EngineReadings,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct GpuAdapter {
+pub struct Gpu {
     pub name: String,
-    pub luid: u64,
-    pub physical_index: u32,
     pub renderer: Option<f32>,
     pub tiler: Option<f32>,
-    pub separate_meter: bool,
     /// Overall AGX utilization (or active residency if AGX isn't published).
     pub usage_pct: Option<f32>,
     /// Fraction of the interval spent in an active power state.
@@ -33,18 +16,10 @@ pub struct GpuAdapter {
     pub vram_total: u64,
     pub allocated: Option<u64>,
     pub power_w: Option<f32>,
-    pub power_source: Option<&'static str>,
     pub temp_c: Option<f32>,
     pub clock_mhz: Option<u32>,
-
-    pub processes: HashMap<u32, ProcessGpu>,
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct ProcessGpu {
-    pub usage_pct: Option<f32>,
-    /// Usually unavailable for individual Apple GPU clients.
-    pub vram_used: Option<u64>,
+    /// Load per PID. A missing entry is a missing counter, never a zero.
+    pub processes: HashMap<u32, f32>,
 }
 
 use super::host::ProcessSample;
@@ -99,7 +74,7 @@ fn client_rates(old: &Clients, new: &Clients, seconds: f64) -> HashMap<u32, f32>
 }
 
 impl GraphicsSampler {
-    pub fn sample(&mut self, mut gpu: GpuAdapter, procs: &[ProcessSample]) -> GpuSample {
+    pub fn sample(&mut self, mut gpu: Gpu, procs: &[ProcessSample]) -> Gpu {
         let mut stats = Graphics {
             util: -1,
             renderer: -1,
@@ -114,24 +89,13 @@ impl GraphicsSampler {
             .last
             .replace(now)
             .map_or(0., |t| (now - t).as_secs_f64());
-        let mut sample = GpuSample::default();
         if success && !self.clients.is_empty() && sec > 0. {
             let rates = client_rates(&self.clients, &clients, sec);
-            for p in procs {
-                if !p.rates_valid {
-                    continue;
-                }
-                let pct = rates.get(&p.pid).copied().unwrap_or_default();
-                let entry = ProcessGpu {
-                    usage_pct: Some(pct),
-                    ..Default::default()
-                };
-                sample.processes.insert(p.pid, entry);
-                if pct > 0. {
-                    sample.engines.insert(p.pid, vec![((1, 0, 0), pct)]);
-                }
-            }
-            gpu.processes = sample.processes.clone();
+            gpu.processes = procs
+                .iter()
+                .filter(|p| p.rates_valid)
+                .map(|p| (p.pid, rates.get(&p.pid).copied().unwrap_or_default()))
+                .collect();
         }
         self.clients = clients;
         let pct = |p: i32| (0..=100).contains(&p).then_some(p as f32);
@@ -143,8 +107,7 @@ impl GraphicsSampler {
             gpu.vram_used = Some(stats.in_use);
             gpu.allocated = Some(stats.allocated);
         }
-        sample.adapters.push(gpu);
-        sample
+        gpu
     }
 }
 

@@ -25,7 +25,7 @@ mod web;
 
 use crate::{
     Launch,
-    history::{AdapterId, History},
+    history::History,
     icons::IconCache,
     process::Identity,
     telemetry::{Monitor, Sample, Schedule},
@@ -116,7 +116,6 @@ pub struct App {
     window: u64,
     schedule: Schedule,
     topmost: bool,
-    selected_adapter: Option<AdapterId>,
     icons: IconCache,
     table: Table,
     swarm: swarm::View,
@@ -251,7 +250,6 @@ impl App {
             window: prefs.history,
             schedule,
             topmost: prefs.topmost,
-            selected_adapter: None,
             icons: IconCache::new(ctx),
             table,
             report: report::State::default(),
@@ -315,7 +313,6 @@ impl App {
             data: &self.sample,
             history: &self.history,
             seconds: self.window,
-            selected: self.selected_adapter,
             tween: self.transition,
             previous_cores: &self.prior_cores,
         }
@@ -1395,7 +1392,7 @@ fn display_scale(size: Vec2) -> f32 {
     ((target * 8.0 + 0.01).floor() / 8.0).clamp(0.625, 2.5)
 }
 
-/// Keep visual review exports free of local process and adapter identities.
+/// Keep visual review exports free of local process and device identities.
 /// These aliases affect only captures explicitly requested with --private.
 fn anonymize(data: &mut Sample) {
     data.host.cpu_name = "Apple silicon".into();
@@ -1407,21 +1404,14 @@ fn anonymize(data: &mut Sample) {
         .enumerate()
         .map(|(i, p)| (p.pid, i as u32 + 100))
         .collect();
-    fn rekey<T>(
-        map: &mut std::collections::HashMap<u32, T>,
-        aliases: &std::collections::HashMap<u32, u32>,
-    ) {
-        *map = map
+    if let Some(gpu) = &mut data.gpu {
+        gpu.name = "Apple GPU".into();
+        gpu.processes = gpu
+            .processes
             .drain()
-            .filter_map(|(pid, v)| aliases.get(&pid).map(|&key| (key, v)))
+            .filter_map(|(pid, load)| Some((*aliases.get(&pid)?, load)))
             .collect();
     }
-    for (i, card) in data.gpu.adapters.iter_mut().enumerate() {
-        card.name = format!("Apple GPU {}", i + 1);
-        rekey(&mut card.processes, &aliases);
-    }
-    rekey(&mut data.gpu.processes, &aliases);
-    rekey(&mut data.gpu.engines, &aliases);
     // Use one anonymous label per group so a private grouped capture
     // preserves the member counts and sums of the original snapshot.
     let mut applications = std::collections::HashMap::new();

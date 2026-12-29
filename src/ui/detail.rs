@@ -325,12 +325,12 @@ impl App {
                             "detail-window",
                         );
                         let h = &self.sample.host;
-                        let n = self.sample.gpu.adapters.len();
                         let subtitle = match kind {
                             Instrument::Cpu => h.cpu_name.clone(),
                             Instrument::Gpu => self
                                 .sample
-                                .adapter(self.selected_adapter)
+                                .gpu
+                                .as_ref()
                                 .map_or_else(|| "No GPU detected".into(), |g| g.name.clone()),
                             Instrument::Memory => format!("{} physical", fmt::gb(h.memory.total)),
                             Instrument::Power => {
@@ -352,14 +352,12 @@ impl App {
                                 fmt::sized(h.disk.total)
                             ),
                         };
-                        let switch = kind == Instrument::Gpu && n > 1;
-                        let end = if switch { x - 92.0 } else { x - 14.0 };
                         fit(
                             &p,
                             rect(
                                 title.right() + 16.0,
                                 y - 13.0,
-                                end - title.right() - 16.0,
+                                x - title.right() - 30.0,
                                 26.0,
                             ),
                             &subtitle,
@@ -367,36 +365,6 @@ impl App {
                             INK,
                             false,
                         );
-                        if switch {
-                            let current = self
-                                .sample
-                                .gpu
-                                .adapters
-                                .iter()
-                                .position(|g| {
-                                    Some((g.luid, g.physical_index)) == self.selected_adapter
-                                })
-                                .unwrap_or(0);
-                            right(
-                                &p,
-                                x - 45.0,
-                                y,
-                                format!("{}/{n}", current + 1),
-                                mono(12.5),
-                                VIOLET,
-                            );
-                            if button(
-                                ui,
-                                rect(x - 38.0, y - 13.0, 27.0, 27.0),
-                                "adapter",
-                                Glyph::ArrowRight,
-                                false,
-                                "Select next GPU",
-                            ) {
-                                let next = &self.sample.gpu.adapters[(current + 1) % n];
-                                self.selected_adapter = Some((next.luid, next.physical_index));
-                            }
-                        }
                         content.set_top(content.top() + 11.0);
                         self.dashboard().detail(ui, content, kind);
                     }
@@ -1015,11 +983,6 @@ pub(super) fn switch(p: &Painter, edge: f32, y: f32, on: bool) {
 
 impl Dashboard<'_> {
     fn detail(&self, ui: &mut Ui, r: Rect, kind: Instrument) {
-        let selected = self
-            .data
-            .adapter(self.selected)
-            .map(|g| (g.luid, g.physical_index))
-            .unwrap_or_default();
         let rail = self.data.power_reading().0;
         let mut temperature_source = None;
         let lines = match kind {
@@ -1032,8 +995,8 @@ impl Dashboard<'_> {
                 lines
             }
             Instrument::Gpu => vec![
-                self.trace("GPU load", Metric::Gpu(selected), VIOLET),
-                self.trace("GPU memory", Metric::Vram(selected), BLUE),
+                self.trace("GPU load", Metric::Gpu, VIOLET),
+                self.trace("GPU memory", Metric::Vram, BLUE),
             ],
             Instrument::Memory => vec![
                 self.trace("Physical", Metric::Memory, BLUE),
@@ -1278,7 +1241,7 @@ impl Dashboard<'_> {
         );
     }
     fn gpu_info(&self, ui: &Ui, r: Rect) {
-        let Some(g) = self.data.adapter(self.selected) else {
+        let Some(g) = &self.data.gpu else {
             return;
         };
         let bytes = |v: Option<u64>| v.map_or_else(|| fmt::DASH.into(), fmt::sized);

@@ -292,9 +292,8 @@ impl Tracker {
             }
             let gpu = sample
                 .gpu
-                .processes
-                .get(&p.pid)
-                .and_then(|g| g.usage_pct)
+                .as_ref()
+                .and_then(|g| g.processes.get(&p.pid).copied())
                 .filter(|v| (0.0..=100.0).contains(v));
             process.record(from, now, p, gpu);
         };
@@ -555,7 +554,7 @@ impl Summary {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::telemetry::gpu::ProcessGpu;
+    use crate::telemetry::gpu::Gpu;
     use std::time::Duration;
 
     const MB: u64 = 1 << 20;
@@ -658,14 +657,13 @@ mod tests {
             for dt in [1, 5] {
                 s.host.processes[0].cpu_pct = if dt == 1 { 4. } else { 12. };
                 s.host.processes[0].memory = 1024 * MB;
+                let gpu = s.gpu.get_or_insert_with(Gpu::default);
                 for pid in [2, 3] {
-                    s.gpu.processes.insert(
-                        pid,
-                        ProcessGpu {
-                            usage_pct: (pid == 2 || i < 15).then_some(42.),
-                            ..Default::default()
-                        },
-                    );
+                    if pid == 2 || i < 15 {
+                        gpu.processes.insert(pid, 42.);
+                    } else {
+                        gpu.processes.remove(&pid);
+                    }
                 }
                 tracker.push(start + Duration::from_secs(i * 5 + dt), &s, true);
             }
@@ -880,13 +878,8 @@ mod tests {
             p.disk_specific = true;
             p.network_bps = Some(0);
             if p.pid % 8 == 0 {
-                s.gpu.processes.insert(
-                    p.pid,
-                    ProcessGpu {
-                        usage_pct: Some(0.),
-                        ..Default::default()
-                    },
-                );
+                let gpu = s.gpu.get_or_insert_with(Gpu::default);
+                gpu.processes.insert(p.pid, 0.);
             }
         }
         let start = Instant::now();

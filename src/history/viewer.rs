@@ -30,7 +30,7 @@ fn rounded(v: f32) -> f32 {
 }
 
 impl History {
-    pub(crate) fn viewer_plot(&self, gpu: Option<AdapterId>, now: Instant, wall: u64) -> Plot {
+    pub(crate) fn viewer_plot(&self, now: Instant, wall: u64) -> Plot {
         let Some(end) = self.records.back().map(|r| r.at) else {
             return Plot::default();
         };
@@ -52,7 +52,7 @@ impl History {
                 bytes(Metric::Write),
                 bytes(Metric::Download),
                 bytes(Metric::Upload),
-                gpu.and_then(|id| value(Metric::Gpu(id))),
+                value(Metric::Gpu),
                 value(Metric::CpuTemp).filter(|_| p.temp_source == temperature),
                 value(Metric::CpuPower),
             ));
@@ -64,11 +64,9 @@ impl History {
             (4, Metric::Write),
             (5, Metric::Download),
             (6, Metric::Upload),
+            (7, Metric::Gpu),
         ];
-        for (col, metric) in metrics
-            .into_iter()
-            .chain(gpu.map(|id| (7, Metric::Gpu(id))))
-        {
+        for (col, metric) in metrics {
             if let Some(peak) = self.series(metric, 60).spike {
                 bursts.push((
                     col,
@@ -105,7 +103,7 @@ mod tests {
             data.power.cpu_temp_c = temp;
             h.push(start + Duration::from_secs(i as u64), &data);
         }
-        let plot = h.viewer_plot(None, start + Duration::from_secs(2), 42_000);
+        let plot = h.viewer_plot(start + Duration::from_secs(2), 42_000);
         let values: Vec<_> = plot.points.iter().map(|p| p.8).collect();
         assert_eq!(values, vec![None, Some(38.), None]);
         let native = h.series(Metric::CpuTemp, 300);
@@ -123,7 +121,7 @@ mod tests {
             sample.host.disk.valid = i == 700;
             h.push(t + Duration::from_millis(i * 500), &sample);
         }
-        let plot = h.viewer_plot(None, t + Duration::from_secs(351), 1_000_000);
+        let plot = h.viewer_plot(t + Duration::from_secs(351), 1_000_000);
         assert_eq!(plot.stamp, 999_500);
         assert_eq!(plot.points.len(), 601);
         assert_eq!(plot.points[0].0, 300_000);

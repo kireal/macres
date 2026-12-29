@@ -2,7 +2,7 @@ use super::{format as fmt, glyph::Glyph, style::*};
 use crate::{
     icons::IconCache,
     process::{self, Column, Identity, Query, Row, Sort},
-    telemetry::{Sample, gpu::EngineReadings},
+    telemetry::Sample,
 };
 use eframe::egui::*;
 
@@ -23,7 +23,6 @@ pub struct Table {
     groups: Vec<Row>,
     group_history: super::tree::trend::History,
     capacity: Option<f32>,
-    engines: EngineReadings,
     pub stale: bool,
     invalid: bool,
     order: Vec<usize>,
@@ -50,9 +49,6 @@ impl Table {
         self.capacity = crate::swarm::Reading::from(&sample.host).capacity;
         self.rows = process::take_rows(sample);
         self.revision = self.revision.wrapping_add(1);
-        // Keep engine data from the same snapshot as the rows. A click or
-        // paused sample may outlive a newer reading on the dashboard.
-        self.engines = std::mem::take(&mut sample.gpu.engines);
         self.groups.clear();
         self.refresh();
         if self.grouped && self.pane == super::Pane::Processes {
@@ -144,7 +140,7 @@ impl Table {
 
     fn refresh(&mut self) {
         if self.grouped && self.groups.is_empty() && !self.rows.is_empty() {
-            self.groups = process::group(&self.rows, &self.engines);
+            self.groups = process::group(&self.rows);
         }
         let query = Query::new(&self.filter);
         self.invalid = query.invalid();
@@ -667,9 +663,9 @@ mod tests {
                 write: 1024,
                 network: Some(200),
                 disk_specific: true,
+                gpu: Some(10.),
                 ..Default::default()
             });
-            table.engines.insert(pid, vec![((1, 0, 0), 10.)]);
         }
         table.toggle_grouping();
         assert_eq!(table.active().len(), 3);
@@ -725,7 +721,7 @@ mod tests {
             count: 1,
             ..Default::default()
         });
-        let groups = process::group(&rows, &EngineReadings::default());
+        let groups = process::group(&rows);
         assert_eq!((groups[0].pid, groups[0].started), (45, 45));
     }
 
@@ -780,22 +776,25 @@ mod tests {
     }
 
     #[test]
-    fn grouping_is_lazy_and_keeps_the_engines_from_the_displayed_sample() {
-        use crate::telemetry::host::ProcessSample;
+    fn grouping_is_lazy_and_keeps_gpu_loads_from_the_displayed_sample() {
+        use crate::telemetry::{gpu::Gpu, host::ProcessSample};
         let mut sample = Sample::default();
         sample.host.processes_valid = true;
+        sample.gpu = Some(Gpu {
+            processes: [(100, 12.), (200, 12.)].into(),
+            ..Default::default()
+        });
         for pid in [100, 200] {
             sample.host.processes.push(ProcessSample {
                 pid,
                 name: "group.exe".into(),
                 ..Default::default()
             });
-            sample.gpu.engines.insert(pid, vec![((1, 0, 0), 12.)]);
         }
         let mut table = Table::default();
         let original = sample.host.processes[0].name.as_ptr();
         let mut next = sample.clone();
-        next.gpu.engines.clear();
+        next.gpu = None;
         table.update(&mut sample, false);
         assert_eq!(table.rows[0].name.as_ptr(), original);
         assert!(table.groups.is_empty());

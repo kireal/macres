@@ -201,25 +201,12 @@ impl Report {
     }
 }
 
-type Board = (u64, u32);
-type Source = Option<&'static str>;
-
-/// Inline a single GPU. For multiple cards the canonical order is independent
-/// of which one the system lists first.
-#[derive(Eq, Hash, PartialEq)]
-enum Boards {
-    None,
-    One((Board, Source)),
-    Multiple(Vec<(Board, Source)>),
-}
-
-/// Track the meter identity so readings from different SMC keys or GPU
-/// providers are never combined simply because their rail label matches.
+/// Track the meter identity so readings from different SMC keys are never
+/// combined simply because their rail label matches.
 #[derive(Eq, Hash, PartialEq)]
 struct Meter {
     rail: Rail,
-    host: Source,
-    boards: Boards,
+    host: Option<&'static str>,
 }
 impl Meter {
     fn capture(s: &Sample, rail: Rail) -> Self {
@@ -228,27 +215,7 @@ impl Meter {
             Rail::Package | Rail::Components => s.power.cpu_source,
             _ => None,
         };
-        let boards = if matches!(rail, Rail::Components | Rail::Graphics) {
-            let mut ids = s
-                .gpu
-                .adapters
-                .iter()
-                .filter(|g| g.separate_meter)
-                .map(|g| ((g.luid, g.physical_index), g.power_source));
-            match (ids.next(), ids.next()) {
-                (Some(first), Some(second)) => {
-                    let mut all = vec![first, second];
-                    all.extend(ids);
-                    all.sort_unstable();
-                    Boards::Multiple(all)
-                }
-                (Some(first), None) => Boards::One(first),
-                _ => Boards::None,
-            }
-        } else {
-            Boards::None
-        };
-        Self { rail, host, boards }
+        Self { rail, host }
     }
 }
 
@@ -261,13 +228,12 @@ struct Observation {
     gpu_c: Option<f32>,
     meter: Meter,
     memory: Option<(u64, u64)>,
-    gpu: Option<Board>,
 }
 
 impl Observation {
     fn capture(at: Instant, s: &Sample, ready: bool, previous: Option<&Self>) -> Self {
         let h = &s.host;
-        let gpu = s.gpu.adapters.first();
+        let gpu = s.gpu.as_ref();
         let (rail, watts) = s.power_reading();
         let mut values = [None; 9];
         let mut actors: [Option<Actor>; 7] = std::array::from_fn(|_| None);
@@ -312,13 +278,8 @@ impl Observation {
                             consider(5, p.write_bps as f64);
                         }
                     }
-                    if let Some(g) = gpu.and_then(|g| g.processes.get(&p.pid)) {
-                        if let Some(load) = g.usage_pct {
-                            consider(1, load as f64);
-                        }
-                        if let Some(mem) = g.vram_used {
-                            consider(3, mem as f64);
-                        }
+                    if let Some(&load) = gpu.and_then(|g| g.processes.get(&p.pid)) {
+                        consider(1, load as f64);
                     }
                 }
             }
@@ -349,7 +310,6 @@ impl Observation {
             gpu_c: gpu.and_then(|g| g.temp_c).filter(|v| v.is_finite()),
             meter: Meter::capture(s, rail),
             memory: (h.memory.total > 0).then_some((h.memory.used, h.memory.total)),
-            gpu: gpu.map(|g| (g.luid, g.physical_index)),
         }
     }
 
@@ -379,21 +339,17 @@ impl Observation {
     }
 }
 
-/// Use the latest observed primary GPU. For energy, favor the broadest
-/// meter with at least half as much measured time as the best-covered one.
-/// A short outage or a fleeting new meter cannot erase a long history.
+/// Favor the broadest energy meter with at least half as much measured time
+/// as the best-covered one. A short outage or a fleeting new meter cannot
+/// erase a long history.
 /// Within a scope prefer more time, then the most recent reading.
-fn sources<'a>(
+fn energy_meter<'a>(
     intervals: impl Iterator<Item = (&'a Observation, Duration, Duration)>,
-) -> (Option<Board>, Option<&'a Meter>) {
-    let mut gpu = None;
+) -> Option<&'a Meter> {
     let mut coverage = HashMap::new();
     for (r, _, dt) in intervals {
         if dt.is_zero() {
             continue;
-        }
-        if r.gpu_c.is_some() || r.value(Gpu).is_some() || r.value(Vram).is_some() {
-            gpu = r.gpu;
         }
         if r.value(Power).is_some() {
             let (observed, last) = coverage.entry(&r.meter).or_insert((Duration::ZERO, r.at));
@@ -406,7 +362,7 @@ fn sources<'a>(
         .map(|&(dt, _)| dt)
         .max()
         .unwrap_or_default();
-    let meter = coverage
+    coverage
         .into_iter()
         .filter(|(_, (dt, _))| *dt * 2 >= longest)
         .max_by_key(|(meter, (dt, last))| {
@@ -418,8 +374,7 @@ fn sources<'a>(
             };
             (scope, *dt, *last)
         })
-        .map(|(meter, _)| meter);
-    (gpu, meter)
+        .map(|(meter, _)| meter)
 }
 
 #[derive(Default)]
@@ -472,8 +427,8 @@ impl Journal {
     pub fn latest(&self) -> Option<Instant> {
         self.records.back().map(|r| r.at)
     }
-    /// Match the chart's actual observation. A nearby sample, or another
-    /// GPU at the same timestamp, is never evidence about the selected peak.
+    /// Match the chart's actual observation. A nearby sample is never
+    /// evidence about the selected peak.
     pub(crate) fn spike_actor(&self, spike: &crate::history::Spike) -> Option<&Actor> {
         use crate::history::Metric;
         let index = self.records.partition_point(|row| row.at < spike.at);
@@ -483,7 +438,7 @@ impl Journal {
         }
         let topic = match spike.metric {
             Metric::Cpu => Cpu,
-            Metric::Gpu(id) if row.gpu == Some(id) => Gpu,
+            Metric::Gpu => Gpu,
             Metric::Read => Read,
             Metric::Write => Write,
             Metric::Download => Download,
@@ -539,7 +494,7 @@ impl Journal {
                 (r, now, dt)
             })
         };
-        let (gpu, meter) = sources(intervals());
+        let meter = energy_meter(intervals());
         report.energy_source = meter.and_then(|m| m.host);
         let mut accum: [Track; 9] = std::array::from_fn(|_| Track::default());
         let mut cpu_minutes = Minutes::default();
@@ -563,19 +518,13 @@ impl Journal {
             if let Some(c) = r.cpu_c {
                 report.cpu_peak_c = Some(report.cpu_peak_c.map_or(c, |v| v.max(c)));
             }
-            if r.gpu == gpu
-                && let Some(c) = r.gpu_c
-            {
+            if let Some(c) = r.gpu_c {
                 report.gpu_peak_c = Some(report.gpu_peak_c.map_or(c, |v| v.max(c)));
             }
             for topic in Topic::ALL {
                 let idx = topic as usize;
-                // Do not blend board identities or different electrical scopes.
-                let same_source = match topic {
-                    Gpu | Vram => r.gpu == gpu,
-                    Power => Some(&r.meter) == meter,
-                    _ => true,
-                };
+                // Do not blend different electrical scopes.
+                let same_source = topic != Power || Some(&r.meter) == meter;
                 if same_source && let Some(v) = r.value(topic) {
                     accum[idx].record(topic, r, v, dt);
                     if now < 120.0 {

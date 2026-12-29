@@ -1,9 +1,6 @@
 pub(crate) mod activity;
 pub(crate) mod tree;
-use crate::telemetry::{
-    Sample,
-    gpu::{EngineId, EngineReadings},
-};
+use crate::telemetry::Sample;
 use std::{cmp::Ordering, collections::HashMap};
 
 #[derive(Eq, PartialEq, Debug, Clone, Copy, Hash)]
@@ -156,8 +153,7 @@ impl Row {
         self.count += other.count;
         self.cpu = (self.cpu + other.cpu).min(100.0);
         self.memory += other.memory;
-        // A sampler may report a process peak without its engine breakdown.
-        self.gpu = self.gpu.into_iter().chain(other.gpu).reduce(f32::max);
+        self.gpu = add(self.gpu, other.gpu).map(|v| v.min(100.));
         self.rates_valid |= other.rates_valid;
         self.cpu_seconds = add(self.cpu_seconds, other.cpu_seconds);
         self.cpu_watts = add(self.cpu_watts, other.cpu_watts);
@@ -195,8 +191,8 @@ impl Row {
     }
 }
 
-/// Allocate only the active fraction of measured package/board watts as a
-/// comparative estimate. Process GPU engines may overlap, so normalize
+/// Allocate only the active fraction of measured CPU and GPU watts as a
+/// comparative estimate. Process GPU loads may overlap, so normalize
 /// oversubscription and leave idle activity unattributed. No TDP defaults.
 /// The rolling journal has consumed the snapshot before the UI sees it.
 /// Replace the raw process vector with table rows, reusing all owned names.
@@ -220,32 +216,17 @@ pub fn take_rows(data: &mut Sample) -> Vec<Row> {
         };
         watts / tracked_load.max(100.0)
     });
-    let board_scales: Vec<_> = data
-        .gpu
-        .adapters
-        .iter()
-        .filter(|g| g.separate_meter)
-        .filter_map(|g| {
-            let w = g.power_w?;
-            let usage = g
-                .processes
-                .values()
-                .filter_map(|p| p.usage_pct)
-                .sum::<f32>();
-            Some((g, w / usage.max(100.0)))
-        })
-        .collect();
+    let gpu = data.gpu.as_ref();
+    let gpu_per_pct = gpu.and_then(|g| {
+        let usage = g.processes.values().sum::<f32>();
+        Some(g.power_w? / usage.max(100.0))
+    });
     processes
         .into_iter()
         .map(|p| {
-            let gpu = data.gpu.processes.get(&p.pid).copied().unwrap_or_default();
+            let gpu_load = gpu.and_then(|g| g.processes.get(&p.pid)).copied();
             let cpu_watts = cpu_per_pct.filter(|_| p.rates_valid).map(|w| w * p.cpu_pct);
-            let mut gpu_watts = None;
-            for (board, per_pct) in &board_scales {
-                if let Some(load) = board.processes.get(&p.pid).and_then(|v| v.usage_pct) {
-                    gpu_watts = Some(gpu_watts.unwrap_or_default() + load * per_pct);
-                }
-            }
+            let gpu_watts = gpu_per_pct.zip(gpu_load).map(|(w, load)| w * load);
             Row {
                 name: p.name,
                 application: p.application,
@@ -258,7 +239,7 @@ pub fn take_rows(data: &mut Sample) -> Vec<Row> {
                 cpu: p.cpu_pct,
                 rates_valid: p.rates_valid,
                 memory: p.memory,
-                gpu: gpu.usage_pct,
+                gpu: gpu_load,
                 cpu_seconds: p.cpu_seconds,
                 cpu_watts,
                 gpu_watts,
@@ -272,8 +253,7 @@ pub fn take_rows(data: &mut Sample) -> Vec<Row> {
         .collect()
 }
 
-pub fn group(rows: &[Row], engines: &EngineReadings) -> Vec<Row> {
-    let mut totals: HashMap<(usize, EngineId), f32> = HashMap::new();
+pub fn group(rows: &[Row]) -> Vec<Row> {
     let mut grouped: Vec<Row> = Vec::new();
     let mut indices = HashMap::new();
     for (i, row) in rows.iter().enumerate() {
@@ -287,11 +267,6 @@ pub fn group(rows: &[Row], engines: &EngineReadings) -> Vec<Row> {
             item.name = app.to_owned();
             item.members.push(i);
             grouped.push(item);
-        }
-        if let Some(engines) = engines.get(&row.pid) {
-            for &(engine, value) in engines {
-                *totals.entry((index, engine)).or_default() += value;
-            }
         }
     }
     // Prefer the main executable's icon over a helper's, even when the
@@ -312,10 +287,6 @@ pub fn group(rows: &[Row], engines: &EngineReadings) -> Vec<Row> {
         item.pid = best.pid;
         item.started = best.started;
         item.parent_pid = best.parent_pid;
-    }
-    for ((index, _), usage) in totals {
-        let group = &mut grouped[index];
-        group.gpu = Some(group.gpu.unwrap_or(0.0).max(usage).min(100.0));
     }
     grouped
 }
@@ -598,10 +569,7 @@ fn unit_factor(col: Column, unit: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::telemetry::{
-        gpu::{GpuAdapter, ProcessGpu},
-        host::ProcessSample,
-    };
+    use crate::telemetry::{gpu::Gpu, host::ProcessSample};
 
     #[test]
     fn every_column_reverses_and_missing_values_are_last() {
@@ -769,31 +737,19 @@ mod tests {
     }
 
     #[test]
-    fn grouped_gpu_uses_busiest_engine_instead_of_adding_different_engines() {
-        let mut engines = EngineReadings::new();
-        let p = |pid| Row {
-            pid,
-            name: "demo.exe".into(),
-            gpu: Some(60.0),
-            ..Default::default()
+    fn grouped_gpu_adds_known_loads_up_to_the_whole_gpu() {
+        let rows = |loads: [Option<f32>; 3]| {
+            loads.map(|gpu| Row {
+                name: "demo.exe".into(),
+                gpu,
+                ..Default::default()
+            })
         };
-        engines.insert(1, vec![((10, 0, 1), 60.0)]);
-        engines.insert(2, vec![((10, 0, 2), 60.0), ((10, 0, 1), 10.0)]);
-        assert_eq!(group(&[p(1), p(2)], &engines)[0].gpu, Some(70.0));
-    }
-
-    #[test]
-    fn grouped_gpu_keeps_the_highest_peak_when_engine_data_is_missing() {
-        let mut rows = [Some(12.0), None, Some(78.0)].map(|gpu| Row {
-            name: "demo.exe".into(),
-            gpu,
-            ..Default::default()
-        });
-        let engines = EngineReadings::new();
-        assert_eq!(group(&rows, &engines)[0].gpu, Some(78.0));
-        rows.reverse();
-        assert_eq!(group(&rows, &engines)[0].gpu, Some(78.0));
-        assert_eq!(group(&rows[1..2], &engines)[0].gpu, None);
+        let total = |loads| group(&rows(loads))[0].gpu;
+        assert_eq!(total([Some(12.), None, Some(70.)]), Some(82.));
+        assert_eq!(total([None, Some(60.), Some(60.)]), Some(100.));
+        assert_eq!(total([None, Some(0.), None]), Some(0.));
+        assert_eq!(total([None; 3]), None);
     }
 
     #[test]
@@ -831,8 +787,7 @@ mod tests {
     #[test]
     fn estimates_never_exceed_the_measured_rails() {
         let mut s = Sample::default();
-        let mut gpu = GpuAdapter {
-            separate_meter: true,
+        let mut gpu = Gpu {
             power_w: Some(200.0),
             ..Default::default()
         };
@@ -846,16 +801,10 @@ mod tests {
                 cpu_pct: 25.0,
                 ..Default::default()
             });
-            gpu.processes.insert(
-                pid,
-                ProcessGpu {
-                    usage_pct: Some(95.0),
-                    ..Default::default()
-                },
-            );
+            gpu.processes.insert(pid, 95.0);
         }
-        s.gpu.adapters.push(gpu);
-        let all = group(&take_rows(&mut s), &s.gpu.engines);
+        s.gpu = Some(gpu);
+        let all = group(&take_rows(&mut s));
         assert_eq!(all.len(), 1);
         assert_eq!(all[0].count, 2);
         assert!((all[0].numeric(Column::Power).unwrap() - 225.0).abs() < 0.01);

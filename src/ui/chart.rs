@@ -50,11 +50,11 @@ impl Trace {
 fn scale_max(traces: &[Trace]) -> f32 {
     let high = traces.iter().map(|t| t.stats().max).fold(0.0, f32::max);
     match traces[0].metric {
-        Metric::Cpu | Metric::Gpu(_) => [5.0, 10.0, 20.0, 25.0, 40.0, 50.0, 75.0, 100.0]
+        Metric::Cpu | Metric::Gpu => [5.0, 10.0, 20.0, 25.0, 40.0, 50.0, 75.0, 100.0]
             .into_iter()
             .find(|v| *v >= high * 1.05)
             .unwrap_or(100.0),
-        Metric::Memory | Metric::Vram(_) | Metric::Pressure => 100.0,
+        Metric::Memory | Metric::Vram | Metric::Pressure => 100.0,
         Metric::CpuTemp => (high / 10.).ceil().max(10.) * 10.,
         Metric::CpuPower | Metric::GpuPower | Metric::Power(_) => {
             ((high * 1.10 / 10.0).ceil() * 10.0).max(10.0)
@@ -104,7 +104,7 @@ fn rate_metric(metric: Metric) -> bool {
     matches!(
         metric,
         Metric::Cpu
-            | Metric::Gpu(_)
+            | Metric::Gpu
             | Metric::Download
             | Metric::Upload
             | Metric::Read
@@ -892,7 +892,7 @@ pub(super) fn draw_graph(
     let mut reserved = Rect::NOTHING;
     {
         let label = match traces[0].metric {
-            Metric::Cpu | Metric::Gpu(_) | Metric::Memory | Metric::Vram(_) | Metric::Pressure => {
+            Metric::Cpu | Metric::Gpu | Metric::Memory | Metric::Vram | Metric::Pressure => {
                 format!("0–{top:.0}%")
             }
             Metric::CpuTemp => format!("0–{top:.0}°C"),
@@ -1173,8 +1173,8 @@ mod tests {
         for metric in [
             Metric::Cpu,
             Metric::Memory,
-            Metric::Gpu((4, 0)),
-            Metric::Vram((4, 0)),
+            Metric::Gpu,
+            Metric::Vram,
             Metric::CpuPower,
             Metric::Read,
             Metric::Write,

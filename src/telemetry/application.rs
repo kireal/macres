@@ -344,7 +344,7 @@ mod live {
         (data.host.processes, data.host.processes_valid) = sampler.sample(cores);
         assert!(data.host.processes_valid);
         let rows = process::take_rows(&mut data);
-        let groups = process::group(&rows, &data.gpu.engines);
+        let groups = process::group(&rows);
         let mut seen = vec![false; rows.len()];
         for group in &groups {
             let filter = Query::new(&Query::for_app(&group.name));

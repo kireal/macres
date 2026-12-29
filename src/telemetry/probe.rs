@@ -2,7 +2,7 @@
 //! useful when IOReport/SMC is unavailable or the user disables sensors.
 use super::{
     Sample,
-    gpu::{GpuAdapter, GraphicsSampler},
+    gpu::{Gpu, GraphicsSampler},
     host::{HostSample, MemorySample},
     io::Devices,
     nettop::NetTop,
@@ -210,10 +210,8 @@ impl Sampler {
             uptime_secs: unsafe { mr_uptime() },
             ..Default::default()
         };
-        let mut gpu = GpuAdapter {
-            luid: 1,
+        let mut gpu = Gpu {
             name: format!("{} GPU", self.chip),
-            separate_meter: true,
             ..Default::default()
         };
         let mut power = PowerSample::default();
@@ -262,7 +260,6 @@ impl Sampler {
                     .then_some(m.gpu_active_ratio.clamp(0., 1.) * 100.);
             }
             gpu.power_w = watts(m.component_watts[1]);
-            gpu.power_source = gpu.power_w.map(|_| "macmon GPU");
             gpu.temp_c = m.temp.gpu_temp_avg;
             power = PowerSample::from(&m);
         } else if let Ok(memory) = macmon::Sampler::memory_now() {
@@ -295,7 +292,7 @@ impl Sampler {
         let gpu = self.gpu.sample(gpu, &host.processes);
         Sample {
             host,
-            gpu,
+            gpu: Some(gpu),
             power,
             collection_ms: start.elapsed().as_secs_f32() * 1000.,
         }
@@ -365,7 +362,7 @@ mod live {
                 assert!(data.power.cpu_watts.is_none() && data.power.total_watts.is_none());
                 assert!(host.core_labels.is_empty());
             }
-            let gpu = data.gpu.adapters.first().unwrap();
+            let gpu = data.gpu.as_ref().unwrap();
             assert_eq!(gpu.vram_total, host.memory.total);
             eprintln!(
                 "sensors={sensors} {} {} • {} cores • CPU {:.1}% • GPU {:?}% • RAM {} MiB • system {:?} W • CPU {:?} W • GPU {:?} W • {} drives • {} links • {} tasks",
