@@ -565,6 +565,54 @@ fn theme_switches_apply_while_paused_without_resetting_the_window_or_other_conte
 }
 
 #[test]
+fn switching_theme_repaints_every_dashboard_trace_on_the_same_history() {
+    let (ctx, mut app) = fixture();
+    populate(&mut app, 121);
+    app.schedule.paused = true;
+    let pal = Skin::Winamp.palette();
+    // Six panels, with two directions on Network and Disk. Power and
+    // disk writes both use gold, and need their own separate LED meshes.
+    let peaks = [
+        pal.accent,
+        pal.secondary,
+        pal.memory,
+        pal.warning,
+        pal.network,
+        pal.upload,
+        pal.danger,
+        pal.warning,
+    ]
+    .map(analyzer::peak_color);
+    for size in [vec2(960., 630.), vec2(1760., 930.)] {
+        for skin in [Skin::Winamp, Skin::MacOS, Skin::Expanse, Skin::Night] {
+            app.theme = skin;
+            skin.install(&ctx);
+            let frame = render(&ctx, &mut app, size, vec![]);
+            let mut expected = if skin == Skin::Winamp {
+                peaks.to_vec()
+            } else {
+                vec![]
+            };
+            for shape in frame.shapes {
+                if let Shape::Mesh(mesh) = shape.shape
+                    && let Some(v) = mesh.vertices.iter().find(|v| peaks.contains(&v.color))
+                {
+                    let index = expected
+                        .iter()
+                        .position(|c| *c == v.color)
+                        .unwrap_or_else(|| panic!("unexpected LED peak in {skin:?}"));
+                    expected.swap_remove(index);
+                }
+            }
+            assert!(
+                expected.is_empty(),
+                "missing {skin:?} peaks at {size:?}: {expected:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn all_dialogs_and_empty_frames_generate_finite_geometry() {
     for theme in Skin::ALL {
         check_geometry(theme);

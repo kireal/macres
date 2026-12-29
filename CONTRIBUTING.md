@@ -50,7 +50,7 @@ CI checks the source file list, contents and executable bits against Git and run
 
 Keep the versions in `Cargo.toml`, `Cargo.lock` and `native/Info.plist` in sync. Increment the bundle build number for each release. Test a local build with `./build.sh --check --dmg` and `./scripts/smoke.sh` on a physical Mac.
 
-Push a stable tag matching the package version, such as `v0.6.1`, from a reviewed commit on `main`. The tagged workflow verifies the release files and publishes the disk image, portable ZIP, source ZIP and SHA-256 checksums. Only the tag publication job has write access. A local build can use a signing certificate by setting `SIGN_IDENTITY`. Notarization is a separate step.
+Push a stable tag matching the package version, such as `v0.6.2`, from a reviewed commit on `main`. The tagged workflow verifies the release files and publishes the disk image, portable ZIP, source ZIP and SHA-256 checksums. Only the tag publication job has write access. A local build can use a signing certificate by setting `SIGN_IDENTITY`. Notarization is a separate step.
 
 After publication, verify the downloadable files, then follow the [tap’s release checklist](https://github.com/kireal/homebrew-tap#update-a-cask). In that repository, `python3 scripts/update-macres.py` checks the signed app’s disk image against both published digests before updating the cask. Check the diff, test a clean installation and an upgrade, and publish the cask change.
 

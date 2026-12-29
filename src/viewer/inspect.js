@@ -154,11 +154,11 @@ const inspector = (() => {
     const bounds = canvas.getBoundingClientRect();
     const x=e.clientX-bounds.left, y=e.clientY-bounds.top;
     const box=models.find(m=>m.key===key)?.cache;
-    const burst=MacResCharts.burstAt(box,x,y,e.type==="pointerdown");
+    const peak=MacResCharts.burstAt(box,x,y,e.type==="pointerdown")??MacResCharts.capAt(box,x,y);
     const fraction=Math.max(0,Math.min(1,(x-2)/(bounds.width-4)));
     const touch=e.pointerType !== "mouse";
-    seek(key,burst??(1-fraction)*range*1000,touch);
-    if (cursor && burst!==undefined && touch && e.type==="pointerdown") {
+    seek(key,peak??(1-fraction)*range*1000,touch);
+    if (cursor && peak!==undefined && touch && e.type==="pointerdown") {
       cursor.hold={id:e.pointerId,x:e.clientX,y:e.clientY};
     }
   }

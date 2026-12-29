@@ -1,4 +1,4 @@
-//! Classic player-style CPU history. Columns are elapsed time, newest at right.
+//! Classic player-style meters. Columns are elapsed time, newest at right.
 use super::style::{blend, field, mono, palette, rgb};
 use crate::history::{MAX_INTERVAL, Series};
 use eframe::egui::{Align2, Color32, Mesh, Painter, Pos2, Rect, emath::GuiRounding, pos2, vec2};
@@ -60,41 +60,181 @@ struct Column {
     peak: Option<f32>,
 }
 
-// Work in fractions of a column, starting at the most recent sample. A CPU
-// reading measures the interval *ending* at its timestamp. Split that interval
-// across cells so a change of cadence doesn't bias the average or invent gaps.
-fn collect(series: &Series, columns: &mut [Column]) {
-    if series.seconds <= 0. || columns.is_empty() {
-        return;
-    }
-    let n = columns.len();
-    let scale = n as f32 / series.seconds;
-    for (i, &(age, value)) in series.points.iter().enumerate() {
-        let Some(value) = value else { continue };
-        if age > series.seconds {
-            continue; // Offscreen guard used by the animated chart.
-        }
-        let previous = if i == 0 {
-            age + series.leading_step
+impl Column {
+    fn mean(self) -> f32 {
+        if self.duration > 0. {
+            self.integral / self.duration
         } else {
-            series.points[i - 1].0
+            0.
+        }
+    }
+}
+
+/// Match the displayed time axis, including the moving right edge. An
+/// interval reading (e.g. CPU) describes the time ending at its timestamp.
+/// A gauge (e.g. temperature) belongs at its timestamp, halfway between
+/// the adjacent readings' areas of influence. Missing polls own no cells.
+pub(super) struct Window<'a> {
+    pub series: &'a Series,
+    pub seconds: f32,
+    pub shift: f32,
+    pub interval: bool,
+}
+
+impl<'a> Window<'a> {
+    fn cpu(series: &'a Series) -> Self {
+        Self {
+            series,
+            seconds: series.seconds,
+            shift: 0.,
+            interval: true,
+        }
+    }
+
+    /// Column coordinates grow leftward from the newest sample. A short
+    /// peak can overlap two columns. The same span drives painting and hits.
+    fn span(&self, i: usize, n: usize) -> Option<Span> {
+        let points = &self.series.points;
+        let age = points[i].0;
+        let at = (age - self.shift).max(0.);
+        if self.seconds <= 0. || n == 0 || at > self.seconds {
+            return None;
+        }
+        let previous = i.checked_sub(1).map(|j| points[j]);
+        let (newer, older) = if self.interval {
+            let start = previous.map_or(age + self.series.leading_step, |p| p.0);
+            if start - age <= MAX_INTERVAL {
+                (at, (start - self.shift).max(at))
+            } else {
+                (at, at) // One cap for an isolated reading, no bar across sleep.
+            }
+        } else {
+            let mid = |(stamp, _): (f32, Option<f32>)| (at + (stamp - self.shift).max(0.)) * 0.5;
+            let next = points
+                .get(i + 1)
+                .copied()
+                .filter(|p| p.1.is_some() && age - p.0 <= MAX_INTERVAL);
+            let prev = previous.filter(|p| p.1.is_some() && p.0 - age <= MAX_INTERVAL);
+            (next.map_or(at, mid), prev.map_or(at, mid))
         };
-        let start = age * scale;
+        // Multiply before dividing so exact boundaries stay in their own bin.
+        let start = newer * n as f32 / self.seconds;
+        let end = older.min(self.seconds) * n as f32 / self.seconds;
         let first = (start as usize).min(n - 1);
-        let end = if previous - age <= MAX_INTERVAL {
-            previous.min(series.seconds) * scale
-        } else {
-            start // An isolated reading is just a peak dot. Never fill a pause.
-        };
         let last = (end.ceil() as usize).clamp(first + 1, n);
-        for (j, col) in columns[first..last].iter_mut().enumerate() {
-            let x = (first + j) as f32;
-            let weight = (end.min(x + 1.) - start.max(x)).max(0.);
-            col.integral += weight * value;
-            col.duration += weight;
-            col.peak = Some(col.peak.unwrap_or_default().max(value));
+        Some(Span {
+            start,
+            end,
+            bins: first..last,
+        })
+    }
+
+    pub(super) fn covers(&self, i: usize, area: Rect, x: f32) -> bool {
+        let n = count(area);
+        let fraction = (area.right() - 2. - x) / (area.width() - 4.).max(1.);
+        let column = ((fraction * n as f32) as usize).min(n - 1);
+        self.span(i, n)
+            .is_some_and(|span| span.bins.contains(&column))
+    }
+
+    fn collect(&self, columns: &mut [Column], shown: impl Fn(usize, f32) -> f32) {
+        for (i, &(_, value)) in self.series.points.iter().enumerate() {
+            let Some(value) = value else { continue };
+            let Some(span) = self.span(i, columns.len()) else {
+                continue;
+            };
+            let value = shown(i, value);
+            for bin in span.bins {
+                let col = &mut columns[bin];
+                let x = bin as f32;
+                let weight = (span.end.min(x + 1.) - span.start.max(x)).max(0.);
+                col.integral += weight * value;
+                col.duration += weight;
+                col.peak = Some(col.peak.unwrap_or_default().max(value));
+            }
         }
     }
+}
+
+const MAX_COLUMNS: usize = 176;
+const MAX_ROWS: usize = 56;
+
+fn count(area: Rect) -> usize {
+    ((area.width() - 4.) / 5.5)
+        .round()
+        .clamp(1., MAX_COLUMNS as f32) as usize
+}
+
+struct Span {
+    start: f32,
+    end: f32,
+    bins: std::ops::Range<usize>,
+}
+
+pub(super) fn peak_color(ink: Color32) -> Color32 {
+    blend(ink, Color32::WHITE, 0.21)
+}
+
+/// One cached mesh per trace. Keep the peak at its unquantized height so
+/// small changes in, for instance, memory use survive the discrete steps.
+pub(super) fn levels(
+    area: Rect,
+    ppp: f32,
+    ink: Color32,
+    invert: bool,
+    window: Window<'_>,
+    shown: impl Fn(usize, f32) -> f32,
+) -> Mesh {
+    let mut mesh = Mesh::default();
+    let r = area.shrink2(vec2(2., 1.5));
+    let gap = 0.75_f32.round_to_pixels(ppp).max(1. / ppp);
+    let cap = 1.5_f32.round_to_pixels(ppp).max(1. / ppp);
+    let height = r.height() - cap;
+    if r.width() < gap * 2. || height < 2. * (gap + 1. / ppp) {
+        return mesh;
+    }
+    let n = count(area);
+    let mut columns = [Column::default(); MAX_COLUMNS];
+    let columns = &mut columns[..n];
+    window.collect(columns, shown);
+    let rows = (height / 3.15_f32.max(gap + 1. / ppp))
+        .floor()
+        .clamp(2., MAX_ROWS as f32) as usize;
+    let dx = r.width() / n as f32;
+    let dy = height / rows as f32;
+    let highlight = peak_color(ink);
+    let mut colors = [Color32::TRANSPARENT; MAX_ROWS];
+    for (i, col) in colors.iter_mut().take(rows).enumerate() {
+        let fraction = i as f32 / (rows - 1) as f32;
+        *col = blend(rgb(0x07090d), ink, 0.30 + 0.70 * fraction);
+    }
+
+    mesh.reserve_vertices(4 * n * (rows + 1));
+    mesh.reserve_triangles(2 * n * (rows + 1));
+    for (i, col) in columns.iter().rev().enumerate() {
+        let x = r.left() + i as f32 * dx + gap * 0.5;
+        let mut led = |offset: f32, h: f32, color| {
+            let y = if invert {
+                r.top() + offset
+            } else {
+                r.bottom() - offset - h
+            };
+            let cell = Rect::from_min_size(pos2(x, y), vec2(dx - gap, h));
+            mesh.add_colored_rect(cell.round_to_pixels(ppp), color);
+        };
+        let lit = (col.mean() * rows as f32).floor() as usize;
+        for (j, &color) in colors.iter().take(rows).enumerate() {
+            led(
+                j as f32 * dy,
+                dy - gap,
+                if j < lit { color } else { rgb(0x10141a) },
+            );
+        }
+        if let Some(peak) = col.peak {
+            led(peak.clamp(0., 1.) * height, cap, highlight);
+        }
+    }
+    mesh
 }
 
 pub(super) fn paint(p: &Painter, r: Rect, series: &Series) {
@@ -121,7 +261,7 @@ pub(super) fn paint(p: &Painter, r: Rect, series: &Series) {
     let mut columns = [Column::default(); 120];
     let n = (plot.width() / 6.).round().clamp(4., columns.len() as f32) as usize;
     let columns = &mut columns[..n];
-    collect(series, columns);
+    Window::cpu(series).collect(columns, |_, v| v);
     let top = super::chart::load_scale(series.stats.max);
 
     let mut mesh = Mesh::default();
@@ -159,11 +299,7 @@ pub(super) fn paint(p: &Painter, r: Rect, series: &Series) {
         .min((dx - gap - 1. / ppp) / 2.);
     for (i, col) in columns.iter().rev().enumerate() {
         let x = plot.left() + dx * i as f32;
-        let lit = if col.duration > 0. {
-            (col.integral / col.duration / top * rows as f32).round() as usize
-        } else {
-            0
-        };
+        let lit = (col.mean() / top * rows as f32).round() as usize;
         for j in 0..rows {
             let color = if j < lit {
                 leds[j * (leds.len() - 1) / (rows - 1)]
@@ -237,7 +373,7 @@ mod tests {
             ..Default::default()
         };
         let mut bars = [Column::default(); 2];
-        collect(&series, &mut bars);
+        Window::cpu(&series).collect(&mut bars, |_, v| v);
         assert_eq!(bars[1].peak, Some(12.));
         assert_eq!(bars[0].peak, Some(90.));
         assert!((bars[0].integral / bars[0].duration - 38.).abs() < 0.001);
@@ -251,10 +387,88 @@ mod tests {
             ..Default::default()
         };
         let mut bars = [Column::default(); 12];
-        collect(&series, &mut bars);
+        Window::cpu(&series).collect(&mut bars, |_, v| v);
         assert_eq!(bars[11].peak, Some(0.));
         assert!(bars[1..11].iter().all(|col| col.peak.is_none()));
         assert_eq!(bars[0].peak, Some(50.));
         assert_eq!(bars[0].duration, 0.);
+    }
+
+    #[test]
+    fn gauges_share_time_between_valid_neighbors_only() {
+        let series = Series {
+            seconds: 10.,
+            points: vec![
+                (10., Some(0.)),
+                (6., Some(60.)),
+                (5., None),
+                (2., Some(20.)),
+                (0., Some(40.)),
+            ],
+            ..Default::default()
+        };
+        let gauge = Window {
+            interval: false,
+            ..Window::cpu(&series)
+        };
+        let mut bars = [Column::default(); 10];
+        gauge.collect(&mut bars, |_, v| v / 100.);
+        assert_eq!(bars[0].mean(), 0.4);
+        assert_eq!(bars[1].mean(), 0.2);
+        assert!(bars[2..6].iter().all(|c| c.peak.is_none()));
+        assert!(bars[6..8].iter().all(|c| c.mean() == 0.6));
+        assert!(bars[8..].iter().all(|c| c.peak == Some(0.)));
+    }
+
+    #[test]
+    fn interval_opens_from_the_right_as_the_time_axis_moves() {
+        let series = Series {
+            seconds: 6.,
+            points: vec![(6., None), (2., Some(0.4)), (0., Some(0.8))],
+            ..Default::default()
+        };
+        let mut bars = [Column::default(); 5];
+        Window {
+            seconds: 5.,
+            shift: 1.,
+            ..Window::cpu(&series)
+        }
+        .collect(&mut bars, |_, v| v);
+        assert_eq!(bars[0].mean(), 0.8);
+        assert!(bars[1..].iter().all(|c| c.peak == Some(0.4)));
+        assert!(bars.iter().all(|c| c.duration == 1.));
+    }
+
+    #[test]
+    fn mirrored_cells_fit_at_fractional_zoom_and_peak_at_both_extremes() {
+        let series = Series {
+            seconds: 20.,
+            points: vec![(20., None), (19., Some(0.)), (1., None), (0., Some(1.))],
+            ..Default::default()
+        };
+        let area = Rect::from_min_size(pos2(3.2, 5.4), vec2(114., 64.));
+        let ink = rgb(0x42cdff);
+        let high = peak_color(ink);
+        for ppp in [0.75, 1., 1.5, 2.] {
+            for invert in [false, true] {
+                let mesh = levels(area, ppp, ink, invert, Window::cpu(&series), |_, v| v);
+                let mut ticks = Vec::new();
+                let (quads, extra) = mesh.vertices.as_chunks::<4>();
+                assert!(extra.is_empty());
+                for quad in quads {
+                    let cell = Rect::from_two_pos(quad[0].pos, quad[3].pos);
+                    assert!(area.contains_rect(cell) && cell.is_positive());
+                    if quad[0].color == high {
+                        ticks.push(cell.center());
+                    }
+                }
+                assert_eq!(ticks.len(), 2, "no caps in the gap");
+                assert!(ticks[0].x < area.left() + 6. && ticks[1].x > area.right() - 6.);
+                assert_eq!(ticks[1].y > ticks[0].y, invert);
+                assert!((ticks[0].y - ticks[1].y).abs() > area.height() - 6.);
+            }
+        }
+        let tiny = Rect::from_min_size(area.min, vec2(8., 3.));
+        assert!(levels(tiny, 1., ink, false, Window::cpu(&series), |_, v| v).is_empty());
     }
 }

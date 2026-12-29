@@ -388,7 +388,7 @@ impl App {
                                 }
                             }
                             Instrument::Network => format!(
-                                "{} received   /   {} sent",
+                                "↓ {}    ↑ {}",
                                 fmt::sized(h.network.received),
                                 fmt::sized(h.network.sent)
                             ),

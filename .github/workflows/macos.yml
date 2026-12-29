@@ -117,21 +117,20 @@ jobs:
 
           **New in this release**
 
-          - Closing the window or pressing `⌘W` now [hides MacRes](https://github.com/kireal/macres/blob/v0.6.1/docs/Guide.md#settings) and keeps recording. Click its Dock icon to return, or press `⌘Q` to quit. Earlier versions quit and stopped recording.
-          - Click a chart and choose [Top processes](https://github.com/kireal/macres/blob/v0.6.1/docs/Guide.md#read-a-chart) to rank this Mac’s processes by that resource.
-          - Click the arrow beside one of [Byte’s findings](https://github.com/kireal/macres/blob/v0.6.1/docs/Guide.md#ask-byte) to open the process it names. Byte now says when it can’t look up a clock time or day.
-          - Swarm rows now say when a host is **Offline** or its readings are **Delayed**. The **Fleets** button appears after the first fleet report.
-          - An [agent job](https://github.com/kireal/macres/blob/v0.6.1/docs/CLI.md#agent-board) that reserves no capacity stays active for two hours after its last check-in. Reservations still expire after 120 seconds.
+          - Press `⌘,` or `F1` and choose a portrait under **Theme**. [Compare the four themes](https://github.com/kireal/macres/blob/v0.6.2/docs/Themes.md). Night Pixel with Byte remains the default. Try Expanse with Vega, Winamp Classic with Riff or macOS with Mica.
+          - Winamp Classic shows CPU, GPU, memory, power, network and disk history as equalizer-style LED bars on the dashboard.
+          - Switch themes even while paused. Each companion explains the same readings in its own words. MacRes keeps your draft and time window, and the browser viewer follows your selection.
+          - Preview a theme for one launch with `macres --theme expanse` or [save it for the running app](https://github.com/kireal/macres/blob/v0.6.2/docs/CLI.md#configure-the-running-app) with `macres settings configure --theme expanse`.
 
           **Upgrading**
 
-          Quit MacRes with `⌘Q` and run `brew update` followed by `brew upgrade --cask kireal/tap/macres` once the [tap](https://github.com/kireal/homebrew-tap) lists 0.6.1. Check `macres --version` afterwards. Version 0.6.0 can still read the board but shows jobs without a reservation as unconfirmed after 120 seconds.
+          Quit MacRes with `⌘Q` and run `brew update` followed by `brew upgrade --cask kireal/tap/macres` once the [tap](https://github.com/kireal/homebrew-tap) lists 0.6.2. Check `macres --version` afterwards.
 
           MacRes keeps existing history. It saves the latest reading about every five seconds and the current minute about every ten seconds. An unexpected shutdown can lose the last batch.
 
-          [Read the guide](https://github.com/kireal/macres/blob/v0.6.1/docs/Guide.md) for shortcuts, data sources and privacy. Sensor availability depends on your Mac. Per-process watts are estimates.
+          [Read the guide](https://github.com/kireal/macres/blob/v0.6.2/docs/Guide.md) for shortcuts, data sources and privacy. Sensor availability depends on your Mac. Per-process watts are estimates.
 
-          This build is ad hoc signed and has no Apple notarization. macOS may show a warning. [Check your download](https://github.com/kireal/macres/blob/v0.6.1/docs/Guide.md#check-your-download) and confirm you trust the source before opening it.
+          This build is ad hoc signed and has no Apple notarization. macOS may show a warning. [Check your download](https://github.com/kireal/macres/blob/v0.6.2/docs/Guide.md#check-your-download) and confirm you trust the source before opening it.
 
           **SHA256SUMS.txt** covers the disk image, portable ZIP and **MacRes-source.zip**.
           NOTES

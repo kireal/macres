@@ -227,8 +227,74 @@
     check(find("main").scrollWidth<=innerWidth,theme+" dashboard fits the viewport");
     const next=MacResCharts.prepare(chart, a.plot, a.plot.points, 60, 7500);
     check(next && next!==previous && chart.paint.colors[0]===accent,theme+" invalidates chart colors");
+    check(!!next.bitmap===(theme==="winamp"),theme+" selects its chart renderer");
     previous=next;
   }
+  show({...themed,theme:"winamp"});
+  touch(.6,6,peakY);
+  check(find("#speech").textContent.includes("hit a high of 83.0%"),"Riff inspects the exact CPU peak");
+  click("#resume");
+  const unlabelled=data(host(7,21));
+  for (const h of [...unlabelled.hosts,unlabelled.swarm]) h.plot.bursts=[];
+  show({...unlabelled,theme:"winamp"});
+  touch(1-24250/60000,0,peakY);
+  touch(1-24250/60000,6,h=>peakY(h)+3,"pointermove");
+  check(find(".cpu .values b").textContent==="83.0%","small finger movements stay on an LED peak");
+  touch(1-24250/60000,18,peakY,"pointermove");
+  check(find(".cpu .values b").textContent!=="83.0%","a deliberate drag leaves the peak");
+  touch(1-24250/60000,18,peakY,"pointerup");
+  click("#resume");
+  show({...themed,theme:"winamp"});
+  click('[data-range="30"]');
+  click(".network .heading");
+  find(".network canvas").dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowLeft"}));
+  check(find(".network .axis span").textContent==="−30s" && find("#speech").textContent.includes("Upload 0 B/s"),
+    "expanded 30-second meters keep their axis and keyboard readings");
+  click("#resume");
+  click(".network .heading");
+  click('[data-range="60"]');
+  function meter(cols,points,bursts=[],sharedMax) {
+    const key=cols.length===2?"network":cols[0]===8?"heat":"cpu";
+    const model={canvas:find("."+key+" canvas"),cols};
+    const plot={points,stamp:now,bursts,sharedMax};
+    const box=MacResCharts.prepare(model,plot,points,60,7500);
+    check(MacResCharts.prepare(model,plot,points,60,7500)===box,"reuse the plot when inspecting");
+    MacResCharts.paint(model,box,0,0,null,false,()=>"Peak");
+    return box;
+  }
+  // Inspect the actual rendered colors. A narrow band includes one LED
+  // even when the target timestamp falls on a gap between columns.
+  function brightest(box,age,py,channel) {
+    const {ctx,x,w,h}=box, sx=ctx.canvas.width/w, sy=ctx.canvas.height/h;
+    const pixels=ctx.getImageData(Math.floor((x(age)-3)*sx),Math.floor((py-3)*sy),
+      Math.ceil(6*sx),Math.ceil(6*sy)).data;
+    let high=0;
+    for (let i=channel;i<pixels.length;i+=4) high=Math.max(high,pixels[i]);
+    return high;
+  }
+  const sparse=meter([1],[[60000,10],[55000,10],[50000,90],[45000,null],[40000,0],[5000,null],[0,60]]);
+  check(brightest(sparse,52500,sparse.y(90),1)>200 &&
+    brightest(sparse,52500,sparse.y(10),1)<150,"bright peak and darker base across a measured interval");
+  check(brightest(sparse,30000,sparse.y(0),1)<60 && brightest(sparse,42500,sparse.y(0),1)>200,
+    "a sampling gap is dark and measured zero has a cap");
+  const spike=meter([1],[[30500,10],[30000,90],[29500,10]]);
+  check(MacResCharts.capAt(spike,spike.x(30250),spike.y(90))===30000 &&
+    MacResCharts.capAt(spike,spike.x(30250),spike.y(10))===undefined,
+    "a brief cap selects its own reading and leaves horizontal scrubbing intact");
+  const temp=new Array(9).fill(null);
+  temp[0]=30000; temp[8]=70;
+  const gauge=meter([8],[[35000],temp,[25000]]);
+  check(brightest(gauge,30000,gauge.y(70),1)>200 && brightest(gauge,30000,gauge.y(15),1)<60,
+    "an isolated temperature reading contributes a cap without filling adjacent holes");
+  const pair=meter([5,6],a.plot.points.map(row=>[row[0],0,0,0,0,4000,8000]));
+  check(pair.mirrored && pair.y(4000,5)<pair.h/2 && pair.y(8000,6)>pair.h/2 &&
+    brightest(pair,30000,pair.y(4000,5),1)>200 && brightest(pair,30000,pair.y(8000,6),0)>200,
+    "receive and send have distinct peak ticks on opposite sides of zero");
+  const write=meter([3,4],a.plot.points.map(row=>[row[0],0,0,300,700]),[[4,24000,100]]);
+  check(write.label.py>write.h/2 && MacResCharts.burstAt(write,write.label.left+5,write.label.top+5,true)===24000,
+    "a write burst is selectable on the lower meter");
+  check(!meter([1,2],a.plot.points).bitmap && !meter([1],a.plot.points,[],100).bitmap,
+    "overlaid series and cross-host Replay retain curves");
   show({...themed,theme:"unrecognized"});
   check(document.documentElement.dataset.theme==="night", "unknown themes fall back to Night Pixel");
   click('[data-scope="swarm"]');
