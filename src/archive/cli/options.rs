@@ -2,12 +2,17 @@ use super::analysis::Profile;
 use super::{DAY, MINUTE, analysis};
 
 pub(super) const USAGE: &str = "\
-MacRes · Swarm hosts and local history
+MacRes · Swarm hosts, fleets and local history
 
   macres swarm hosts [--json]
   macres swarm add TARGET [--label NAME] [--source auto|windows-wsl] [--dry-run] [--json]
   macres swarm containers TARGET --state on|off [--source auto|windows-wsl] [--dry-run] [--json]
   macres swarm remove TARGET [--source auto|windows-wsl] [--dry-run] [--json]
+
+  macres swarm list [--json]
+  macres swarm sync NAME [--dry-run] [--json] < snapshot.json
+  macres swarm show NAME [--json]
+  macres swarm forget NAME [--dry-run] [--json]
 
   macres swarm [load] [--since 15m] [--host NAME] [--json]
   macres swarm now [--json]
@@ -15,8 +20,8 @@ MacRes · Swarm hosts and local history
                      [--since 15m] [--min-coverage PERCENT] [--json]
   macres swarm resolve --duration 20h --cores 2 --ram-gib 10 [--json]
   macres swarm reserve [--duration 20h] <placement options> <job details>
-  macres swarm start ID --process NAME [--pid N]
-  macres swarm start --host NAME --process NAME [--pid N] <job details>
+  macres swarm start ID --process NAME [--pid N [--command-hint TOKEN] [--ssh-link LABEL]]
+  macres swarm start --host NAME --process NAME [--pid N [--command-hint TOKEN] [--ssh-link LABEL]] <job details>
   macres swarm renew ID | finish ID [--json]
   macres swarm board [--clear-inactive] [--json]
   macres swarm top [--since 60m] [--host NAME] [--json]
@@ -28,6 +33,18 @@ MacRes · Swarm hosts and local history
   macres swarm runs [--since 7d] [--json]
   macres swarm sessions [--since 7d] [--host NAME] [--json]
 
+List, sync, show and forget manage monitor-only fleets in Swarm → Fleets.
+Sync replaces one named fleet from stdin. Forget removes its local report.
+Use a lowercase name with digits or hyphens. Supply the full roster each time.
+Send schema_version 1, observed_ms (Unix ms) and workers with id and state.
+States: pending, running, done, failed, interrupted, terminated, unknown.
+Optional: label, ttl_seconds (default 300). Workers may include observed_ms,
+label, progress_pct, cpus, cpu_pct, used_ram_bytes and total_ram_bytes.
+Optional processes rows use pid, ppid, start_ticks and name. Set launcher
+with agent and session plus a task label to combine work across workers.
+Agent and session take up to 48 characters without slashes.
+No fleet command contacts a provider or changes personal hosts or placement.
+
 Add and remove change saved SSH targets. Running MacRes picks up changes
 when monitoring. Remove keeps recorded history. Use --dry-run to preview.
 Container detail is off by default. It collects only when that machine is open.
@@ -37,6 +54,9 @@ Use m, h or d for minutes, hours or days. Reports use UTC bucket boundaries.
 Load is weighted by observed time. Coverage excludes pauses and missed intervals.
 Job details: --agent NAME --session ID --task LABEL --why REASON.
 Use short labels without secrets. Start with --host only logs a job.
+Use the same agent, session and task across machines. Pair an ssh PID and
+its remote job with the same --ssh-link. Use one label per dispatch.
+Use a known --command-hint like cargo's test or python3's train.py.
 Reserve and resolve take place options, default 80% recent coverage.
 A duration also requires 3+ past intervals and 80% sustained matches.
 Renew every 45s. Holds expire after 120s without renewal. Finish releases.

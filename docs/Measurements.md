@@ -33,6 +33,18 @@ MacRes reads process IDs, start times and short names from the kernel. It uses l
 
 **Application groups** use the outer app bundle when macOS supplies an executable path. MacRes recognizes the Codex components embedded in ChatGPT separately. It follows their current child processes by parent PID and start time. A command that detaches or loses its parent can appear separately. An external launcher such as the npm CLI’s parent Node process stays independent. A tool shipped inside an app stays with that app when it launches the tool. When launched by Codex, the tool belongs to Codex. In a separate terminal it keeps its executable name. If ownership is unknown, MacRes groups by executable name. It does not read command arguments. The group GPU column uses the busiest combined engine and retains any higher measured process peak. Byte continues to track individual process instances.
 
+**Task costs** use each process’s own counters once. The monitor converts each process CPU reading to logical cores using its host capacity before summing. For example, 50% on a four-core Mac and 50% on a 24-core worker add up to 14 cores. A six-core job can therefore appear under an SSH client that itself uses almost no CPU. An unavailable CPU count leaves the measured RAM intact. Shared pages can occur in several processes. A task's summed memory is an estimate and freeing that task may recover a different amount.
+
+**Attribution** comes from current parent relationships on one machine and optional labels supplied by a launcher. The [task view](Guide.md#tasks-across-machines) excludes stale, stopped and nested contributors. Short-lived work between samples can go unseen. An agent running entirely inside a parent process has no separate resource counters.
+
+**Grouping** uses the reported run and task when available. Otherwise MacRes follows each command launched by the agent through its shells. A command and its children normally form one task. For example, thirty loader children under a single Python command add one task. Recognized worker pools with a common parent can also collapse into one row. A sibling test beside a reported build stays separate. An inferred SSH connection in the tree cannot move usage from one task to another.
+
+**Similar commands** with the same agent and activity can share one row when the launcher supplies no session. The count is the number of inferred commands. They may be independent. MacRes adds their costs after assigning each process once. The underlying trees and declared sessions stay distinct.
+
+**[Group history](Guide.md#graph-a-group)** follows the measured members at each observation, including workers that have since exited. A rolling memory buffer keeps up to five minutes for leading groups and recent selections. Missing observations leave gaps. CPU and RAM use the same accounting as the rows. Disk rates and estimated power come from the local members with available counters. A partial reading carries a `~`. These graphs add no process data to saved history or to SSH and fleet messages.
+
+**Activity** describes work after grouping. Recognized hints and executable names on the main command take priority. When inspecting children, MacRes looks for one kind of work that accounts for at least 60% of measured CPU, including unidentified usage in the total. A bare Python or Node command can still have an unknown purpose. A hint can identify its operation without exposing the command line.
+
 See the [process filters and examples](Guide.md#find-a-process) to combine name, PID, memory, CPU time and throughput conditions.
 
 ## Containers

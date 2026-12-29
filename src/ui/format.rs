@@ -119,9 +119,7 @@ pub fn refresh(ms: u64) -> String {
 }
 pub fn metric(kind: Metric, v: Option<f32>) -> String {
     match kind {
-        Metric::Cpu | Metric::Gpu(_) | Metric::Memory | Metric::Pressure | Metric::Vram(_) => {
-            percent(v)
-        }
+        Metric::Cpu | Metric::Gpu | Metric::Memory | Metric::Pressure | Metric::Vram => percent(v),
         Metric::CpuTemp => temp(v),
         Metric::Power(_) | Metric::CpuPower | Metric::GpuPower => watts(v),
         _ => v.map_or_else(|| DASH.into(), |v| rate(v as u64)),
@@ -136,7 +134,7 @@ mod tests {
         assert_eq!(rate_parts(0), ("0".into(), "B/s"));
         assert_eq!(rate_parts(1536), ("1.50".into(), "KiB/s"));
         assert_eq!(sized(2048), "2.0 KiB");
-        assert_eq!(metric(Metric::Vram((0, 0)), None), DASH);
+        assert_eq!(metric(Metric::Vram, None), DASH);
         assert_eq!(metric(Metric::CpuTemp, Some(64.9)), "65°C");
         assert_eq!(metric(Metric::CpuTemp, None), DASH);
         assert_eq!(percent(Some(0.0)), "0.0%");

@@ -50,11 +50,11 @@ impl Trace {
 fn scale_max(traces: &[Trace]) -> f32 {
     let high = traces.iter().map(|t| t.stats().max).fold(0.0, f32::max);
     match traces[0].metric {
-        Metric::Cpu | Metric::Gpu(_) => [5.0, 10.0, 20.0, 25.0, 40.0, 50.0, 75.0, 100.0]
+        Metric::Cpu | Metric::Gpu => [5.0, 10.0, 20.0, 25.0, 40.0, 50.0, 75.0, 100.0]
             .into_iter()
             .find(|v| *v >= high * 1.05)
             .unwrap_or(100.0),
-        Metric::Memory | Metric::Vram(_) | Metric::Pressure => 100.0,
+        Metric::Memory | Metric::Vram | Metric::Pressure => 100.0,
         Metric::CpuTemp => (high / 10.).ceil().max(10.) * 10.,
         Metric::CpuPower | Metric::GpuPower | Metric::Power(_) => {
             ((high * 1.10 / 10.0).ceil() * 10.0).max(10.0)
@@ -104,7 +104,7 @@ fn rate_metric(metric: Metric) -> bool {
     matches!(
         metric,
         Metric::Cpu
-            | Metric::Gpu(_)
+            | Metric::Gpu
             | Metric::Download
             | Metric::Upload
             | Metric::Read
@@ -502,6 +502,38 @@ impl Plot {
     }
 }
 
+/// Small group charts use the dashboard's stroke and fill. Break paths
+/// wherever the selected activity was absent from an observation.
+pub(super) fn group_curve(
+    p: &Painter,
+    area: Rect,
+    color: Color32,
+    points: impl Iterator<Item = Option<Pos2>>,
+) {
+    let plot = Plot {
+        area,
+        color,
+        scale: 1.,
+        previous_scale: 1.,
+        ppp: p.ctx().pixels_per_point(),
+        invert: false,
+        filled: true,
+    };
+    let mut mesh = Mesh::default();
+    let mut path = Vec::new();
+    for point in points.chain([None]) {
+        if let Some(pt) = point {
+            path.push(pt);
+        } else if !path.is_empty() {
+            plot.stroke(&mut path, &mut mesh);
+            path.clear();
+        }
+    }
+    if !mesh.vertices.is_empty() {
+        p.add(Shape::mesh(mesh));
+    }
+}
+
 #[derive(Clone)]
 struct Cached {
     data: Arc<Series>,
@@ -860,7 +892,7 @@ pub(super) fn draw_graph(
     let mut reserved = Rect::NOTHING;
     {
         let label = match traces[0].metric {
-            Metric::Cpu | Metric::Gpu(_) | Metric::Memory | Metric::Vram(_) | Metric::Pressure => {
+            Metric::Cpu | Metric::Gpu | Metric::Memory | Metric::Vram | Metric::Pressure => {
                 format!("0–{top:.0}%")
             }
             Metric::CpuTemp => format!("0–{top:.0}°C"),
@@ -1141,8 +1173,8 @@ mod tests {
         for metric in [
             Metric::Cpu,
             Metric::Memory,
-            Metric::Gpu((4, 0)),
-            Metric::Vram((4, 0)),
+            Metric::Gpu,
+            Metric::Vram,
             Metric::CpuPower,
             Metric::Read,
             Metric::Write,

@@ -49,9 +49,10 @@ def seed(home):
     return folder
 
 
-def cli(binary, home, *args, expect=(0,)):
+def cli(binary, home, *args, expect=(0,), body=None):
     proc = subprocess.run([binary, "swarm", *args, "--json"], check=False,
                           env={"HOME": str(home), "PATH": "/usr/bin:/bin"},
+                          input=json.dumps(body) if body is not None else "",
                           text=True, capture_output=True, timeout=15)
     assert proc.returncode in expect, (args, proc.returncode, proc.stdout, proc.stderr)
     result = json.loads(proc.stdout)
@@ -79,6 +80,14 @@ def check(binary, home):
         if args[0] in ("place", "resolve", "reserve"):
             refresh()
         return cli(binary, home, *args, **kwargs)[1]
+
+    # A reported worker with the same label and ample capacity cannot
+    # change the saved destination, candidate list or available headroom.
+    job("sync", "spot", body=dict(schema_version=1, observed_ms=time.time_ns() // 1_000_000,
+                                  workers=[dict(id="i-demo", label="Bench", state="running",
+                                                cpus=128, cpu_pct=0, used_ram_bytes=0,
+                                                total_ram_bytes=512 << 30)]))
+    assert job("show", "spot")["fleet"]["fresh_running"] == 1
 
     # A historical snapshot without the recorder lock is never eligible.
     assert job("resolve", *NEED, expect=(2,))["selected"] is None
@@ -138,7 +147,14 @@ def check(binary, home):
         assert ram_only["spare_cores"] == 0
         with sqlite3.connect(folder / "swarm.sqlite3") as db:
             db.execute("UPDATE latest SET cpu_pct=25 WHERE host=1")
-        job("start", uid, "--process", "cargo", "--pid", "12345")
+        job("start", uid, "--process", "cargo", "--command-hint", "test", expect=(1,))
+        job("start", uid, "--process", "cargo", "--ssh-link", "build-1", expect=(1,))
+        for label in ("two words", "x/y", "x" * 49):
+            job("start", uid, "--process", "cargo", "--pid", "12345", "--ssh-link", label, expect=(1,))
+        for token in ("load_data.py", "test --example", "/tmp/test"):
+            job("start", uid, "--process", "cargo", "--pid", "12345", "--command-hint", token, expect=(1,))
+        job("start", uid, "--process", "cargo", "--pid", "12345", "--command-hint", "test",
+            "--ssh-link", "build-1")
         job("start", uid, "--process", "duplicate", expect=(2,))
         # A normal heartbeat should tolerate an overlapping board write.
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as worker:
@@ -154,13 +170,20 @@ def check(binary, home):
         assert row["job"]["why"] == DETAILS[-1] and row["pid"] == 12345
         assert row["job"]["duration_minutes"] == 1200
         assert row["host"] == "Bench" and row["process"] == "cargo"
+        assert row["activity"] == "Test" and row["command_hint"] == "test"
+        assert row["ssh_link"] == "build-1"
         masked, = job("board", "--private")["jobs"]
-        assert not {"id", "job", "process", "pid", "host"}.intersection(masked)
+        assert not {"id", "job", "process", "pid", "host", "activity", "command_hint", "ssh_link"}.intersection(masked)
         assert "Session-R" not in str(masked)
         job("finish", uid)
         job("renew", uid, expect=(2,))
         assert job("board")["jobs"][0]["state"] == "finished"
-        direct = job("start", "--host", "#1", "--process", "python", *DETAILS)
+        direct = job("start", "--host", "#1", "--process", "python3", "--pid", "23456",
+                     "--command-hint", "load_data.py", "--ssh-link", "load-2", *DETAILS)
+        assert direct["entry"]["activity"] == "Data load"
+        assert direct["entry"]["ssh_link"] == "load-2"
+        assert "load-2" not in str(job("board", "--private"))
+        assert "load_data.py" not in str(job("board", "--private"))
         assert direct["entry"]["cores"] == 0 and direct["entry"]["state"] == "started"
         assert job("resolve", *NEED)["selected"]["id"] == 1
         fresh, = job("board", "--clear-inactive")["jobs"]

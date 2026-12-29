@@ -46,6 +46,10 @@ fn bare_host_and_cgroup_report_their_own_scope_and_reject_recycled_tasks() {
         f.put(".sys/class/net/tun0/tun_flags", "1");
         f.put(".space", "/dev/root 1000 200 750 25% /\n");
         f.put(".proc/13/status", "VmRSS: 1024 kB\n");
+        f.put(
+            ".proc/1/stat",
+            "1 (claude) S 0 1 1 1 1 1 1 1 1 1 0 0 0 0 0 0 1 0 10 0 1\n",
+        );
         if scoped {
             f.put(".sys/fs/cgroup/cpuset.cpus.effective", "0-1");
             f.put(".sys/fs/cgroup/cpu.max", "50000 100000");
@@ -58,6 +62,7 @@ fn bare_host_and_cgroup_report_their_own_scope_and_reject_recycled_tasks() {
             .replace(r"\/proc\/", r"\.proc\/")
             .replace("/sys/", ".sys/")
             .replace("df -Pk /", "cat .space")
+            .replace("getconf PAGESIZE", "echo 4096")
             .replace("timeout 15 dd", "dd");
         let update = |seq: i64| {
             f.put(".proc/uptime", format!("{} 0\n", 100 + seq));
@@ -117,10 +122,23 @@ fn bare_host_and_cgroup_report_their_own_scope_and_reject_recycled_tasks() {
         for seq in 0..4 {
             if seq != 0 {
                 update(seq);
-                child.stdin.as_mut().unwrap().write_all(b"t").unwrap();
+                child.stdin.as_mut().unwrap().write_all(b"p").unwrap();
             }
             let line = lines.next().expect("awk closed unexpectedly").unwrap();
-            let (frame, top) = split_frame(&line, true).unwrap();
+            let frame = if seq > 0 {
+                let (frame, extension) = line.split_once("|P1").unwrap();
+                let tree = super::protocol::tree(extension).unwrap();
+                assert_eq!(tree.nodes.len(), 2, "{line}");
+                let task = tree.nodes.iter().find(|n| n.task.pid == 13).unwrap();
+                assert_eq!(tree.nodes[task.parent.unwrap()].task.name, "claude");
+                assert_eq!(task.task.name, "a) task");
+                assert_eq!(task.task.memory_bytes, Some(1 << 20));
+                assert_eq!(task.task.cpu_pct.is_some(), seq == 2);
+                frame
+            } else {
+                &line
+            };
+            let (frame, top) = split_frame(frame, true).unwrap();
             let data = decoder.parse(frame.split('~').next().unwrap()).unwrap();
             if seq == 0 {
                 assert!(line.ends_with("~Fixture CPU"));

@@ -24,7 +24,7 @@ use std::{
 
 use crate::{history::History, insights::Journal, patterns};
 use eframe::egui;
-use gpu::{GpuAdapter, GpuSample};
+use gpu::Gpu;
 use host::HostSample;
 use power::PowerSample;
 
@@ -53,29 +53,23 @@ impl Rail {
 #[derive(Default, Debug, Clone)]
 pub struct Sample {
     pub host: HostSample,
-    pub gpu: GpuSample,
+    /// Absent before the first sample.
+    pub gpu: Option<Gpu>,
     pub power: PowerSample,
     pub collection_ms: f32,
 }
 
 impl Sample {
     /// Apple's GPU has a separate energy counter, despite sharing RAM.
-    pub fn board_watts(&self) -> Option<f32> {
-        let mut discrete = self
-            .gpu
-            .adapters
-            .iter()
-            .filter(|a| a.separate_meter)
-            .peekable();
-        discrete.peek()?;
-        discrete.map(|a| a.power_w).sum()
+    pub fn gpu_watts(&self) -> Option<f32> {
+        self.gpu.as_ref()?.power_w
     }
 
     pub fn power_reading(&self) -> (Rail, Option<f32>) {
         let (kind, watts) = match (
             self.power.total_watts,
             self.power.cpu_watts,
-            self.board_watts(),
+            self.gpu_watts(),
         ) {
             (Some(w), _, _) => (Rail::System, w),
             (_, Some(c), Some(g)) => (Rail::Components, c + g),
@@ -84,14 +78,6 @@ impl Sample {
             _ => return (Rail::Unavailable, None),
         };
         (kind, Some(watts))
-    }
-
-    pub fn adapter(&self, id: Option<(u64, u32)>) -> Option<&GpuAdapter> {
-        self.gpu
-            .adapters
-            .iter()
-            .find(|a| Some((a.luid, a.physical_index)) == id)
-            .or_else(|| self.gpu.adapters.first())
     }
 }
 
@@ -478,17 +464,18 @@ mod tests {
     }
 
     #[test]
-    fn subtotal_does_not_double_count_apus_or_override_a_real_meter() {
+    fn subtotal_needs_both_rails_and_never_overrides_the_system_meter() {
         let mut data = Sample::default();
         data.power.cpu_watts = Some(85.0);
-        let gpu = |separate_meter, power_w| GpuAdapter {
-            separate_meter,
-            power_w,
-            ..Default::default()
+        let gpu = |power_w| {
+            Some(Gpu {
+                power_w,
+                ..Default::default()
+            })
         };
-        data.gpu.adapters = vec![gpu(false, Some(20.0)), gpu(true, Some(50.0))];
+        data.gpu = gpu(Some(50.0));
         assert_eq!(data.power_reading(), (Rail::Components, Some(135.0)));
-        data.gpu.adapters.push(gpu(true, None));
+        data.gpu = gpu(None);
         assert_eq!(data.power_reading(), (Rail::Package, Some(85.0)));
         data.power.total_watts = Some(221.0);
         assert_eq!(data.power_reading(), (Rail::System, Some(221.0)));

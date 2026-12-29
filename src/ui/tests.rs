@@ -2,7 +2,7 @@
 //! Only the opt-in live benchmark below starts the real macOS collectors.
 use super::*;
 use crate::telemetry::{
-    gpu::GpuAdapter,
+    gpu::Gpu,
     host::{MemorySample, ProcessSample},
 };
 use eframe::App as _;
@@ -46,9 +46,8 @@ fn launch_fixture(still: bool, view: &str) -> (egui::Context, App) {
     data.host.disk.valid = true;
     data.host.processes_valid = true;
     data.power.cpu_watts = Some(65.);
-    data.gpu.adapters.push(GpuAdapter {
+    data.gpu = Some(Gpu {
         name: "Desktop GPU".into(),
-        separate_meter: true,
         usage_pct: Some(66.5),
         vram_used: Some(4 << 30),
         vram_total: 16 << 30,
@@ -89,7 +88,7 @@ fn populate(app: &mut App, points: u64) {
         sample.host.disk.read_bps = (wave(0.3) * 28_000_000.) as u64;
         sample.host.disk.write_bps = (wave(0.8) * 38_000_000.) as u64;
         sample.power.cpu_watts = Some(35. + 42. * wave(0.07));
-        sample.gpu.adapters[0].usage_pct = Some(wave(0.2) * 81.);
+        sample.gpu.as_mut().unwrap().usage_pct = Some(wave(0.2) * 81.);
         let at = start + Duration::from_millis(500 * i);
         app.history.push(at, sample);
         app.byte.journal.push(at, sample, i > 0);
@@ -133,6 +132,10 @@ pub(super) fn click_label(ctx: &Context, app: &mut App, size: Vec2, label: &str)
         .map(|(_, r)| r.center())
         .last()
         .unwrap_or_else(|| panic!("Missing {label} in {:?}", app.dialog));
+    click_at(ctx, app, size, pos);
+}
+
+pub(super) fn click_at(ctx: &Context, app: &mut App, size: Vec2, pos: Pos2) {
     for pressed in [true, false] {
         render(
             ctx,
@@ -220,12 +223,14 @@ fn light_desktops_keep_readable_popups_and_exports_ignore_desktop_input() {
     });
     app.raw_input_hook(&ctx, &mut raw);
     assert!(raw.events.is_empty());
-    let _ = ctx.run_ui(raw, |ui| {
+    ctx.run_ui(raw, |ui| {
         assert_eq!(ui.ctx().theme(), Theme::Dark);
         assert_eq!(ui.visuals().window_fill, RAISED);
         assert_eq!(ui.visuals().weak_text_color(), DIM);
         assert!(ui.ctx().pointer_hover_pos().is_none());
-    });
+    })
+    .textures_delta
+    .clear();
 }
 
 #[test]
@@ -395,10 +400,8 @@ fn all_instrument_headers_settings_and_footer_accept_half_hour_and_hour_clicks()
     app.byte.enabled = false;
     let size = vec2(1180., 766.);
     populate(&mut app, 64);
-    let mut gpu = app.sample.gpu.adapters[0].clone();
-    gpu.name = "Additional adapter with an unusually long display name".into();
-    gpu.luid += 1;
-    app.sample.gpu.adapters.push(gpu);
+    app.sample.gpu.as_mut().unwrap().name =
+        "Graphics processor with an unusually long display name".into();
     for dialog in Instrument::ALL
         .into_iter()
         .map(|k| Some(Dialog::Instrument(k)))
@@ -460,6 +463,8 @@ fn grouped_detail_opens_live_members_including_child_commands() {
         let (ctx, mut app) = fixture();
         let mut sample = Sample::default();
         sample.host.processes_valid = true;
+        sample.host.cores = vec![0.; 8];
+        sample.power.cpu_watts = Some(10.);
         for (pid, name, owned) in [
             (110, "codex", true),
             (111, "Codex (Aperitif Renderer)", true),
@@ -471,6 +476,10 @@ fn grouped_detail_opens_live_members_including_child_commands() {
                 name: name.into(),
                 application: owned.then(|| "Codex".into()),
                 memory: 1024,
+                cpu_pct: 10.,
+                rates_valid: true,
+                disk_specific: true,
+                read_bps: 1024,
                 ..Default::default()
             });
         }
@@ -482,7 +491,18 @@ fn grouped_detail_opens_live_members_including_child_commands() {
             let _ = render(&ctx, &mut app, size, vec![]);
         }
         let frame = render(&ctx, &mut app, size, vec![]);
-        assert!(labels(&frame).any(|(s, _)| s == "3 processes"));
+        for label in [
+            "3 processes",
+            "2.40 cores",
+            "3.0 KiB",
+            "3.0 KiB/s",
+            "3.00 W",
+        ] {
+            assert!(
+                labels(&frame).any(|(s, _)| s == label),
+                "missing {label} at {size:?}"
+            );
+        }
         let pos = labels(&frame)
             .find(|(s, _)| *s == "Show processes")
             .unwrap()
@@ -559,12 +579,8 @@ fn privacy_mask_preserves_gpu_and_power_totals() {
     sample.host.processes[0].pid = 7722;
     sample.host.processes[0].application = Some("Private app".into());
     sample.host.processes[1].application = Some("Private App".into());
-    let reading = crate::telemetry::gpu::ProcessGpu {
-        usage_pct: Some(8.0),
-        ..Default::default()
-    };
-    sample.gpu.processes.insert(7722, reading);
-    sample.gpu.adapters[0].processes.insert(7722, reading);
+    let gpu = sample.gpu.as_mut().unwrap();
+    gpu.processes.insert(7722, 8.0);
     let before = crate::process::take_rows(&mut sample.clone());
     anonymize(&mut sample);
     let after = crate::process::take_rows(&mut sample);
@@ -575,8 +591,8 @@ fn privacy_mask_preserves_gpu_and_power_totals() {
     assert_eq!(after[0].app_name(), "App 001");
     assert_eq!(after[0].app_name(), after[1].app_name());
     assert_ne!(after[0].app_name(), after[2].app_name());
-    let before_groups = crate::process::group(&before, &sample.gpu.engines);
-    let after_groups = crate::process::group(&after, &sample.gpu.engines);
+    let before_groups = crate::process::group(&before);
+    let after_groups = crate::process::group(&after);
     assert_eq!(before_groups.len(), after_groups.len());
     for (original, masked) in before_groups.iter().zip(after_groups) {
         assert_ne!(original.name, masked.name);
@@ -778,7 +794,7 @@ fn bottom_charts_use_the_panel_width_and_header_values_do_not_collide() {
     let (ctx, mut app) = fixture();
     populate(&mut app, 60);
     app.sample.power.cpu_watts = Some(153.7);
-    app.sample.gpu.adapters[0].power_w = Some(528.6);
+    app.sample.gpu.as_mut().unwrap().power_w = Some(528.6);
     app.sample.host.network.down_bps = (1 << 30) - 1;
     app.sample.host.network.up_bps = 103 << 20;
     app.sample.host.disk.read_bps = 1023 << 20;
@@ -1408,7 +1424,7 @@ fn isolated_peak_speaks_in_dock_and_in_compact_card_without_changing_conversatio
             };
             sample.host.network.down_bps = if i == 30 { 33 << 20 } else { 0 };
             sample.host.disk.write_bps = if i == 34 { 450 << 20 } else { 0 };
-            sample.gpu.adapters[0].usage_pct = Some(if i == 25 { 92.3 } else { 0. });
+            sample.gpu.as_mut().unwrap().usage_pct = Some(if i == 25 { 92.3 } else { 0. });
             let at = start + Duration::from_secs(i);
             app.history.push(at, sample);
             app.byte.journal.push(at, sample, i > 0);
@@ -1424,7 +1440,7 @@ fn isolated_peak_speaks_in_dock_and_in_compact_card_without_changing_conversatio
         };
         for (label, metric, needle) in [
             ("82.7%", Metric::Cpu, "Compile led"),
-            ("92.3%", Metric::Gpu((0, 0)), "GPU hit"),
+            ("92.3%", Metric::Gpu, "GPU hit"),
             ("33.0 MiB/s", Metric::Download, "received"),
             ("450.0 MiB/s", Metric::Write, "written"),
         ] {
@@ -1455,4 +1471,53 @@ fn isolated_peak_speaks_in_dock_and_in_compact_card_without_changing_conversatio
             assert!(!labels(&gone).any(|(s, _)| s.contains("Quiet periods")));
         }
     }
+}
+
+#[test]
+fn a_second_click_in_the_clear_history_slot_is_safe() {
+    let (ctx, mut app) = fixture();
+    let size = vec2(960., 630.);
+    app.dialog = Some(Dialog::Recording);
+    render(&ctx, &mut app, size, vec![]);
+    let out = render(&ctx, &mut app, size, vec![]);
+    let pos = labels(&out)
+        .find(|(s, _)| *s == "Clear history")
+        .unwrap()
+        .1
+        .center();
+    click_at(&ctx, &mut app, size, pos);
+    let out = render(&ctx, &mut app, size, vec![]);
+    assert!(app.confirm_clear);
+    assert!(labels(&out).any(|(s, r)| s == "Delete all" && r.right() < pos.x - 70.));
+    click_at(&ctx, &mut app, size, pos);
+    assert!(!app.confirm_clear && app.recorder.clear_status().is_none());
+}
+
+#[test]
+fn byte_input_and_quick_questions_stay_put_while_the_answer_changes() {
+    let (ctx, mut app) = fixture();
+    let size = vec2(1440., 900.);
+    app.private = true;
+    app.byte.enabled = true;
+    let positions = |app: &mut App| {
+        let out = render(&ctx, app, size, vec![]);
+        let input = ctx.read_response(byte::input_id()).unwrap().rect;
+        let prompts = ["Recap", "Task CPU", "Task RAM", "By agent", "Full list"].map(|name| {
+            labels(&out)
+                .find(|(s, _)| *s == name)
+                .unwrap_or_else(|| panic!("missing {name}"))
+                .1
+        });
+        (input, prompts)
+    };
+    render(&ctx, &mut app, size, vec![]);
+    let fixed = positions(&mut app);
+    for i in [1, 2, 3, 0] {
+        click_at(&ctx, &mut app, size, fixed.1[i].center());
+        assert_eq!(positions(&mut app), fixed);
+        assert_eq!(app.byte.wants_tasks(), i != 0);
+    }
+    render(&ctx, &mut app, size, vec![key(Key::Space)]);
+    assert!(app.schedule.paused);
+    assert_eq!(positions(&mut app), fixed);
 }

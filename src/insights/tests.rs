@@ -1,5 +1,5 @@
 use super::*;
-use crate::telemetry::{gpu::GpuAdapter, host::ProcessSample};
+use crate::telemetry::{gpu::Gpu, host::ProcessSample};
 
 fn fixture() -> Sample {
     let mut s = Sample::default();
@@ -117,16 +117,11 @@ fn missing_rails_and_devices_are_never_merged() {
     let mut journal = Journal::default();
     let start = Instant::now();
     let mut s = fixture();
-    s.gpu.adapters.push(GpuAdapter {
-        luid: 1,
-        usage_pct: Some(99.),
-        ..Default::default()
-    });
+    s.gpu = Some(Gpu::default());
     for i in 0..8 {
         if i == 5 {
             s.power.total_watts = Some(198.);
-            s.gpu.adapters[0].luid = 2;
-            s.gpu.adapters[0].usage_pct = Some(5.);
+            s.gpu.as_mut().unwrap().usage_pct = Some(5.);
         }
         s.host.network.valid = i != 3;
         s.host.disk.valid = i != 2 && i != 6;
@@ -162,17 +157,11 @@ fn redaction_hides_process_names_and_preserves_memory_change() {
     let mut s = fixture();
     s.host.disk.read_bps = 1 << 20;
     s.host.processes[0].read_bps = 1 << 20;
-    s.gpu.adapters.push(GpuAdapter {
+    s.gpu = Some(Gpu {
         usage_pct: Some(95.),
         ..Default::default()
     });
-    s.gpu.adapters[0].processes.insert(
-        1,
-        crate::telemetry::gpu::ProcessGpu {
-            usage_pct: Some(80.),
-            ..Default::default()
-        },
-    );
+    s.gpu.as_mut().unwrap().processes.insert(1, 80.);
     for i in 0..=32 {
         if i == 31 {
             s.host.memory.used += 1 << 30;
@@ -265,7 +254,7 @@ fn trends_split_intervals_at_real_minute_boundaries() {
     let start = Instant::now();
     let mut journal = Journal::default();
     let mut s = fixture();
-    s.gpu.adapters.push(GpuAdapter::default());
+    s.gpu = Some(Gpu::default());
     // The 58..63 interval overlaps the first minute by two seconds.
     for t in (0..=55)
         .step_by(5)
@@ -279,7 +268,7 @@ fn trends_split_intervals_at_real_minute_boundaries() {
         } else {
             90.
         };
-        s.gpu.adapters[0].usage_pct = Some(100. - s.host.cpu_pct);
+        s.gpu.as_mut().unwrap().usage_pct = Some(100. - s.host.cpu_pct);
         journal.push(start + Duration::from_secs(t), &s, t > 0);
     }
     let r = journal.report(900);
@@ -294,42 +283,16 @@ fn trends_require_fifty_five_seconds_per_metric_in_each_minute() {
     let start = Instant::now();
     let mut journal = Journal::default();
     let mut s = fixture();
-    s.gpu.adapters.push(GpuAdapter::default());
+    s.gpu = Some(Gpu::default());
     for t in 0..=180 {
         s.host.cpu_pct = if t <= 120 { 70. } else { 40. };
         s.host.cpu_valid = !(61..=65).contains(&t);
-        s.gpu.adapters[0].usage_pct = (!(121..=126).contains(&t)).then_some(50.);
+        s.gpu.as_mut().unwrap().usage_pct = (!(121..=126).contains(&t)).then_some(50.);
         journal.push(start + Duration::from_secs(t), &s, t > 0);
     }
     let r = journal.report(900);
     assert_eq!(r.cpu_trend, Some((70., 40.)));
     assert_eq!(r.gpu_trend, None);
-}
-
-#[test]
-fn energy_with_the_same_label_still_requires_the_same_boards() {
-    let start = Instant::now();
-    let mut journal = Journal::default();
-    let mut s = fixture();
-    for i in 0..2 {
-        s.gpu.adapters.push(GpuAdapter {
-            luid: i + 1,
-            usage_pct: Some(20.),
-            separate_meter: true,
-            power_w: Some(25.),
-            ..Default::default()
-        });
-    }
-    for i in 0..=4 {
-        if i == 3 {
-            s.gpu.adapters[1].physical_index = 1;
-        }
-        journal.push(start + Duration::from_secs(i), &s, i > 0);
-    }
-    let r = journal.report(900);
-    assert_eq!(r.duration(Gpu), 4.);
-    assert_eq!(r.duration(Power), 2.);
-    assert_eq!(r.energy, Some((Rail::Components, 244. / 3600.)));
 }
 
 #[test]
@@ -377,17 +340,11 @@ fn leaders_use_observed_seconds_not_sample_count_or_peak_size() {
     let start = Instant::now();
     let mut j = Journal::default();
     let mut s = fixture();
-    s.gpu.adapters.push(GpuAdapter {
+    s.gpu = Some(Gpu {
         usage_pct: Some(34.),
         ..Default::default()
     });
-    s.gpu.adapters[0].processes.insert(
-        1,
-        crate::telemetry::gpu::ProcessGpu {
-            usage_pct: Some(8.),
-            ..Default::default()
-        },
-    );
+    s.gpu.as_mut().unwrap().processes.insert(1, 8.);
     for (t, name) in [
         (0, "start"),
         (5, "steady"),
@@ -409,27 +366,26 @@ fn leaders_use_observed_seconds_not_sample_count_or_peak_size() {
 }
 
 #[test]
-fn peak_temperatures_skip_gaps_and_previous_graphics_cards() {
+fn peak_temperatures_skip_gaps() {
     let start = Instant::now();
     let mut j = Journal::default();
     let mut s = fixture();
-    s.gpu.adapters.push(GpuAdapter::default());
-    for (t, board, cpu, gpu) in [
-        (0, 1, 93., 88.),
-        (1, 1, 63., 74.),
-        (2, 2, 61., 48.),
-        (50, 2, 99., 99.),
-        (55, 2, 52., 39.),
+    s.gpu = Some(Gpu::default());
+    for (t, cpu, gpu) in [
+        (0, 93., 88.),
+        (1, 63., 74.),
+        (2, 61., 48.),
+        (50, 99., 99.),
+        (55, 52., 39.),
     ] {
-        s.gpu.adapters[0].luid = board;
-        s.gpu.adapters[0].temp_c = Some(gpu);
+        s.gpu.as_mut().unwrap().temp_c = Some(gpu);
         s.power.cpu_temp_c = Some(cpu);
         j.push(start + Duration::from_secs(t), &s, t > 0);
     }
     let report = j.report(900);
     assert_eq!(
         (report.cpu_peak_c, report.gpu_peak_c),
-        (Some(63.), Some(48.))
+        (Some(63.), Some(74.))
     );
     assert_eq!(j.report(5).cpu_peak_c, Some(52.));
 }
@@ -439,9 +395,7 @@ fn dropout_preserves_previous_gpu_and_energy_only_for_measured_intervals() {
     let start = Instant::now();
     let mut j = Journal::default();
     let mut s = fixture();
-    s.gpu.adapters.push(GpuAdapter {
-        luid: 42,
-        separate_meter: true,
+    s.gpu = Some(Gpu {
         power_w: Some(108.),
         usage_pct: Some(91.),
         temp_c: Some(57.),
@@ -452,10 +406,10 @@ fn dropout_preserves_previous_gpu_and_energy_only_for_measured_intervals() {
     for t in 0..=30 {
         j.push(start + Duration::from_secs(t), &s, t > 0);
     }
-    s.gpu.adapters[0].power_w = None;
+    s.gpu.as_mut().unwrap().power_w = None;
     j.push(start + Duration::from_secs(31), &s, true);
     assert_eq!(j.report(900).energy, Some((Rail::Components, 1.5)));
-    s.gpu.adapters.clear();
+    s.gpu = None;
     s.power.cpu_watts = None;
     j.push(start + Duration::from_secs(32), &s, true);
     let report = j.report(900);
@@ -494,7 +448,7 @@ fn energy_selection_uses_clipped_time_and_skips_sleep_and_pause() {
     assert_eq!(j.report(16).duration(Power), 11.);
     assert_eq!(j.report(15).energy, Some((Rail::System, 0.25)));
     s.power.total_watts = Some(999.);
-    s.gpu.adapters.push(GpuAdapter {
+    s.gpu = Some(Gpu {
         usage_pct: Some(100.),
         ..Default::default()
     });
@@ -508,63 +462,28 @@ fn energy_selection_uses_clipped_time_and_skips_sleep_and_pause() {
 }
 
 #[test]
-fn energy_matches_only_contributing_boards_regardless_of_adapter_order() {
+fn an_identical_rail_still_requires_the_same_meter() {
     let start = Instant::now();
     let mut j = Journal::default();
     let mut s = fixture();
-    for id in 0..3 {
-        s.gpu.adapters.push(GpuAdapter {
-            luid: id,
-            separate_meter: id > 0,
-            power_w: Some(54.),
-            usage_pct: Some(id as f32 * 10.),
-            ..Default::default()
-        });
-    }
-    for t in 0..=3 {
-        j.push(start + Duration::from_secs(t), &s, t > 0);
-        s.gpu.adapters.rotate_left(1);
-    }
-    let report = j.report(900);
-    assert_eq!(report.gpu, Some(0.));
-    assert_eq!(report.duration(Gpu), 1.);
-    assert_eq!(report.energy, Some((Rail::Components, 0.15)));
-    assert_eq!(report.duration(Power), 3.);
-}
-
-#[test]
-fn identical_rail_and_board_still_require_the_same_meter() {
-    let start = Instant::now();
-    let mut j = Journal::default();
-    let mut s = fixture();
-    s.power.cpu_source = Some("Windows RAPL package");
-    s.gpu.adapters.push(GpuAdapter {
-        separate_meter: true,
+    s.power.cpu_source = Some("macmon CPU");
+    s.gpu = Some(Gpu {
         power_w: Some(108.),
-        power_source: Some("HWiNFO board"),
         ..Default::default()
     });
     for t in 0..=6 {
-        if t == 5 {
-            s.gpu.adapters[0].power_w = Some(32.);
-            s.gpu.adapters[0].power_source = Some("HWiNFO ASIC");
-        }
         if t == 6 {
-            s.power.cpu_source = Some("Windows CPU rails");
+            s.power.cpu_source = Some("another CPU meter");
         }
         j.push(start + Duration::from_secs(t), &s, t > 0);
     }
     let report = j.report(900);
-    assert_eq!(report.duration(Power), 4.);
-    assert_eq!(report.energy, Some((Rail::Components, 0.2)));
+    assert_eq!(report.duration(Power), 5.);
+    assert_eq!(report.energy, Some((Rail::Components, 0.25)));
     assert_eq!(j.report(2).duration(Power), 1.);
 
     for t in 7..=10 {
-        s.power.total_source = Some(if t == 10 {
-            "Battery discharge"
-        } else {
-            "PSU input"
-        });
+        s.power.total_source = Some(if t == 10 { "SMC PDTR" } else { "SMC PSTR" });
         s.power.total_watts = Some(if t == 10 { 50. } else { 240. });
         j.push(start + Duration::from_secs(t), &s, true);
     }

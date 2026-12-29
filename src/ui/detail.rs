@@ -90,6 +90,23 @@ impl App {
                 VIOLET,
             ),
             Dialog::Swarm => (vec2(700., 530.).min(dims), "SWARM", Glyph::Swarm, VIOLET),
+            Dialog::Tree => (
+                vec2(1220., 748.).min(dims),
+                if self.tree.as_ref().is_some_and(|t| t.is_usage()) {
+                    "USAGE"
+                } else if self.tree.as_ref().is_some_and(|t| t.is_tasks()) {
+                    "TASKS"
+                } else {
+                    "PROCESS TREES"
+                },
+                if self.tree.as_ref().is_some_and(|t| t.is_tasks()) {
+                    Glyph::Group
+                } else {
+                    Glyph::Tree
+                },
+                MINT,
+            ),
+            Dialog::Fleets => (vec2(1220., 748.).min(dims), "FLEETS", Glyph::Swarm, VIOLET),
             Dialog::Agents => (
                 vec2(1040., 636.).min(dims),
                 "AGENT BOARD",
@@ -98,7 +115,11 @@ impl App {
             ),
             Dialog::Report => (
                 vec2(1136., 724.).min(dims),
-                "SWARM REPORT",
+                if self.report.is_tasks() && self.table.pane != super::Pane::Swarm {
+                    "TASK REPORT"
+                } else {
+                    "SWARM REPORT"
+                },
                 Glyph::Time,
                 MINT,
             ),
@@ -111,7 +132,12 @@ impl App {
             ),
             Dialog::Licenses => (vec2(830., 620.).min(dims), "LICENSES", Glyph::List, MINT),
             Dialog::Process(id) => (
-                vec2(710.0, 478.0).min(dims),
+                if matches!(id, Identity::Group(_)) {
+                    vec2(900., 650.)
+                } else {
+                    vec2(710., 478.)
+                }
+                .min(dims),
                 if matches!(id, Identity::Group(_)) {
                     "GROUP DETAILS"
                 } else {
@@ -158,6 +184,17 @@ impl App {
                         licenses(ui, content.with_min_y(content.top() + 5.));
                     }
                     Dialog::Mac(idx) => {
+                        if let Some(source) = self.swarm.tree_id(*idx)
+                            && action(
+                                ui,
+                                rect(inner.right() - RANGE_WIDTH - 201., y - 14., 140., 28.),
+                                "Process tree",
+                                Glyph::Tree,
+                            )
+                        {
+                            self.tree = Some(tree::Panel::focused(source, None));
+                            self.dialog = Some(Dialog::Tree);
+                        }
                         self.history_picker(
                             ui,
                             rect(inner.right() - RANGE_WIDTH - 50., y - 14., RANGE_WIDTH, 28.),
@@ -181,6 +218,17 @@ impl App {
                     Dialog::Swarm => {
                         if self.swarm.editor(ui, content, self.schedule.paused) {
                             self.table.pane = Pane::Swarm;
+                            ui.close();
+                        }
+                    }
+                    Dialog::Tree => self.show_tree(ui, content, title.right(), y),
+                    Dialog::Fleets => {
+                        if self
+                            .fleets
+                            .get_or_insert_default()
+                            .show(ui, content, y, self.private)
+                        {
+                            self.set_dashboard(true);
                             ui.close();
                         }
                     }
@@ -208,8 +256,7 @@ impl App {
                             );
                             ctx.request_repaint_after(Duration::from_millis(150));
                         } else {
-                            self.report
-                                .show(ui, content, y, self.logo.id(), self.private);
+                            self.show_report(ui, content, y);
                         }
                     }
                     Dialog::Recording => self.recording(ui, content),
@@ -252,7 +299,23 @@ impl App {
                         }
                         self.settings(ui, content);
                     }
-                    Dialog::Process(key) => self.process_detail(ui, content, key),
+                    Dialog::Process(key) => {
+                        if let Identity::Process(pid, start) = key
+                            && action(
+                                ui,
+                                rect(inner.right() - 181., y - 14., 135., 29.),
+                                "Show tree",
+                                Glyph::Tree,
+                            )
+                        {
+                            self.tree = Some(tree::Panel::focused(
+                                tree::Source::Local,
+                                Some((*pid, *start)),
+                            ));
+                            self.dialog = Some(Dialog::Tree);
+                        }
+                        self.process_detail(ui, content, key)
+                    }
                     Dialog::Instrument(kind) => {
                         let kind = *kind;
                         let x = inner.right() - RANGE_WIDTH - 50.0;
@@ -262,12 +325,12 @@ impl App {
                             "detail-window",
                         );
                         let h = &self.sample.host;
-                        let n = self.sample.gpu.adapters.len();
                         let subtitle = match kind {
                             Instrument::Cpu => h.cpu_name.clone(),
                             Instrument::Gpu => self
                                 .sample
-                                .adapter(self.selected_adapter)
+                                .gpu
+                                .as_ref()
                                 .map_or_else(|| "No GPU detected".into(), |g| g.name.clone()),
                             Instrument::Memory => format!("{} physical", fmt::gb(h.memory.total)),
                             Instrument::Power => {
@@ -289,14 +352,12 @@ impl App {
                                 fmt::sized(h.disk.total)
                             ),
                         };
-                        let switch = kind == Instrument::Gpu && n > 1;
-                        let end = if switch { x - 92.0 } else { x - 14.0 };
                         fit(
                             &p,
                             rect(
                                 title.right() + 16.0,
                                 y - 13.0,
-                                end - title.right() - 16.0,
+                                x - title.right() - 30.0,
                                 26.0,
                             ),
                             &subtitle,
@@ -304,36 +365,6 @@ impl App {
                             INK,
                             false,
                         );
-                        if switch {
-                            let current = self
-                                .sample
-                                .gpu
-                                .adapters
-                                .iter()
-                                .position(|g| {
-                                    Some((g.luid, g.physical_index)) == self.selected_adapter
-                                })
-                                .unwrap_or(0);
-                            right(
-                                &p,
-                                x - 45.0,
-                                y,
-                                format!("{}/{n}", current + 1),
-                                mono(12.5),
-                                VIOLET,
-                            );
-                            if button(
-                                ui,
-                                rect(x - 38.0, y - 13.0, 27.0, 27.0),
-                                "adapter",
-                                Glyph::ArrowRight,
-                                false,
-                                "Select next GPU",
-                            ) {
-                                let next = &self.sample.gpu.adapters[(current + 1) % n];
-                                self.selected_adapter = Some((next.luid, next.physical_index));
-                            }
-                        }
                         content.set_top(content.top() + 11.0);
                         self.dashboard().detail(ui, content, kind);
                     }
@@ -506,7 +537,7 @@ impl App {
             );
             if action(
                 ui,
-                rect(r.right() - 246., bottom - 15., 102., 30.),
+                rect(r.right() - 161., bottom - 15., 161., 30.),
                 "Cancel",
                 Glyph::Close,
             ) {
@@ -514,7 +545,7 @@ impl App {
             }
             if action(
                 ui,
-                rect(r.right() - 134., bottom - 15., 134., 30.),
+                rect(r.right() - 305., bottom - 15., 134., 30.),
                 "Delete all",
                 Glyph::Check,
             ) {
@@ -761,6 +792,14 @@ impl App {
             MUTED,
             false,
         );
+        let y = if grouped {
+            let detail = self
+                .table
+                .group_charts(ui, r.with_min_y(r.top() + 73.), key, row);
+            detail.top() - 57.
+        } else {
+            y
+        };
         for (i, col) in [
             Column::Cpu,
             Column::Ram,
@@ -830,7 +869,11 @@ impl App {
             p,
             x,
             y + 255.0,
-            "Power estimates use CPU and GPU activity. The process has no individual wattmeter.",
+            if grouped {
+                "CPU shows the share of this Mac. The graph shows the equivalent number of cores."
+            } else {
+                "Power estimates use CPU and GPU activity. The process has no individual wattmeter."
+            },
             sans(13.0),
             MUTED,
         );
@@ -839,8 +882,11 @@ impl App {
         } else {
             "Network combines incoming and outgoing traffic on external links."
         };
-        left(p, x, y + 277.0, network, sans(13.0), MUTED);
-        if row.count == 1
+        if y + 287. < r.bottom() - 50. {
+            left(p, x, y + 277.0, network, sans(13.0), MUTED);
+        }
+        if y + 314. < r.bottom() - 50.
+            && row.count == 1
             && let Some(note) = self.byte.process_note(row.pid, row.started)
         {
             Glyph::Talk.paint(p, pos2(x + 8., y + 303.), 16., VIOLET);
@@ -937,11 +983,6 @@ pub(super) fn switch(p: &Painter, edge: f32, y: f32, on: bool) {
 
 impl Dashboard<'_> {
     fn detail(&self, ui: &mut Ui, r: Rect, kind: Instrument) {
-        let selected = self
-            .data
-            .adapter(self.selected)
-            .map(|g| (g.luid, g.physical_index))
-            .unwrap_or_default();
         let rail = self.data.power_reading().0;
         let mut temperature_source = None;
         let lines = match kind {
@@ -954,8 +995,8 @@ impl Dashboard<'_> {
                 lines
             }
             Instrument::Gpu => vec![
-                self.trace("GPU load", Metric::Gpu(selected), VIOLET),
-                self.trace("GPU memory", Metric::Vram(selected), BLUE),
+                self.trace("GPU load", Metric::Gpu, VIOLET),
+                self.trace("GPU memory", Metric::Vram, BLUE),
             ],
             Instrument::Memory => vec![
                 self.trace("Physical", Metric::Memory, BLUE),
@@ -1200,7 +1241,7 @@ impl Dashboard<'_> {
         );
     }
     fn gpu_info(&self, ui: &Ui, r: Rect) {
-        let Some(g) = self.data.adapter(self.selected) else {
+        let Some(g) = &self.data.gpu else {
             return;
         };
         let bytes = |v: Option<u64>| v.map_or_else(|| fmt::DASH.into(), fmt::sized);

@@ -10,7 +10,7 @@ use crate::ui::chart::{
 fn title(metric: Metric) -> &'static str {
     match metric {
         Metric::Cpu => "CPU",
-        Metric::Gpu(_) => "GPU",
+        Metric::Gpu => "GPU",
         Metric::Memory => "Memory",
         Metric::Download => "Download",
         Metric::Upload => "Upload",

@@ -40,9 +40,16 @@ impl App {
                 self.toggle_pause();
                 continue;
             }
+            if tag == 7
+                && let Some(tree) = self.modal_tree_mut()
+            {
+                tree.focus_search();
+                continue;
+            }
             self.dialog = None;
             ctx.memory_mut(|m| {
                 m.surrender_focus(table::search_id());
+                super::tree::surrender(m);
                 m.surrender_focus(containers::search_id());
                 m.surrender_focus(byte::input_id());
                 swarm::surrender(m);
@@ -55,6 +62,7 @@ impl App {
                 1..=6 => self.dialog = Some(Dialog::Instrument(Instrument::ALL[tag as usize - 1])),
                 7 => self.focus_filter(),
                 8 => {
+                    self.local_tree = None;
                     self.table.pane = Pane::Processes;
                     self.table.expanded = true;
                 }
@@ -76,6 +84,7 @@ impl App {
                 10 => self.dialog = Some(Dialog::Settings),
                 12 => {
                     self.table.pane = Pane::Processes;
+                    self.local_tree = None;
                     self.table.toggle_grouping();
                 }
                 _ => {}
@@ -107,6 +116,10 @@ mod tests {
         dispatch(8);
         frame(&mut app, 1440.);
         assert!(app.table.pane == Pane::Processes && app.table.expanded);
+        app.local_tree = Some(super::super::tree::Panel::tasks());
+        dispatch(8);
+        frame(&mut app, 1440.);
+        assert!(app.local_tree.is_none() && app.table.expanded);
         dispatch(14);
         frame(&mut app, 1440.);
         assert_eq!(app.dialog, Some(Dialog::Guide));

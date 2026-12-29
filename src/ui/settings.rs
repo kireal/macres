@@ -8,6 +8,11 @@ use eframe::egui::Context;
 
 impl App {
     pub(super) fn set_dashboard(&mut self, combined: bool) {
+        if combined && let Some(panel) = &self.local_tree {
+            self.card_tree = Some(panel.for_scope(true));
+        } else if !combined && let Some(panel) = &self.card_tree {
+            self.local_tree = Some(panel.for_scope(false));
+        }
         if combined {
             self.swarm.enter_combined(self.table.pane);
             self.table.pane = Pane::Swarm;

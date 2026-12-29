@@ -32,7 +32,7 @@ fn refresh(server: &mut Server, allowed: bool) -> Option<ScreenshotCallback> {
     };
     raw.viewports.entry(ViewportId::ROOT).or_default().occluded = Some(true);
     let ctx = server.http.ctx.clone();
-    let _ = ctx.run_ui(raw.clone(), |_| {});
+    ctx.run_ui(raw.clone(), |_| {}).textures_delta.clear();
     let out = ctx.run_logic(&raw, |ctx| {
         for _ in 0..2 {
             server.refresh(ctx, allowed, Duration::from_secs(5));

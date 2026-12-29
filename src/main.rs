@@ -1,6 +1,7 @@
 #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
 compile_error!("MacRes requires an Apple silicon Mac.");
 
+mod agent_data;
 mod archive;
 mod config_lock;
 mod containers;

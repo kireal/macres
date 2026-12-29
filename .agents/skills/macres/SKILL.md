@@ -1,6 +1,6 @@
 ---
 name: macres
-description: Use MacRes on this Mac to check Swarm capacity, choose a host, report an agent job, look up who started a process, coordinate reservations or inspect resource history. Also covers MacRes settings, SSH hosts and the viewer.
+description: Use MacRes on this Mac to check Swarm capacity, monitor an agent-reported fleet such as AWS Spot, choose a host, report an agent job, look up who started a process, coordinate reservations or inspect resource history. Also covers MacRes settings, SSH hosts and the viewer.
 ---
 
 # MacRes Swarm
@@ -23,10 +23,34 @@ macres swarm start --host '#2' --process cargo --pid 4178 \
 
 A direct start holds no capacity. Save the returned `job_id` privately as `JOB`.
 
+For **Tasks**, use one unique `--session` for this launch and a distinct `--task` for each assignment. Reuse the same agent, session and task on every participating host. Give the PID and exact executable name on that host. Check `macres swarm --help` for optional hints first. For a known SSH handoff, put the same short `--ssh-link` on the outgoing `ssh` client and the supervised worker. Use a different link for each dispatch. A recognized `--command-hint` like `train.py` for `python3` can describe the operation. Omit uncertain hints. Never invent an SSH connection from matching process names or pass a full command line.
+
 - Only reserve when you can supervise the job and check in during execution. Use `macres swarm reserve --cores 2 --ram-gib 10` with the four ownership flags and `--json` **before** launch. Optionally require historical fit with `--duration 20h`. Use that response’s `selected` and `job_id`. Attach the process once with `macres swarm start "$JOB" --process cargo --pid 4178 --json`.
 - Use short waits for long jobs. Renew with `macres swarm renew "$JOB" --json` every 45 seconds while supervising. A blocking call can outlive the lease. Never leave a detached heartbeat running.
 - On completion, cancellation or launch failure, run `macres swarm finish "$JOB" --json`. Only update your own entry. After an uncertain write, reread the board before retrying.
 - After 120 seconds of silence the hold expires and the entry becomes `unconfirmed`. Verify the actual job before any relaunch. MacRes never starts, stops or enforces limits on processes.
+
+## Monitor a launcher fleet
+
+For a separate group such as an AWS Spot run, verify `macres swarm --help` includes `swarm sync`. Use the launcher's existing, authorized status feed. Publish on the monitoring Mac. Keep the personal SSH host list, job board and placement separate. Fleet monitoring requires no SSH, cloud credentials or new listener.
+
+1. Check `macres swarm list --json`. Choose a unique lowercase name for this run, with digits or hyphens as needed. Use one publisher per name. Reuse it only for that run. MacRes holds eight fleets of up to 32 workers. If full, report the limit and preserve other runs.
+2. Send the complete roster as JSON on stdin. Replace these example times with the launcher's actual observation times in Unix milliseconds. Use the instance ID as `id` and give a replacement a new ID. Keep labels short and free of sensitive data.
+
+```json
+{"schema_version":1,"observed_ms":1700000000000,"workers":[
+  {"id":"i-example-01","state":"running","progress_pct":42,"cpus":4,"cpu_pct":75},
+  {"id":"i-example-02","state":"pending"}
+]}
+```
+
+3. Preview `macres swarm sync spot-training --dry-run --json < snapshot.json`. Check `added`, `removed` and `would_change`. Apply the same input without `--dry-run`. Verify `macres swarm show spot-training --json` and direct the user to **Swarm → Fleets**.
+4. Publish on successful polls. Skip incomplete or failed polls. Omitted workers disappear. Only send an empty roster for a confirmed empty fleet. An identical retry is safe. On exit 3, check `reason`. Retry `busy`, reread on `conflict` and stop on a `storage` error.
+5. When monitoring is no longer needed, stop publishing and use `macres swarm forget spot-training --dry-run` before forgetting the local report. This leaves the instances alone.
+
+For **Fleets → Tasks**, each worker can include supervised `processes` with `pid`, `ppid`, `start_ticks` and executable `name`. Include measured `cpu_pct` as a percentage of the entire worker and `memory_bytes` when known. Keep `agent` and `session` to 48 characters without `/`, `\` or `|`, so turn a branch name like `feature/build-47` into `feature-build-47`. Add `"launcher":{"agent":"Claude","session":"build-47"}` and `"task":"Compile workspace"` on matching branches to join an assignment. Use `ssh_link` and `command_hint` as above. Keep the complete snapshot under 64 KiB with at most 256 processes per worker. Use the full roster in the dry run and leave out optional fields the installed CLI cannot accept.
+
+Use `pending`, `running`, `done` (job completed), `failed`, `interrupted`, `terminated` (instance ended) or `unknown`. Include worker `observed_ms` for older rows. Omit unknown or outdated metrics. Memory needs both `used_ram_bytes` and `total_ram_bytes` for utilization. Never refresh a cached reading by changing its timestamp. Choose `ttl_seconds` longer than the reporting interval (default 300). Check `fresh`, `fresh_running` and `contributors`. Stale or missing reports do not prove termination. Use `--private` to hide identities in output.
 
 ## Choose a destination
 

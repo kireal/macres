@@ -143,6 +143,7 @@ pub struct ProcessSample {
     pub name: String,
     /// Owning app, when known. The executable name stays available separately.
     pub application: Option<std::sync::Arc<str>>,
+    pub system_service: bool,
     /// CPU and I/O deltas belong to the same process instance. New or
     /// recycled PIDs have instantaneous memory information but no rate yet.
     pub rates_valid: bool,

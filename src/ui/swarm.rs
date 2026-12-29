@@ -8,6 +8,7 @@ mod list;
 mod overview;
 #[cfg(test)]
 mod tests;
+mod trees;
 
 use super::{Pane, chart, format as fmt, glyph::Glyph, style::*};
 use crate::{
@@ -29,6 +30,8 @@ pub(super) enum Action {
     Manage,
     Report,
     Agents,
+    Fleets,
+    Trees,
     Inspect(usize),
     Pane(Pane),
 }
@@ -54,7 +57,14 @@ pub(super) fn surrender(m: &mut Memory) {
     }
 }
 
-fn pill(ui: &Ui, r: Rect, label: &str, glyph: Glyph, color: Color32, hint: &str) -> bool {
+pub(super) fn pill(
+    ui: &Ui,
+    r: Rect,
+    label: &str,
+    glyph: Glyph,
+    color: Color32,
+    hint: &str,
+) -> bool {
     let res = click(ui, r, ("swarm-action", label));
     let hot = res.has_focus() || res.hovered();
     let p = ui.painter();
@@ -68,15 +78,13 @@ fn pill(ui: &Ui, r: Rect, label: &str, glyph: Glyph, color: Color32, hint: &str)
             RAISED
         },
     );
-    glyph.paint(p, pos2(r.left() + 18., r.center().y), 17., color);
-    left(
-        p,
-        r.left() + 34.,
-        r.center().y,
-        label,
-        sans(13.),
-        if hot { BRIGHT } else { INK },
-    );
+    let fg = if hot { BRIGHT } else { INK };
+    if r.width() < 80. {
+        center(p, r.center().x, r.center().y, label, sans(13.), fg);
+    } else {
+        glyph.paint(p, pos2(r.left() + 18., r.center().y), 17., color);
+        left(p, r.left() + 34., r.center().y, label, sans(13.), fg);
+    }
     res.on_hover_text(hint).clicked()
 }
 
@@ -292,6 +300,7 @@ pub(super) struct View {
     column: list::Column,
     descending: bool,
     active: bool,
+    trees_enabled: bool,
     paused: bool,
     visible: bool,
     enabled: bool,
@@ -344,6 +353,7 @@ impl View {
             column: list::Column::default(),
             descending: false,
             active: false,
+            trees_enabled: false,
             paused: false,
             visible: false,
             enabled: false,

@@ -1,11 +1,13 @@
 //! Agent claims are separate from the telemetry database. Hold the History
 //! directory lock across placement and commit, never the recorder's lock.
-use crate::config_lock::ConfigLock;
+use crate::{
+    agent_data::{self, private, valid_label},
+    config_lock::ConfigLock,
+};
 use serde::{Deserialize, Serialize};
 use std::{
-    fs::{self, File},
-    io::{ErrorKind, Read, Write},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    fs::File,
+    io::{ErrorKind, Read},
     path::{Path, PathBuf},
 };
 
@@ -27,14 +29,6 @@ pub(super) struct Job {
     pub why: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_minutes: Option<usize>,
-}
-
-pub(super) fn valid_label(s: &str) -> bool {
-    !s.trim().is_empty()
-        && s.chars().count() <= 120
-        && !s.chars().any(|c| {
-            c.is_control() || matches!(c, '\u{061c}' | '\u{200b}' | '\u{200e}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
-        })
 }
 
 // macOS monotonic time spans sleep. A clock change must never extend the TTL.
@@ -85,6 +79,10 @@ pub(super) struct Lease {
     pub(super) job: Job,
     pub(super) process: Option<String>,
     pub(super) pid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) command_hint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) ssh_link: Option<String>,
     pub(super) created_ms: i64,
     pub(super) started_ms: Option<i64>,
     pub(super) updated_ms: i64,
@@ -137,6 +135,17 @@ impl Lease {
                 .iter()
                 .all(|s| valid_label(s))
             && self.process.as_deref().is_none_or(valid_label)
+            && self
+                .ssh_link
+                .as_deref()
+                .is_none_or(|token| self.pid.is_some() && crate::process::tree::valid_link(token))
+            && self.command_hint.as_deref().is_none_or(|token| {
+                self.pid.is_some()
+                    && self
+                        .process
+                        .as_deref()
+                        .is_some_and(|name| crate::process::activity::valid_command(name, token))
+            })
             && self.started_ms.is_some() == self.process.is_some()
             && self.pid.is_none_or(|p| p > 0 && self.process.is_some())
             && (0..=self.updated_ms).contains(&self.created_ms)
@@ -158,36 +167,11 @@ fn random_id() -> Result<String> {
     Ok(format!("{:032x}", u128::from_be_bytes(bytes)))
 }
 
-fn private(meta: &fs::Metadata) -> bool {
-    // SAFETY: geteuid takes no arguments and returns a scalar.
-    meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o077 == 0
-}
-
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Saved<T> {
     version: u8,
     entries: Vec<([u8; 32], i64, T)>,
-}
-
-fn read(path: &Path) -> Result<Option<Vec<u8>>> {
-    let file = match File::options()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-    {
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-        other => other.map_err(|_| INVALID)?,
-    };
-    let meta = file.metadata().map_err(|_| INVALID)?;
-    if !private(&meta) || !meta.is_file() || meta.nlink() != 1 || meta.len() > BYTES as u64 {
-        return Err(INVALID);
-    }
-    let mut bytes = Vec::new();
-    file.take(BYTES as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| INVALID)?;
-    Ok(Some(bytes))
 }
 
 fn decode(bytes: &[u8], now: i64, current: i64, current_boot: Option<&str>) -> Result<Vec<Lease>> {
@@ -251,6 +235,22 @@ impl Holds {
     }
 }
 
+pub(super) struct Started<'a> {
+    pub name: &'a str,
+    pub pid: Option<u32>,
+    pub command_hint: Option<&'a str>,
+    pub ssh_link: Option<&'a str>,
+}
+
+impl Started<'_> {
+    fn attach(self, entry: &mut Lease) {
+        entry.process = Some(self.name.to_owned());
+        entry.pid = self.pid;
+        entry.command_hint = self.command_hint.map(str::to_owned);
+        entry.ssh_link = self.ssh_link.map(str::to_owned);
+    }
+}
+
 pub(super) struct Book {
     lock: Option<ConfigLock>,
     path: PathBuf,
@@ -296,7 +296,7 @@ impl Book {
             .map_err(|_| "Cannot lock the agent board. Retry.")?;
         // Use the time after acquiring the lock. Waiting cannot renew a
         // claim that expired in the meantime.
-        let bytes = read(&path)?;
+        let bytes = agent_data::read(&path, BYTES).map_err(|_| INVALID)?;
         let (now_ms, tick) = clock()?;
         if !(0..=i64::MAX - TTL).contains(&now_ms) {
             return Err(INVALID);
@@ -373,14 +373,12 @@ impl Book {
         key: [u8; 32],
         host_id: i64,
         job: Job,
-        process: &str,
-        pid: Option<u32>,
+        process: Started<'_>,
     ) -> Result<Lease> {
         let mut entry = self.new_entry(key, host_id, [0.; 3], job)?;
         entry.started_ms = Some(self.now);
         entry.start_tick = Some(self.tick);
-        entry.process = Some(process.to_owned());
-        entry.pid = pid;
+        process.attach(&mut entry);
         self.save(entry)
     }
 
@@ -407,15 +405,12 @@ impl Book {
             finished_ms: None,
             process: None,
             pid: None,
+            command_hint: None,
+            ssh_link: None,
         })
     }
 
-    pub(super) fn start(
-        &mut self,
-        id: &str,
-        process: &str,
-        pid: Option<u32>,
-    ) -> Result<Option<Lease>> {
+    pub(super) fn start(&mut self, id: &str, process: Started<'_>) -> Result<Option<Lease>> {
         if self
             .entries
             .iter()
@@ -426,8 +421,7 @@ impl Book {
         self.change(id, false, |entry| {
             entry.started_ms = Some(entry.updated_ms);
             entry.start_tick = Some(entry.heartbeat);
-            entry.process = Some(process.to_owned());
-            entry.pid = pid;
+            process.attach(entry);
         })
     }
 
@@ -514,30 +508,7 @@ impl Book {
         if bytes.len() > BYTES {
             return Err(WRITE);
         }
-        // One writer holds the directory lock. Reclaim its fixed staging file
-        // after a crash without scanning or deleting other files in History.
-        let tmp = self.path.with_extension("json.tmp");
-        if let Ok(meta) = tmp.symlink_metadata() {
-            if !private(&meta) || !meta.is_file() || meta.nlink() != 1 {
-                return Err(WRITE);
-            }
-            fs::remove_file(&tmp).map_err(|_| WRITE)?;
-        }
-        let mut file = File::options()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&tmp)
-            .map_err(|_| WRITE)?;
-        if file
-            .write_all(&bytes)
-            .and_then(|_| file.sync_all())
-            .and_then(|_| fs::rename(&tmp, &self.path))
-            .is_err()
-        {
-            let _ = fs::remove_file(tmp);
-            return Err(WRITE);
-        }
+        agent_data::replace(&self.path, &bytes).map_err(|_| WRITE)?;
         self.entries = next;
         Ok(())
     }
@@ -546,7 +517,10 @@ impl Book {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt, symlink};
+    use std::{
+        fs,
+        os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt, symlink},
+    };
 
     const NOW: i64 = 200 * DAY;
     const KEY: [u8; 32] = [42; 32];
@@ -569,6 +543,15 @@ mod tests {
             fs::remove_dir_all(self.0.parent().unwrap()).unwrap();
         }
     }
+    fn started<'a>(name: &'a str, pid: Option<u32>, command_hint: Option<&'a str>) -> Started<'a> {
+        Started {
+            name,
+            pid,
+            command_hint,
+            ssh_link: None,
+        }
+    }
+
     fn job() -> Job {
         Job {
             agent: "Agent A".into(),
@@ -577,6 +560,39 @@ mod tests {
             why: "Verify rows".into(),
             duration_minutes: None,
         }
+    }
+
+    #[test]
+    fn tree_declarations_require_an_active_process_with_a_pid() {
+        use super::super::jobs::active_launchers;
+        let f = Fixture::new();
+        let id = f.open(0).reserve(KEY, 1, NEED, FREE, job()).unwrap().id;
+        f.open(0)
+            .record(KEY, 1, job(), started("worker", None, None))
+            .unwrap();
+        assert!(active_launchers(&f.open(0)).is_empty());
+        let mut b = f.open(1);
+        assert!(
+            b.start(&id, started("python3", Some(1122), Some("bad.py")))
+                .is_err()
+        );
+        b.start(&id, started("python3", Some(1122), Some("load_data.py")))
+            .unwrap()
+            .unwrap();
+        drop(b);
+        let live = active_launchers(&f.open(2));
+        assert_eq!(live.len(), 1);
+        assert_eq!(live[0].launcher.session, "Session B");
+        assert_eq!(live[0].host, KEY);
+        assert_eq!(live[0].pid, 1122);
+        assert_eq!(live[0].command_hint.as_deref(), Some("load_data.py"));
+        f.open(3).finish(&id).unwrap().unwrap();
+        assert!(active_launchers(&f.open(4)).is_empty());
+        f.open(5)
+            .record(KEY, 1, job(), started("ssh", Some(55), None))
+            .unwrap();
+        assert_eq!(active_launchers(&f.open(6)).len(), 1);
+        assert!(active_launchers(&f.open(5 + TTL)).is_empty());
     }
 
     #[test]
@@ -609,11 +625,16 @@ mod tests {
         let id = f.open(0).reserve(KEY, 1, NEED, FREE, job()).unwrap().id;
         let run = f
             .open(1_000)
-            .start(&id, "cargo", Some(123))
+            .start(&id, started("cargo", Some(123), None))
             .unwrap()
             .unwrap();
         assert_eq!(run.started_ms, Some(NOW + 1_000));
-        assert!(f.open(1_001).start(&id, "other", None).unwrap().is_none());
+        assert!(
+            f.open(1_001)
+                .start(&id, started("other", None, None))
+                .unwrap()
+                .is_none()
+        );
         let live = f.open(45_000).renew(&id).unwrap().unwrap();
         assert_eq!(
             (live.pid, live.process.as_deref()),
@@ -624,10 +645,17 @@ mod tests {
         let mut stale = f.open(45_000 + TTL);
         assert_eq!(stale.holds(&KEY).total, [0.; 3]);
         assert!(stale.renew(&id).unwrap().is_none());
-        assert!(stale.start(&id, "cargo", None).unwrap().is_none());
+        assert!(
+            stale
+                .start(&id, started("cargo", None, None))
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(stale.list().len(), 1);
         assert!(stale.list()[0].finished_ms.is_none());
-        let tracked = stale.record(KEY, 1, job(), "python", None).unwrap();
+        let tracked = stale
+            .record(KEY, 1, job(), started("python", None, None))
+            .unwrap();
         assert_eq!(tracked.started_ms, Some(tracked.created_ms));
         assert_eq!(stale.holds(&KEY).total, [0.; 3]);
         let done = stale.finish(&tracked.id).unwrap().unwrap();
@@ -655,7 +683,10 @@ mod tests {
         let f = Fixture::new();
         let need = [4., 8., 10.];
         let id = f.open(0).reserve(KEY, 1, need, FREE, job()).unwrap().id;
-        f.open(1000).start(&id, "cargo", None).unwrap().unwrap();
+        f.open(1000)
+            .start(&id, started("cargo", None, None))
+            .unwrap()
+            .unwrap();
         let pending = f.open(30_999).holds(&KEY);
         assert_eq!(pending.pending, need);
         assert_eq!(pending.available(0, 8., Some(8.)), 4.);
@@ -680,7 +711,9 @@ mod tests {
             .open(0)
             .reserve(KEY, 1, [1., 32., 60.], [Some(34.), Some(70.)], job())
             .unwrap();
-        f.open(1).start(&first.id, "model", None).unwrap();
+        f.open(1)
+            .start(&first.id, started("model", None, None))
+            .unwrap();
         let mut late = f.open(31_000);
         let usage = late.holds(&KEY);
         assert_eq!(usage.available(1, 30., Some(64.)), 2.);
@@ -761,14 +794,14 @@ mod tests {
             );
         }
         assert!(b.reserve(KEY, 1, [f64::NAN; 3], FREE, job()).is_err());
-        assert!(b.record(KEY, 1, job(), "", None).is_err());
+        assert!(b.record(KEY, 1, job(), started("", None, None)).is_err());
         assert!(!path.exists());
         fs::create_dir(&path).unwrap();
         assert!(b.reserve(KEY, 1, NEED, FREE, job()).is_err());
         assert!(b.list().is_empty());
         fs::remove_dir(&path).unwrap();
         let lease = b.reserve(KEY, 1, NEED, FREE, job()).unwrap();
-        assert!(b.start(&lease.id, "cargo", Some(0)).is_err());
+        assert!(b.start(&lease.id, started("cargo", Some(0), None)).is_err());
         assert!(b.list()[0].started_ms.is_none());
         drop(b);
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();

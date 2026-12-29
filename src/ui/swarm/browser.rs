@@ -103,18 +103,14 @@ impl App {
             .duration_since(UNIX_EPOCH)
             .ok()?
             .as_millis() as u64;
-        let graph = |h: &History| h.viewer_plot(None, instant, wall);
+        let graph = |h: &History| h.viewer_plot(instant, wall);
         let view = &self.swarm;
-        let gpu = self
-            .sample
-            .adapter(self.selected_adapter)
-            .map(|g| (g.luid, g.physical_index));
         let mut local = Machine::new(
             "This Mac".into(),
             label(&view.chip),
             state,
             view.local_data(state),
-            self.history.viewer_plot(gpu, instant, wall),
+            self.history.viewer_plot(instant, wall),
         );
         if !self.private && !self.schedule.paused && local.live {
             if !self.table.stale {

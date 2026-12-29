@@ -1,6 +1,6 @@
 # Swarm reports and agent coordination
 
-Open **Swarm → Report** or press **⌘R** to answer three questions about a saved interval. How much capacity did the machines use? When did the load change? Which applications were sampled at that time?
+Open **Swarm → Report** or press **⌘R**. Choose [**Tasks now**](#report-on-tasks) to see what is using your machines right now. **History** shows when the load changed, how much capacity the machines used and which applications were sampled at the time.
 
 ![Pixel-art Swarm Report with four aligned tracks, measured gaps, a shared cursor, CPU jump and disk peak](SwarmReport.png)
 
@@ -19,7 +19,31 @@ Coverage beside each host follows the selected metric. Dim bars have partial cov
 
 The first time you open an empty report, check **Settings → History**. **Load only** is enough for capacity and event charts. **Load + processes** also retains sampled CPU leaders. New settings only affect future collection. Closing Report drops its copy of the data.
 
+## Report on tasks
+
+Choose **Swarm → Report → Tasks now** or click **Task report** in Byte. Select **Personal Swarm** for the combined cost or a machine for its contribution alone. From **This Mac**, press **⌘R** and choose **Tasks now** for a local report.
+
+![A task report showing how two machines share one Claude task](TaskReport.png)
+
+In this example, Claude’s **Load training data** uses **16.93 CPU cores** and **24.72 GiB** across two machines. Click the task to see its [resource history](Guide.md#graph-a-group) and the split. Click **GPU worker** to isolate its 16.78 cores. Select **This Mac** on the left to see the local 0.15 cores and the other tasks running here. Choose **Personal Swarm** to restore the combined view.
+
+The **Python job** row combines ten similar commands under Claude on the Build Mac. Their combined cost is 6.12 cores. These inferred groups can include independent commands. Reported sessions stay separate.
+
+- Click **CPU cores** or **RAM** to rank tasks. Sorting keeps the selected task and its graph open. Long lists show the top five and combine the rest under **Other**. Click **Show all** to see them.
+- Choose **Freeze** to hold the same readings while switching between machines. **Resume** returns to live readings.
+- **Copy text** includes the local timestamp and every task in the selected scope, including collapsed rows. The combined report includes each machine’s share. Exports include task, agent and session labels and omit process IDs and command lines.
+
+**Usage** includes ordinary apps and whole runs. The **Tasks** table also shows shared overhead and unassigned agent activity. Byte and the task report count only work assigned to tasks. The report lists excluded overhead separately. Only machines with current readings contribute. A `~` marks partial readings, and shared memory can count more than once.
+
+Task grouping uses the live process trees and agent declarations. The graphs keep up to five minutes of recent readings in memory. **History** saves measurements and optional sampled app names without task identities. Freeze or copy a task report while the work is running.
+
 ## Ask Byte
+
+Open **Usage**, **Tasks** or **More → Process trees** on the Swarm dashboard and press **⌘B**. Try **Task CPU**, **Task RAM** or **By host**. Click a host to ask which task uses the most of that resource there. On **This Mac**, **By agent** groups the work by launcher. Task questions also work in the narrow Byte window.
+
+![Byte identifying the largest task and showing task totals by machine](TaskByte.png)
+
+Try `Which task uses the most RAM?`, `Claude tasks` or `Task CPU on This Mac`. With the example task visible, ask `Where is Load training data running?` to see which machines share the work. Byte uses the same measurements as the task report. Task analysis runs locally over the existing samplers and pauses browser mirroring.
 
 Switch the top control to **Swarm**, open Byte with **⌘B** and try one of these prompts. Byte uses local rules. Reading the archive or checking capacity does not contact a remote machine.
 
@@ -36,7 +60,7 @@ Switch the top control to **Swarm**, open Byte with **⌘B** and try one of thes
 | `efficiency 7d` | Observed utilization and busy and spare core-hours. |
 | `Where should I run four agents?` | A fresh placement check with 1 logical CPU and 2 GiB per agent. The shortcuts `rust-build`, `python-heavy` and `local-llm` use the CLI profiles. |
 
-Keep the Swarm dashboard visible beside Byte for live process questions. In a narrow window the guide covers the dashboard and live ranking pauses. Widen the window to dock Byte or ask about a saved interval.
+Keep the Swarm dashboard visible beside Byte for questions about the five live process leaders. In a narrow window the guide covers the dashboard and that ranking pauses. Widen the window to dock Byte or ask about a saved interval.
 
 The [CLI](CLI.md#query-history) and the report use the same closed-minute calculations. The eight most frequent saved names are ranked by appearances. Brief or quiet work can be absent. A memory comparison requires positive readings in three distinct minutes in each half on the same host. Multiple sessions in one minute contribute one maximum. A CPU jump needs a rise of at least 20 percentage points above the previous five consecutive minutes in the same session. Each minute needs at least 80% CPU coverage. A disk peak needs positive read or write traffic and 80% disk coverage in the selected minute.
 

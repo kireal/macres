@@ -5,7 +5,7 @@ use super::{
     style::*,
 };
 use crate::{
-    history::{AdapterId, History, Metric, percent},
+    history::{History, Metric, percent},
     telemetry::{Rail, Sample},
 };
 use eframe::egui::*;
@@ -45,7 +45,6 @@ pub struct Dashboard<'a> {
     pub data: &'a Sample,
     pub history: &'a History,
     pub seconds: u64,
-    pub selected: Option<AdapterId>,
     pub tween: f32,
     pub previous_cores: &'a [f32],
 }
@@ -78,7 +77,8 @@ impl Dashboard<'_> {
             Instrument::Cpu => compact_cpu(&h.cpu_name),
             Instrument::Gpu => self
                 .data
-                .adapter(self.selected)
+                .gpu
+                .as_ref()
                 .map_or_else(|| "No adapter".into(), |g| compact_gpu(&g.name)),
             Instrument::Memory => {
                 if h.memory.total > 0 {
@@ -351,7 +351,7 @@ impl Dashboard<'_> {
 
     fn gpu(&self, ui: &Ui, r: Rect) {
         let p = ui.painter();
-        let Some(g) = self.data.adapter(self.selected) else {
+        let Some(g) = &self.data.gpu else {
             center(
                 p,
                 r.center().x,
@@ -394,11 +394,10 @@ impl Dashboard<'_> {
         );
         let start = y + if compact { 20.0 } else { 26.0 };
         let y_mem = r.bottom() - if compact { 23.0 } else { 32.0 };
-        let metric = Metric::Gpu((g.luid, g.physical_index));
         graph(
             ui,
             rect(x, start, r.width(), y_mem - start - 16.0),
-            &[self.trace("GPU", metric, VIOLET)],
+            &[self.trace("GPU", Metric::Gpu, VIOLET)],
             false,
             !compact,
         );
@@ -417,10 +416,7 @@ impl Dashboard<'_> {
         segmented(
             p,
             rect(x, r.bottom() - height, r.width(), height),
-            self.meter(
-                Metric::Vram((g.luid, g.physical_index)),
-                used.and_then(|v| percent(v, total)),
-            ),
+            self.meter(Metric::Vram, used.and_then(|v| percent(v, total))),
             VIOLET,
             8.0,
         );
@@ -519,7 +515,7 @@ impl Dashboard<'_> {
         );
         for (i, (name, w, color)) in [
             ("CPU", self.data.power.cpu_watts, MINT),
-            ("GPU", self.data.board_watts(), VIOLET),
+            ("GPU", self.data.gpu_watts(), VIOLET),
         ]
         .into_iter()
         .enumerate()

@@ -5,6 +5,7 @@ mod patterns;
 mod scene;
 mod spike;
 pub(super) mod swarm;
+mod tasks;
 mod voice;
 use super::{format as fmt, glyph::Glyph, style::*};
 use crate::insights::{Finding, Journal, Pattern, Report, Topic};
@@ -49,6 +50,7 @@ enum Conversation {
     Patterns(Query, Option<ProcessKey>),
     NoProcessMatch,
     Swarm(swarm::Question),
+    Tasks,
 }
 
 // A refreshed list can reorder or change values. Follow a reading by
@@ -71,6 +73,7 @@ pub struct Byte {
     show_patterns: bool,
     containers: Option<containers::Summary>,
     swarm: Option<swarm::State>,
+    tasks: tasks::Tasks,
     scene: scene::Scene,
     draft: String,
     last: Option<Instant>,
@@ -111,6 +114,7 @@ impl Byte {
             show_patterns: false,
             containers: None,
             swarm: None,
+            tasks: tasks::Tasks::default(),
             scene: scene::Scene::new(ctx),
             draft: String::new(),
             last: None,
@@ -213,6 +217,11 @@ impl Byte {
 
     fn speak(&mut self, choice: Conversation) {
         self.talk = choice;
+        if choice == Conversation::Tasks {
+            self.speech = self.task_answer();
+            return;
+        }
+        self.tasks.forget_readings();
         if let Some(state) = &self.swarm {
             self.speech = match choice {
                 Conversation::Swarm(q) => state.answer(q),
@@ -221,7 +230,7 @@ impl Byte {
             return;
         }
         self.speech = match choice {
-            Conversation::Swarm(_) => voice::answer(Ask::Recap, &self.report, None),
+            Conversation::Tasks | Conversation::Swarm(_) => voice::answer(Ask::Recap, &self.report, None),
             Conversation::Auto => match CHATTER[self.next % CHATTER.len()] {
                 Some(ask) => voice::answer(ask, &self.report, None),
                 None => patterns::answer(Query::Patterns, self.process_report(), self.next / 5),
@@ -353,6 +362,11 @@ impl Byte {
         if self.draft.trim().is_empty() {
             return;
         }
+        if self.task_request() {
+            let q = std::mem::take(&mut self.draft);
+            self.ask_task(q);
+            return;
+        }
         if self.swarm.is_some() {
             self.ask_swarm();
             return;
@@ -408,7 +422,13 @@ impl Byte {
             &p,
             title.right() + 11.,
             y + 1.,
-            heading.as_deref().unwrap_or(if self.archive_visible() {
+            heading.as_deref().unwrap_or(if self.wants_tasks() {
+                if self.swarm.is_some() {
+                    "Tasks · Swarm"
+                } else {
+                    "Tasks · This Mac"
+                }
+            } else if self.archive_visible() {
                 "Private · Swarm"
             } else if self.swarm.is_some() {
                 "Swarm guide"
@@ -445,13 +465,16 @@ impl Byte {
         {
             self.cycle();
         }
-        // Leave five live readings in reach, then give longer Swarm answers more room.
-        let bubble_h = if self.swarm.is_some() {
-            (r.height() * 0.18).round().clamp(92., 148.)
+        // Keep input, send and prompts fixed when an answer changes topic.
+        // Keep at least one complete highlight below the summary in a
+        // wide, short window, including a dock with the wider portrait.
+        let short = r.height() < 555.;
+        let bubble_h = if short {
+            54.
         } else if tight {
             70.
         } else {
-            85.
+            (r.height() * 0.16).round().min(136.)
         };
         let bubble = rect(x, scene.bottom() + 10., w, bubble_h);
         let next = click(ui, bubble, "next-tip");
@@ -555,42 +578,42 @@ impl Byte {
         self.question(ui, &p, input);
 
         let mut y = input.bottom() + if tight { 5. } else { 8. };
-        if self.swarm.is_some() {
-            self.swarm_details(
-                ui,
-                &p,
-                Rect::from_min_max(pos2(x, y), pos2(right_edge, r.bottom() - 12.)),
-                tight,
-                paused,
-            );
+        let h = if tight { 23. } else { 27. };
+        let cell = (w + 5.) / 3.;
+        let prompts = if self.swarm.is_some() {
+            use swarm::Question;
+            [
+                ("Recap", Conversation::Swarm(Question::Recap)),
+                ("Changes", Conversation::Swarm(Question::Change)),
+                ("Hosts", Conversation::Swarm(Question::Coverage)),
+            ]
+        } else {
+            [
+                ("Recap", Conversation::Question(Ask::Recap)),
+                ("I/O bursts", Conversation::Question(Ask::Spikes)),
+                ("Top apps", Conversation::Question(Ask::Apps)),
+            ]
+        };
+        for (i, (label, topic)) in prompts.into_iter().enumerate() {
+            let r = rect(x + i as f32 * cell, y, cell - 5., h);
+            if prompt(ui, &p, r, label, self.talk == topic) {
+                self.show_patterns = false;
+                self.reset_scroll = true;
+                self.speak(topic);
+            }
+        }
+        y += h + 5.;
+        self.task_prompts(ui, &p, rect(x, y, w, h));
+        y += h + 5.;
+        let details = Rect::from_min_max(pos2(x, y), pos2(right_edge, r.bottom() - 12.));
+        if self.wants_tasks() {
+            self.task_details(ui, &p, details, tight);
             return hide;
         }
-        {
-            let cell_width = (w + 5.) / 3.;
-            for (i, (ask, label)) in [
-                (Ask::Recap, "Recap"),
-                (Ask::Spikes, "I/O bursts"),
-                (Ask::Apps, "Top apps"),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let cell = rect(x + i as f32 * cell_width, y, cell_width - 5., 23.);
-                if prompt(
-                    ui,
-                    &p,
-                    cell,
-                    label,
-                    self.talk == Conversation::Question(ask),
-                ) {
-                    self.show_patterns = false;
-                    self.reset_scroll = true;
-                    self.speak(Conversation::Question(ask));
-                }
-            }
-            y += 30.;
+        if self.swarm.is_some() {
+            self.swarm_details(ui, &p, details, tight, paused);
+            return hide;
         }
-        y += if tight { 2. } else { 4. };
         let part = (w + 5.) / 3.;
         for (i, seconds) in WINDOWS.into_iter().enumerate() {
             let cell = rect(
@@ -711,7 +734,14 @@ impl Byte {
             );
             top + 25.
         } else {
-            let totals = rect(x, top, w, if tight { 84. } else { 108. });
+            let h = if short {
+                76.
+            } else if tight {
+                84.
+            } else {
+                108.
+            };
+            let totals = rect(x, top, w, h);
             self.totals(ui, &p, totals);
             totals.bottom() + if tight { 3. } else { 7. }
         };
@@ -728,11 +758,14 @@ impl Byte {
         let focus = ui.memory(|m| m.has_focus(input_id()));
         field(p, r, if focus { VIOLET } else { EDGE }, INSET);
         let submit = r.with_min_x(r.right() - 33.);
+        let task_hint = self.tasks.context || self.wants_tasks();
         let input = TextEdit::singleline(&mut self.draft)
             .id(input_id())
             .char_limit(120)
             .hint_text(
-                RichText::new(if self.swarm.is_some() {
+                RichText::new(if task_hint {
+                    "Ask about a task or host…"
+                } else if self.swarm.is_some() {
                     "Ask Byte about Swarm…"
                 } else {
                     "Ask Byte about this Mac…"
@@ -754,10 +787,12 @@ impl Byte {
         if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
             self.draft.clear();
         }
-        response.on_hover_text(if self.swarm.is_some() {
-            "Live · CPU for Python now, headroom, RAM. History · recap 30m, disk peak, efficiency 7d. Agents · who started Python, agent board, where to run 4 agents. Swarm questions and private answers pause viewer sharing."
+        response.on_hover_text(if self.tasks.context || self.wants_tasks() {
+            "Try “Which task uses the most RAM?”, “Where is Build running?” or “Task CPU on This Mac”. Task answers use current readings only."
+        } else if self.swarm.is_some() {
+            "Live · Task CPU, task RAM, CPU for Python now, headroom, RAM. History · recap 30m, disk peak, efficiency 7d. Agents · who started Python, agent board, where to run 4 agents. Swarm questions and private answers pause viewer sharing."
         } else {
-            "Try “which apps are growing?”, “CPU bursts”, “patterns 30m”, an app name or a PID. Questions stay on this Mac."
+            "Try “task CPU”, “task RAM”, “which apps are growing?”, “CPU bursts”, “patterns 30m”, an app name or a PID. Questions stay on this Mac."
         });
         let send = click(ui, submit, "ask-byte");
         let color = if send.hovered() || !self.draft.is_empty() {
@@ -804,7 +839,7 @@ impl Byte {
                 (format!("CPU {}", avg(t.cpu)), format!("GPU {}", avg(t.gpu))),
                 Topic::Cpu,
                 Ask::Load,
-                "Time-weighted averages. GPU refers to the primary adapter.",
+                "Time-weighted averages.",
             ),
             (
                 Glyph::Network,

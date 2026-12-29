@@ -1,13 +1,15 @@
 # Swarm collector protocol
 
-MacRes 0.4 uses the same request and response format for [macOS](../native/swarm.c), [Linux](../src/swarm/collect-linux.awk) and [Windows via WSL](../src/swarm/collect-windows.ps1). [The receiver](../src/swarm/ssh.rs) starts a collector on an explicitly selected SSH destination. Windows uses the [WSL launcher](../src/swarm/dispatch-wsl.sh) only when **Windows via WSL** was selected. It reports Windows host counters.
+MacRes uses the same request and response format for [macOS](../native/swarm.c), [Linux](../src/swarm/collect-linux.awk) and [Windows via WSL](../src/swarm/collect-windows.ps1). [The receiver](../src/swarm/ssh.rs) starts a collector on an explicitly selected SSH destination. Windows uses the [WSL launcher](../src/swarm/dispatch-wsl.sh) only when **Windows via WSL** was selected. It reports Windows host counters.
 
 These frames are private to an established SSH channel. They carry no authentication or encryption of their own. Do not expose the parser on an open port or broadcast these lines. There is no UDP service, discovery protocol, automatic pairing or dependency on a running WinRes.
+
+Agent-reported fleets use a separate [local JSON snapshot](CLI.md#monitor-a-fleet). They do not run this collector or open a network listener.
 
 ## Lifecycle
 
 1. The receiver starts one non-interactive OpenSSH child with host-key checking enabled. It passes a fixed command and supplies the destination separately. The command encodes newlines, single quotes, history expansion and backslashes as octal escapes so different login shells deliver the same collector to `/bin/sh`. Existing trusted local SSH configuration still applies. The [Mac and Linux dispatcher](../src/swarm/dispatch.sh) chooses a sampler by OS. On macOS it checks the transferred file’s SHA-256 and ad hoc signature before running it in an owner-only temporary directory. It removes the file on exit or a handled termination signal. A forced shutdown can interrupt cleanup.
-2. Send one baseline line on stdout with sequence 0 and optional processor model. Use ASCII, a period as the decimal separator, no terminal controls and LF termination. The receiver caps each line at 1,024 bytes before LF. Put diagnostics on stderr. A bounded preamble is tolerated for login banners.
+2. Send one baseline line on stdout with sequence 0 and optional processor model. Use ASCII, a period as the decimal separator, no terminal controls and LF termination. The receiver caps ordinary lines at 1,024 bytes before LF. The only exception is a requested [tree extension](#on-demand-process-tree). Put diagnostics on stderr. A bounded preamble is tolerated for login banners.
 3. Wait for **one byte** on stdin. There is no newline. Return exactly one frame, flush it and wait again. The app normally requests one reading every 0.5, 1, 2 or 5 seconds. It permits only one outstanding request per host.
 4. Stop on EOF, an unknown request or 15 seconds without a request. Leave no daemon. The app closes its connection when monitoring stops. The receiver allows 45 seconds for startup and 11 seconds for an outstanding sample. A reply delayed by two seconds or more breaks continuity. Three consecutive interrupted readings can end a slow session.
 
@@ -16,6 +18,7 @@ These frames are private to an established SSH channel. They carry no authentica
 | `s` | Send host measurements only. Do no process scan. |
 | `t` | Send measurements and, if available, a current CPU ranking. An intervening summary can discard the process baseline. |
 | `h` | Request the ranking and keep the numeric process baseline across intervening summaries for sparse scans. Expire old baselines after about 12 seconds. |
+| `p` | Send measurements, a ranking if available and a bounded process tree. Retain the numeric baseline as for `h`. |
 
 A ranking request can return no leaders while establishing its first baseline or when process information is unavailable. A sender never writes history on the remote machine. The receiver decides whether to display the ranking, record it locally, both or neither.
 
@@ -38,6 +41,14 @@ KIND SEQ SECONDS IDLE USED TOTAL DOWN UP READ WRITE CAPACITY SPACE
 | `SPACE` | `F` followed by available and total system-volume bytes separated by a comma, e.g. `F30000000000,500000000000`. Use `-` if unavailable. |
 
 Append `~MODEL` only to the baseline. Use at most 96 printable ASCII bytes without `~` or `|`. A ranking reply may append up to five `|PID,CPU,RSS,NAME` fields after `SPACE`. No space precedes a suffix. Sort by descending CPU. Keep PIDs distinct and require a matching start stamp before calculating a process delta. CPU is busy percent of the whole measured host, in [0, 100]. RSS is resident memory in bytes. Use a nonempty printable ASCII executable basename up to 63 bytes, without slashes, backslashes, vertical bars, command arguments, paths or environment data.
+
+### On-demand process tree
+
+The desktop requests `p` while viewing an applicable tree or task summary. It uses the same SSH channel, sampler and ranking scan. Skipped scans at fast chart rates use `s` and retain the previous tree. A new tree scan is due after roughly two seconds or at the next slower sampling interval. Closing the view stops these requests. The normal recording preference continues to control sampled leader history.
+
+Only a `p` response may append `|P1` or `|P1+` after the optional ranking. A plus marks partial coverage. The tag can stand alone for an empty sample. Append up to 4,096 records in the form `|PID,PPID,START,CPU,RSS,NAME`. A dash in CPU or RSS means unavailable. Keep the entire line within 590,848 bytes and the ordinary part within 1,024 bytes before LF. A malformed or absent extension makes the tree unavailable without discarding a valid host reading.
+
+PID must be positive and unique in the sample. PPID may be zero. START must be positive, stable over a process lifetime and comparable only within this host. The macOS sampler uses UTC start seconds. Linux uses start ticks from `/proc/PID/stat` and Windows uses the elapsed-time start counter with [Creating Process ID](https://learn.microsoft.com/en-us/previous-versions/aa394323%28v%3Dvs.85%29). CPU and RSS use the ranking units. Names follow the ranking rules. The extension contains no argument vector, environment, agent labels, command hints or connection addresses. No tree goes to the viewer or archive.
 
 ### Example exchange
 
