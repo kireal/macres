@@ -98,10 +98,19 @@ impl Tiles {
     }
 
     fn move_to(&mut self, from: usize, to: usize) {
-        if from < to {
-            self.0[from..=to].rotate_left(1);
-        } else {
-            self.0[to..=from].rotate_right(1);
+        // Reorder only the visible slots. Restoring a hidden tile should
+        // put it back where it was, even after a drag across its position.
+        let mut slot = from;
+        for distance in 1..=from.abs_diff(to) {
+            let next = if from < to {
+                from + distance
+            } else {
+                from - distance
+            };
+            if self.0[next].visible {
+                self.0.swap(slot, next);
+                slot = next;
+            }
         }
     }
 

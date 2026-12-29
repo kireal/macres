@@ -309,9 +309,11 @@
   }
   touch(.6,6,peakY);
   check(pose()==="3" && find("#speech").textContent.includes("CPU burst · 83.0%"),"Dash inspects a measured peak");
+  check(getComputedStyle(find(".cpu .values b")).color==="rgb(255, 144, 127)","Terminal peak readout matches its load band");
   click("#resume");
   touch(.2,0,h=>h/2);
   check(pose()==="1" && find(".cpu .values b").textContent==="10.0%","ordinary Terminal scrub");
+  check(getComputedStyle(find(".cpu .values b")).color==="rgb(131, 229, 178)","Terminal scrub restores the low load color");
   click("#resume");
   show({...terminal,paused:true});
   check(pose()==="4","Dash pauses");

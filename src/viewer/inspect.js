@@ -202,6 +202,8 @@ const inspector = (() => {
     const index={cpu:0,memory:1,disk:2,network:3}[key];
     side.textContent = machine<0 && !cursor && m.live ? data.coverage[index]+"/"+data.coverage[4]+" hosts" : sub[key];
     values[0].textContent=paired?(first===3?"R ":"↓ ")+shown(first):shown(first);
+    values[0].style.color=box && model.paint.load && number(row?.[first])
+      ? MacResCharts.ink(model.paint,first,0,row[first]) : "";
     values[1].textContent=key==="memory"?used:"";
     values[2].textContent=paired?(first===3?"W ":"↑ ")+shown(first+1):"";
     axis[0].textContent="−"+shortTime(range);

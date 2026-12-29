@@ -318,5 +318,5 @@ const MacResCharts = (() => {
     const center=box.base+(box.y(cell.peak,col)-box.base)*box.scale;
     if (Math.abs(py-center)<=2) return cell.age;
   }
-  return {prepare,paint,burstAt,capAt};
+  return {prepare,paint,burstAt,capAt,ink};
 })();

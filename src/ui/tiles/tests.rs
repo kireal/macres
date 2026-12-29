@@ -150,6 +150,41 @@ fn settings_drag_resize_hide_restore_and_reset_at_small_size() {
 }
 
 #[test]
+fn move_controls_skip_hidden_tiles_and_themes_preserve_the_order_and_sizes() {
+    let (ctx, mut app) = fixture();
+    let size = vec2(960., 630.);
+    app.editing_tiles = true;
+    app.tiles = Tiles::parse("network:L,-cpu:M,gpu:S,memory:M,disk:L,-power:S").unwrap();
+    let area = rect(10., 112., 940., 286.);
+    for theme in Skin::ALL {
+        app.dialog = Some(Dialog::Settings);
+        click_label(&ctx, &mut app, size, theme.name());
+        assert_eq!(app.theme, theme);
+        app.dialog = None;
+        let frame = render(&ctx, &mut app, size, vec![]);
+        assert_eq!(labels(&frame).filter(|(s, _)| *s == "Size").count(), 4);
+        assert!(app.editing_tiles);
+        assert_eq!(
+            app.tiles.encode(),
+            "network:L,-cpu:M,gpu:S,memory:M,disk:L,-power:S"
+        );
+        let first = app.tiles.cells(area, 147., 9.)[0].1.center();
+        click_at(&ctx, &mut app, size, first + vec2(86., 19.));
+        assert_eq!(
+            app.tiles.encode(),
+            "gpu:S,-cpu:M,network:L,memory:M,disk:L,-power:S"
+        );
+        render(&ctx, &mut app, size, vec![]);
+        let moved = app.tiles.cells(area, 147., 9.)[1].1.center();
+        click_at(&ctx, &mut app, size, moved + vec2(-86., 19.));
+        assert_eq!(
+            app.tiles.encode(),
+            "network:L,-cpu:M,gpu:S,memory:M,disk:L,-power:S"
+        );
+    }
+}
+
+#[test]
 fn secondary_click_and_empty_layout_both_offer_editing() {
     let (ctx, mut app) = fixture();
     let size = vec2(960., 630.);

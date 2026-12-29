@@ -43,9 +43,18 @@ with tempfile.TemporaryDirectory(prefix="MacRes themes ") as tmp:
     assert not settings.parent.exists()
     assert not (home / "started").exists()
 
+    env["MACRES_BIN"] = str(old)
+    rejected = subprocess.run(
+        ["/bin/sh", helper, "set", "night"], env=env, cwd=home, text=True,
+        capture_output=True, timeout=12, check=False,
+    )
+    assert rejected.returncode == 3 and "0.6.2" in rejected.stderr
+    assert not (home / "started").exists() and not settings.parent.exists()
+
     env["MACRES_BIN"] = str(bundle)
     settings.parent.mkdir(parents=True)
-    settings.write_text("interval_ms=5000\nrecording=off\nbyte=false\n")
+    layout = "tiles=network:L,-cpu:M,gpu:S,memory:M,disk:L,-power:S"
+    settings.write_text(f"{layout}\ninterval_ms=5000\nrecording=off\nbyte=false\n")
     for key, guide in choices.items():
         before = settings.read_bytes()
         run("set", key, "--dry-run")
@@ -56,7 +65,7 @@ with tempfile.TemporaryDirectory(prefix="MacRes themes ") as tmp:
         status = run("status")
         assert status["theme"] == status["saved_theme"] == key
         content = settings.read_text().splitlines()
-        assert {"interval_ms=5000", "recording=off", "byte=false"}.issubset(content)
+        assert {layout, "interval_ms=5000", "recording=off", "byte=false"}.issubset(content)
         previous = settings.stat().st_ino
         assert not run("set", key)["changed"]
         assert settings.stat().st_ino == previous

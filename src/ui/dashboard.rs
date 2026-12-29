@@ -284,17 +284,29 @@ impl Dashboard<'_> {
                 Instrument::Memory => (Metric::Memory, percent(h.memory.used, h.memory.total)),
                 _ => unreachable!(),
             };
-            fit(
-                &p,
-                inner
-                    .with_min_x(header.right() + 5.)
-                    .with_min_y(top - 14.)
-                    .with_max_y(top + 14.),
-                &fmt::percent(value),
-                mono(15.),
-                accent,
-                true,
+            let text = fmt::percent(value);
+            let font = mono(15.);
+            let color = if terminal && matches!(metric, Metric::Cpu | Metric::Gpu) {
+                value.map_or(pal.muted, |pct| pal.load_color(pct))
+            } else {
+                accent
+            };
+            let slot = rect(
+                header.right() + 5.,
+                top - 14.,
+                inner.right() - header.right() - 5.,
+                28.,
             );
+            if terminal {
+                // Break the top border behind the reading, as for the title.
+                let w = p.layout_no_wrap(text.clone(), font.clone(), color).size().x;
+                fill(
+                    &p,
+                    rect(slot.right() - w - 5., top - 9., w + 10., 18.),
+                    pal.base,
+                );
+            }
+            fit(&p, slot, &text, font, color, true);
             graph(
                 ui,
                 body,
@@ -386,14 +398,17 @@ impl Dashboard<'_> {
             } else {
                 data.topology.clone()
             };
-            fit(
-                p,
-                rect(end + 8., mid - 10., edge - end - 8., 22.),
-                &label,
-                sans(13.5),
-                pal.text,
-                true,
-            );
+            // On a resized tile, prefer a complete core count to half a topology.
+            let room = edge - end - 8.;
+            let font = sans(13.5);
+            for text in [label, format!("{count} cores")] {
+                let galley = p.layout_no_wrap(text, font.clone(), pal.text);
+                if galley.size().x <= room {
+                    let at = pos2(edge - galley.size().x, mid + 1. - galley.size().y / 2.);
+                    p.galley(at, galley, pal.text);
+                    break;
+                }
+            }
         }
         // Match the two neighbouring plots. The strip below is a snapshot
         // of the individual cores, separate from the CPU history.
@@ -609,30 +624,30 @@ impl Dashboard<'_> {
         let stacked = row.width() < 385.;
         let size = if stacked { 27. } else { 32. };
         let end = reading(p, row.left(), y, watts, "W", pal.warning, size);
-        let pitch = if stacked { 65. } else { 112. };
-        let split = row.right() - pitch * 2.;
-        let source = self.subtitle(Instrument::Power);
-        let room = split - end - 17.;
+        // Keep the scope legible before allocating room for component watts.
+        // A system total and CPU + GPU are different measurements.
         let font = sans(if stacked { 11.5 } else { 12.5 });
-        let name = if p
-            .layout_no_wrap(source.clone(), font.clone(), pal.muted)
-            .size()
-            .x
-            <= room
-        {
-            &source
+        let label = p.layout_no_wrap(scope.label().into(), font.clone(), pal.muted);
+        let room = row.right() - end - 17.;
+        let limit = (room - label.size().x) / 2.;
+        let stacked = stacked || limit < 112.;
+        let pitch = if stacked { limit.min(65.) } else { 112. };
+        let components = pitch >= 54.;
+        let split = if components {
+            row.right() - pitch * 2.
         } else {
-            scope.label()
+            row.right()
         };
-        fit(
-            p,
-            rect(end + 7., y - 11., room, 22.),
-            name,
-            font,
-            pal.muted,
-            false,
-        );
-        if split >= end + 5. {
+        let source = p.layout_no_wrap(self.subtitle(Instrument::Power), font, pal.muted);
+        let name = if source.size().x <= split - end - 17. {
+            source
+        } else {
+            label
+        };
+        if name.size().x <= split - end - 7. {
+            p.galley(pos2(end + 7., y - name.size().y / 2.), name, pal.muted);
+        }
+        if components {
             for (i, (name, w, color)) in [
                 ("CPU", self.data.power.cpu_watts, pal.accent),
                 ("GPU", self.data.gpu_watts(), pal.secondary),
