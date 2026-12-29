@@ -16,7 +16,7 @@ brew install --cask kireal/tap/macres
 
 Requires an M-series Mac with macOS 13 or later. Tested on an M4 running macOS 15.8.3. The app is ad hoc signed and has no Apple notarization. [Check your download](docs/Guide.md#check-your-download) or [upgrade with Homebrew](docs/Guide.md#homebrew).
 
-This page follows `main`. **Swarm Report, Replay, the agent board and historical job placement require MacRes 0.5.0 or later.** Check the [latest release](https://github.com/kireal/macres/releases/latest) for the version in the download. In Finder, select MacRes and press `⌘I` to check your installed version.
+This page follows `main`. **Process trees, Usage, Tasks and Fleets require MacRes 0.6.0 or later.** Check the [latest release](https://github.com/kireal/macres/releases/latest) for the version in the download. In Finder, select MacRes and press `⌘I` to check your installed version.
 
 ![MacRes dashboard with six live charts, a sortable process list and Byte explaining a rise in one app’s memory use](docs/MacRes.png)
 

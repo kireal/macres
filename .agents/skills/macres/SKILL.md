@@ -5,7 +5,7 @@ description: Use MacRes on this Mac to check Swarm capacity, monitor an agent-re
 
 # MacRes Swarm
 
-Use the monitoring Mac’s user profile for all agents coordinating a job. Check `macres --version` and `macres swarm --help`. For the board use 0.5.0 or later with both `swarm board` and `swarm start`. If PATH points to an older version, check `/opt/homebrew/bin/macres`, `/Applications/MacRes.app/Contents/MacOS/MacRes` or the corresponding path under `~/Applications`. Use the same verified executable throughout. If unavailable, report that and leave the data files alone.
+Use the monitoring Mac’s user profile for all agents coordinating a job. Check `macres --version` and `macres swarm --help`. For the board use 0.5.0 or later with both `swarm board` and `swarm start`. Fleet commands, `--command-hint` and `--ssh-link` require 0.6.0 or later. If PATH points to an older version, check `/opt/homebrew/bin/macres`, `/Applications/MacRes.app/Contents/MacOS/MacRes` or the corresponding path under `~/Applications`. Use the same verified executable throughout. If unavailable, report that and leave the data files alone.
 
 ## Read the board
 

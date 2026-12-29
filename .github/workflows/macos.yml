@@ -117,17 +117,21 @@ jobs:
 
           **New in this release**
 
-          - Open **Swarm → Report** (⌘R) to replay the last hour, day or week. Compare hosts at the same time, inspect sampled CPU and memory by app, or jump to a CPU rise or disk peak. The [report](https://github.com/kireal/macres/blob/v0.5.0/docs/SwarmAnalytics.md) uses your existing local archive.
-          - Ask **Byte** “What happened while I was away?”, “CPU for Python now” or “Who started Python?” Live process answers use up to five sampled CPU leaders per host.
-          - Open **Swarm → Agents** for self-reported jobs, sessions and reasons. An optional hold expires after two minutes without a check-in. A process can keep running after its hold expires.
-          - Run `macres swarm resolve --cores 2 --ram-gib 10 --duration 20h --json` to check current and historical capacity. The resolver declines when the evidence is insufficient. See the [CLI guide](https://github.com/kireal/macres/blob/v0.5.0/docs/CLI.md) and [agent skill](https://github.com/kireal/macres/tree/v0.5.0/.agents/skills/macres).
-          - Scrub the last five minutes in the browser’s **Explore** view. The browser has no access to the agent board or the saved archive.
+          - Switch between **Process**, **Tree**, **Usage** and **Tasks** on This Mac. The controls stay in place as the process count changes.
+          - Open [Usage](https://github.com/kireal/macres/blob/v0.6.0/docs/Guide.md#graph-a-group) on your Mac or personal Swarm. Select an app or agent to graph up to five minutes of CPU and RAM, then select an activity to isolate one machine. Local readings can also show disk I/O and estimated power.
+          - Open [Tasks](https://github.com/kireal/macres/blob/v0.6.0/docs/Guide.md#tasks-across-machines) to see what an agent launched and how much it uses on each host. Follow a reported SSH handoff in **Run tree**. Grouping runs locally and needs no AI account.
+          - Ask Byte “Which task uses the most RAM?” or open [Report → Tasks now](https://github.com/kireal/macres/blob/v0.6.0/docs/SwarmAnalytics.md#report-on-tasks) to compare the personal Swarm with one machine and copy a summary.
+          - Monitor [Fleets](https://github.com/kireal/macres/blob/v0.6.0/docs/CLI.md#monitor-a-fleet) such as AWS Spot workers separately from saved SSH hosts. A launcher reports its workers with `macres swarm sync`.
 
-          To update an existing Homebrew installation, quit MacRes and run `brew update` followed by `brew upgrade --cask kireal/tap/macres` once the [tap](https://github.com/kireal/homebrew-tap) lists 0.5.0. Check `macres --version` in your shell.
+          **Upgrading**
 
-          [Read the guide](https://github.com/kireal/macres/blob/main/docs/Guide.md) for shortcuts, data sources and privacy. Sensor availability depends on your Mac. Per-process watts are estimates.
+          Quit MacRes and run `brew update` followed by `brew upgrade --cask kireal/tap/macres` once the [tap](https://github.com/kireal/homebrew-tap) lists 0.6.0. Check `macres --version` before using the new fleet and task options.
 
-          This build is ad hoc signed and has no Apple notarization. macOS may show a warning. [Check your download](https://github.com/kireal/macres/blob/main/docs/Guide.md#check-your-download) and confirm you trust the source before opening it.
+          MacRes keeps existing history. It saves the latest reading about every five seconds and the current minute about every ten seconds. An unexpected shutdown can lose the last batch.
+
+          [Read the guide](https://github.com/kireal/macres/blob/v0.6.0/docs/Guide.md) for shortcuts, data sources and privacy. Sensor availability depends on your Mac. Per-process watts are estimates.
+
+          This build is ad hoc signed and has no Apple notarization. macOS may show a warning. [Check your download](https://github.com/kireal/macres/blob/v0.6.0/docs/Guide.md#check-your-download) and confirm you trust the source before opening it.
 
           **SHA256SUMS.txt** covers the disk image, portable ZIP and **MacRes-source.zip**.
           NOTES
