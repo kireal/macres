@@ -144,6 +144,7 @@ impl Scope {
 
 impl View {
     pub fn show(&mut self, ui: &mut Ui, r: Rect, y: f32, logo: TextureId, data: Arc<Snapshot>) {
+        let pal = palette(ui.ctx());
         let frozen = self.frozen.is_some();
         if action(
             ui,
@@ -170,7 +171,7 @@ impl View {
                 main.center().y,
                 "Machine unavailable. Select another host.",
                 sans(15.),
-                MUTED,
+                pal.muted,
             );
             return;
         }
@@ -195,7 +196,7 @@ impl View {
         }
         let p = ui.painter().clone();
         let summary = main.with_max_y(main.top() + 73.);
-        field(&p, summary, LINE, INSET);
+        field(&p, summary, pal.line, pal.inset);
         let title = if frozen { "Frozen" } else { "Live" };
         let tag = right(
             &p,
@@ -203,7 +204,11 @@ impl View {
             summary.top() + 18.,
             format!("{title}  ·  {}  ·  {}", data.when, scope.coverage()),
             mono(12.),
-            if scope.partial { GOLD } else { MUTED },
+            if scope.partial {
+                pal.warning
+            } else {
+                pal.muted
+            },
         );
         fit(
             &p,
@@ -215,7 +220,7 @@ impl View {
             ),
             data.scope(host),
             sans(15.),
-            BRIGHT,
+            pal.bright,
             false,
         );
         let n = scope.jobs.len();
@@ -225,12 +230,12 @@ impl View {
             format!("{n} tasks")
         };
         let parts = [
-            (label, BRIGHT),
+            (label, pal.bright),
             (
                 format!("{} cores", brief::value(scope.total, scope.partial, true)),
-                MINT,
+                pal.accent,
             ),
-            (brief::value(scope.total, scope.partial, false), BLUE),
+            (brief::value(scope.total, scope.partial, false), pal.memory),
         ];
         for (i, (value, ink)) in parts.iter().enumerate() {
             left(
@@ -238,7 +243,7 @@ impl View {
                 main.left() + 14. + i as f32 * main.width() / 3.,
                 summary.top() + 48.,
                 value,
-                pixel(25.),
+                pal.display(25.),
                 *ink,
             );
         }
@@ -274,7 +279,7 @@ impl View {
         }
         let header = list.with_max_y(list.top() + 34.);
         self.rows(ui, header, list.bottom(), footer, &scope, selected);
-        field(&p, note, EDGE, INSET);
+        field(&p, note, pal.edge, pal.inset);
         let x = note.left() + 62.;
         p.image(
             logo,
@@ -290,8 +295,9 @@ impl View {
             "No measured agent tasks here. Ordinary apps appear in Usage.".into()
         };
         let line = rect(x, note.top() + 8., note.right() - x - 10., 41.);
-        let text = p.layout(tip.clone(), sans(13.5), BRIGHT, line.width());
-        p.with_clip_rect(line).galley(line.left_top(), text, BRIGHT);
+        let text = p.layout(tip.clone(), sans(13.5), pal.bright, line.width());
+        p.with_clip_rect(line)
+            .galley(line.left_top(), text, pal.bright);
         let mut help = "~ partial  ·  — unavailable".to_owned();
         if scope.support.count > 0 {
             help = format!(
@@ -304,7 +310,7 @@ impl View {
             rect(x, note.bottom() - 29., line.width(), 22.),
             &help,
             sans(12.),
-            MUTED,
+            pal.muted,
             false,
         );
         self.scope = Some(scope);
@@ -312,15 +318,16 @@ impl View {
     }
 
     fn hosts(&mut self, ui: &mut Ui, r: Rect, data: &Snapshot) {
+        let pal = palette(ui.ctx());
         let p = ui.painter();
-        fill(p, r, INSET);
+        fill(p, r, pal.inset);
         left(
             p,
             r.left() + 12.,
             r.top() + 17.,
             "REPORT ON",
             mono(12.),
-            MUTED,
+            pal.muted,
         );
         let body = r.with_min_y(r.top() + 34.);
         let mut child = ui.new_child(
@@ -350,18 +357,18 @@ impl View {
                             p,
                             row,
                             if active {
-                                blend(RAISED, MINT, 0.13)
+                                blend(pal.raised, pal.accent, 0.13)
                             } else {
-                                RAISED
+                                pal.raised
                             },
                         );
                     }
                     let tint = if !live {
-                        GOLD
+                        pal.warning
                     } else if active {
-                        MINT
+                        pal.accent
                     } else {
-                        INK
+                        pal.text
                     };
                     let icon = if id.is_none() && data.swarm {
                         Glyph::Swarm
@@ -412,9 +419,10 @@ impl View {
         scope: &Scope,
         selected: Option<usize>,
     ) {
+        let pal = palette(ui.ctx());
         let reveal = std::mem::take(&mut self.reveal);
         let p = ui.painter();
-        fill(p, header, INSET);
+        fill(p, header, pal.inset);
         for (i, label) in ["Task", "Agent", "CPU cores", "RAM"]
             .into_iter()
             .enumerate()
@@ -427,12 +435,12 @@ impl View {
                 ui.ctx().request_repaint();
             }
             if selected {
-                let text = p.layout_no_wrap(label.into(), sans(13.), MINT);
+                let text = p.layout_no_wrap(label.into(), sans(13.), pal.accent);
                 Glyph::Down.paint(
                     p,
                     pos2(cell.right() - text.size().x - 9., cell.center().y),
                     11.,
-                    MINT,
+                    pal.accent,
                 );
             }
             fit(
@@ -440,7 +448,7 @@ impl View {
                 cell,
                 label,
                 sans(13.),
-                if selected { MINT } else { MUTED },
+                if selected { pal.accent } else { pal.muted },
                 i >= 2,
             );
         }
@@ -452,14 +460,14 @@ impl View {
                 body.center().y,
                 "No measured tasks",
                 sans(14.),
-                MUTED,
+                pal.muted,
             );
             return;
         }
         let mut lines = Vec::new();
         if let Some(footer) = footer {
             let cells = columns(footer.with_max_x(footer.right() - 8.));
-            field(p, footer, LINE, INSET);
+            field(p, footer, pal.line, pal.inset);
             let res = click(ui, footer, ("all-report-tasks", self.show_all));
             let label = if self.show_all {
                 "Show top 5".into()
@@ -471,11 +479,15 @@ impl View {
                 cells[0].with_max_x(cells[1].right()),
                 &label,
                 sans(13.),
-                if res.hovered() { BRIGHT } else { CYAN },
+                if res.hovered() {
+                    pal.bright
+                } else {
+                    pal.network
+                },
                 false,
             );
             if !self.show_all {
-                for (i, cpu, tint) in [(2, true, MINT), (3, false, BLUE)] {
+                for (i, cpu, tint) in [(2, true, pal.accent), (3, false, pal.memory)] {
                     fit(
                         p,
                         cells[i],
@@ -544,7 +556,7 @@ impl View {
                 if sub {
                     let source = &scope.data.hosts[host.unwrap()].id;
                     let res = click(ui, row, ("report-host", job.id, source));
-                    fill(p, row, if res.hovered() { RAISED } else { INSET });
+                    fill(p, row, if res.hovered() { pal.raised } else { pal.inset });
                     if res
                         .on_hover_text("Show this task on this machine")
                         .clicked()
@@ -556,23 +568,28 @@ impl View {
                         ui.ctx().request_repaint();
                     }
                     let cell = cells[0].with_max_x(cells[1].right());
-                    Glyph::Computer.paint(p, pos2(cell.left() + 26., cell.center().y), 15., VIOLET);
+                    Glyph::Computer.paint(
+                        p,
+                        pos2(cell.left() + 26., cell.center().y),
+                        15.,
+                        pal.secondary,
+                    );
                     fit(
                         p,
                         cell.with_min_x(cell.left() + 42.),
                         scope.data.scope(host),
                         sans(13.),
-                        INK,
+                        pal.text,
                         false,
                     );
                 } else {
                     let res = click(ui, row, ("report-task", job.id));
                     if res.hovered() || open {
-                        fill(p, row, blend(PANEL, CYAN, 0.08));
+                        fill(p, row, blend(pal.panel, pal.network, 0.08));
                     }
                     let mut name = cells[0];
                     let icon = if open { Glyph::Down } else { Glyph::ArrowRight };
-                    icon.paint(p, pos2(name.left() + 5., name.center().y), 11., CYAN);
+                    icon.paint(p, pos2(name.left() + 5., name.center().y), 11., pal.network);
                     name.set_left(name.left() + 18.);
                     let mut location = if scope.host.is_some() {
                         String::new()
@@ -592,8 +609,8 @@ impl View {
                         };
                     }
                     for (cell, title, subtitle, tint) in [
-                        (name, &job.name, &location, BRIGHT),
-                        (cells[1], &job.agent, &job.session, VIOLET),
+                        (name, &job.name, &location, pal.bright),
+                        (cells[1], &job.agent, &job.session, pal.secondary),
                     ] {
                         let dy = if subtitle.is_empty() { 0. } else { -8. };
                         fit(
@@ -609,7 +626,7 @@ impl View {
                             cell.translate(vec2(0., 10.)),
                             subtitle,
                             sans(11.5),
-                            MUTED,
+                            pal.muted,
                             false,
                         );
                     }
@@ -633,7 +650,7 @@ impl View {
                     }
                 }
                 let partial = scope.data.partial_for(job, host);
-                for (j, metric, tint) in [(2, true, MINT), (3, false, BLUE)] {
+                for (j, metric, tint) in [(2, true, pal.accent), (3, false, pal.memory)] {
                     let cell = cells[j];
                     let resource = if metric { cost.cpu } else { cost.memory as f32 };
                     let all = if sub { job.total } else { scope.total };
@@ -644,7 +661,7 @@ impl View {
                         cell.translate(vec2(0., dy)),
                         &brief::value(cost, partial, metric),
                         mono(13.),
-                        if sub { INK } else { tint },
+                        if sub { pal.text } else { tint },
                         true,
                     );
                     if divisor > 0. && brief::known(cost, !metric) {
@@ -657,7 +674,7 @@ impl View {
                         );
                     }
                 }
-                hline(p, row.left(), row.bottom() - 1., row.width(), LINE);
+                hline(p, row.left(), row.bottom() - 1., row.width(), pal.line);
             }
         });
     }

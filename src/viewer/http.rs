@@ -30,6 +30,21 @@ Cross-Origin-Opener-Policy: same-origin\r\n\
 Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; \
 img-src 'self' blob:; font-src 'self'; manifest-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'\r\n";
 
+// Fixed build-time artwork only. No request path is opened on disk.
+fn artwork(path: &str) -> Option<&'static [u8]> {
+    Some(match path {
+        "/icon.png" => include_bytes!(concat!(env!("OUT_DIR"), "/icon.png")),
+        "/skyline.png" => include_bytes!(concat!(env!("OUT_DIR"), "/skyline.png")),
+        "/orbit.png" => include_bytes!(concat!(env!("OUT_DIR"), "/orbit.png")),
+        "/coast.png" => include_bytes!(concat!(env!("OUT_DIR"), "/coast.png")),
+        "/byte.png" => include_bytes!(concat!(env!("OUT_DIR"), "/byte.png")),
+        "/vega.png" => include_bytes!(concat!(env!("OUT_DIR"), "/vega.png")),
+        "/riff.png" => include_bytes!(concat!(env!("OUT_DIR"), "/riff.png")),
+        "/mica.png" => include_bytes!(concat!(env!("OUT_DIR"), "/mica.png")),
+        _ => return None,
+    })
+}
+
 pub(super) struct Http {
     pub ctx: Context,
     pub feed: Arc<Feed>,
@@ -124,21 +139,6 @@ impl Http {
                 "application/manifest+json",
                 include_bytes!("app.webmanifest"),
             ),
-            Some("/icon.png") => (
-                "200 OK",
-                "image/png",
-                include_bytes!(concat!(env!("OUT_DIR"), "/icon.png")),
-            ),
-            Some("/skyline.png") => (
-                "200 OK",
-                "image/png",
-                include_bytes!(concat!(env!("OUT_DIR"), "/skyline.png")),
-            ),
-            Some("/byte.png") => (
-                "200 OK",
-                "image/png",
-                include_bytes!(concat!(env!("OUT_DIR"), "/byte.png")),
-            ),
             Some("/pixel.ttf") => (
                 "200 OK",
                 "font/ttf",
@@ -180,7 +180,10 @@ impl Http {
                     Reply::Waiting => empty("503 Service Unavailable"),
                 }
             }
-            Some(_) => empty("404 Not Found"),
+            Some(path) => match artwork(path) {
+                Some(png) => ("200 OK", "image/png", png),
+                None => empty("404 Not Found"),
+            },
             None => empty("403 Forbidden"),
         };
         let end = Instant::now() + TIMEOUT;

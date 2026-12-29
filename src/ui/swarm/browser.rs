@@ -10,6 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Serialize)]
 struct Dashboard {
+    theme: crate::ui::Skin,
     interval: u64,
     paused: bool,
     scope: &'static str,
@@ -254,6 +255,7 @@ impl App {
                 .collect();
         }
         let dashboard = Dashboard {
+            theme: self.theme,
             interval: self.schedule.millis,
             paused: self.schedule.paused,
             scope: if view.combined() { "swarm" } else { "local" },

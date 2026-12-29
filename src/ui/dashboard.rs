@@ -29,14 +29,31 @@ impl Instrument {
         Self::Network,
         Self::Disk,
     ];
-    pub fn style(self) -> (&'static str, Glyph, Color32) {
+    pub fn style(self, pal: &Palette) -> (&'static str, Glyph, Color32) {
+        let mac = pal.id == Skin::MacOS;
         match self {
-            Self::Cpu => ("CPU", Glyph::Cpu, MINT),
-            Self::Gpu => ("GPU", Glyph::Gpu, VIOLET),
-            Self::Memory => ("MEMORY", Glyph::Ram, BLUE),
-            Self::Power => ("POWER", Glyph::Bolt, GOLD),
-            Self::Network => ("NETWORK", Glyph::Network, CYAN),
-            Self::Disk => ("DISK I/O", Glyph::Drive, CORAL),
+            Self::Cpu => ("CPU", Glyph::Cpu, pal.accent),
+            Self::Gpu => ("GPU", Glyph::Gpu, pal.secondary),
+            Self::Memory => (
+                if mac { "Memory" } else { "MEMORY" },
+                Glyph::Ram,
+                pal.memory,
+            ),
+            Self::Power => (
+                if mac { "Power" } else { "POWER" },
+                Glyph::Bolt,
+                pal.warning,
+            ),
+            Self::Network => (
+                if mac { "Network" } else { "NETWORK" },
+                Glyph::Network,
+                pal.network,
+            ),
+            Self::Disk => (
+                if mac { "Disk I/O" } else { "DISK I/O" },
+                Glyph::Drive,
+                pal.danger,
+            ),
         }
     }
 }
@@ -141,7 +158,8 @@ impl Dashboard<'_> {
     }
 
     fn instrument(&self, ui: &Ui, r: Rect, kind: Instrument) -> bool {
-        let (title, glyph, accent) = kind.style();
+        let pal = palette(ui.ctx());
+        let (title, glyph, accent) = kind.style(pal);
         let response = click(ui, r, ("panel", kind));
         let p = ui.painter().with_clip_rect(r.expand(2.0));
         let hovered = response.hovered() || response.has_focus();
@@ -149,11 +167,11 @@ impl Dashboard<'_> {
             &p,
             r,
             if hovered {
-                blend(EDGE, accent, 0.72)
+                blend(pal.edge, accent, 0.72)
             } else {
-                EDGE
+                pal.edge
             },
-            PANEL,
+            pal.panel,
         );
         let margin = if r.width() < 320.0 { 12.0 } else { 16.0 };
         let inner = r.shrink(margin);
@@ -180,8 +198,8 @@ impl Dashboard<'_> {
             x + if small { 28. } else { 32. },
             top,
             title,
-            pixel(if small { 22. } else { 25. }),
-            BRIGHT,
+            pal.display(if small { 22. } else { 25. }),
+            pal.bright,
         );
         let body = Rect::from_min_max(
             pos2(inner.left(), top + 18.0),
@@ -228,7 +246,7 @@ impl Dashboard<'_> {
             ),
             &name,
             sans(if r.width() < 330.0 { 12.0 } else { 13.5 }),
-            MUTED,
+            pal.muted,
             true,
         );
         if hovered {
@@ -244,6 +262,7 @@ impl Dashboard<'_> {
     }
 
     fn cpu(&self, ui: &Ui, r: Rect) {
+        let pal = palette(ui.ctx());
         let data = &self.data.host;
         let p = ui.painter();
         let compact = r.height() < 160.;
@@ -254,18 +273,32 @@ impl Dashboard<'_> {
             mid,
             data.cpu_valid.then_some(data.cpu_pct),
             "%",
-            MINT,
+            pal.accent,
             if compact { 36. } else { 46. },
         );
         // Keep the identity and clock in place when 9.9% becomes 100.0%
         // or the temperature gains a digit.
         let mut edge = r.right();
         if let Some(temp) = self.data.power.cpu_temp_c {
-            right(p, edge, mid + 1., fmt::temp(Some(temp)), mono(13.), GOLD);
+            right(
+                p,
+                edge,
+                mid + 1.,
+                fmt::temp(Some(temp)),
+                mono(13.),
+                pal.warning,
+            );
             edge -= 55.;
         }
         if data.freq_mhz > 0 {
-            right(p, edge, mid + 1., fmt::clock(data.freq_mhz), mono(13.), INK);
+            right(
+                p,
+                edge,
+                mid + 1.,
+                fmt::clock(data.freq_mhz),
+                mono(13.),
+                pal.text,
+            );
             edge -= 82.;
         }
         let count = data.cores.len();
@@ -283,13 +316,13 @@ impl Dashboard<'_> {
                 rect(end + 8., mid - 10., edge - end - 8., 22.),
                 &label,
                 sans(13.5),
-                INK,
+                pal.text,
                 true,
             );
         }
         // Match the two neighbouring plots. The strip below is a snapshot
         // of the individual cores, separate from the CPU history.
-        let trace = self.trace("CPU", Metric::Cpu, MINT);
+        let trace = self.trace("CPU", Metric::Cpu, pal.accent);
         let stats = trace.stats();
         let graph_top = mid + if compact { 20. } else { 26. };
         let footer = r.bottom() - if compact { 23. } else { 32. };
@@ -305,7 +338,7 @@ impl Dashboard<'_> {
                 y,
                 format!("Peak {:.1}%", stats.max),
                 font.clone(),
-                INK,
+                pal.text,
             );
             right(
                 p,
@@ -313,7 +346,7 @@ impl Dashboard<'_> {
                 y,
                 format!("Avg {:.1}%", stats.avg),
                 font,
-                INK,
+                pal.text,
             );
         }
         if !data.cpu_valid || count == 0 {
@@ -323,18 +356,18 @@ impl Dashboard<'_> {
                 y,
                 "Waiting for CPU counters",
                 sans(12.5),
-                MUTED,
+                pal.muted,
             );
             return;
         }
         let area = r.with_min_y(y + 10.).with_max_y(r.bottom() + 3.);
         let hovered = core_meters(ui, area, data, self.previous_cores, self.tween);
         if let Some(i) = hovered {
-            left(p, r.left(), y, data.core_label(i), mono(12.), BRIGHT);
+            left(p, r.left(), y, data.core_label(i), mono(12.), pal.bright);
             if r.width() > 402.
                 && let Some(&mhz) = data.core_clocks.get(i).filter(|&&mhz| mhz > 0)
             {
-                right(p, r.left() + 211., y, fmt::clock(mhz), mono(12.), INK);
+                right(p, r.left() + 211., y, fmt::clock(mhz), mono(12.), pal.text);
             }
             right(
                 p,
@@ -342,14 +375,15 @@ impl Dashboard<'_> {
                 y,
                 fmt::percent(Some(data.cores[i])),
                 mono(12.5),
-                core_color(data.cores[i]),
+                core_color(pal, data.cores[i]),
             );
         } else {
-            left(p, r.left(), y, "Load per core", sans(13.), INK);
+            left(p, r.left(), y, "Load per core", sans(13.), pal.text);
         }
     }
 
     fn gpu(&self, ui: &Ui, r: Rect) {
+        let pal = palette(ui.ctx());
         let p = ui.painter();
         let Some(g) = &self.data.gpu else {
             center(
@@ -358,7 +392,7 @@ impl Dashboard<'_> {
                 r.center().y,
                 "No hardware GPU detected",
                 sans(13.0),
-                MUTED,
+                pal.muted,
             );
             return;
         };
@@ -371,7 +405,7 @@ impl Dashboard<'_> {
             y,
             g.usage_pct,
             "%",
-            VIOLET,
+            pal.secondary,
             if compact { 36.0 } else { 46.0 },
         );
         let mut extra = Vec::new();
@@ -389,7 +423,7 @@ impl Dashboard<'_> {
             rect(end + 4.0, y - 10.0, r.right() - end - 4.0, 24.0),
             &extra.join("  ·  "),
             mono(13.0),
-            INK,
+            pal.text,
             true,
         );
         let start = y + if compact { 20.0 } else { 26.0 };
@@ -397,12 +431,12 @@ impl Dashboard<'_> {
         graph(
             ui,
             rect(x, start, r.width(), y_mem - start - 16.0),
-            &[self.trace("GPU", Metric::Gpu, VIOLET)],
+            &[self.trace("GPU", Metric::Gpu, pal.secondary)],
             false,
             !compact,
         );
         let (label, used, total) = ("Unified", g.vram_used, g.vram_total);
-        left(p, x, y_mem, label, sans(13.5), INK);
+        left(p, x, y_mem, label, sans(13.5), pal.text);
         let desc = used.map_or_else(|| fmt::DASH.into(), |v| fmt::pair(v, total));
         right(
             p,
@@ -410,26 +444,35 @@ impl Dashboard<'_> {
             y_mem,
             desc,
             mono(if r.width() < 245.0 { 11.5 } else { 13.5 }),
-            BRIGHT,
+            pal.bright,
         );
         let height = if compact { 8.0 } else { 13.0 };
         segmented(
             p,
             rect(x, r.bottom() - height, r.width(), height),
             self.meter(Metric::Vram, used.and_then(|v| percent(v, total))),
-            VIOLET,
+            pal.secondary,
             8.0,
         );
     }
 
     fn memory(&self, ui: &Ui, r: Rect) {
+        let pal = palette(ui.ctx());
         let m = &self.data.host.memory;
         let p = ui.painter();
         let x = r.left();
         let compact = r.height() < 160.0;
         let y = r.top() + if compact { 17.0 } else { 23.0 };
         let pct = percent(m.used, m.total);
-        let end = reading(p, x, y, pct, "%", BLUE, if compact { 36.0 } else { 46.0 });
+        let end = reading(
+            p,
+            x,
+            y,
+            pct,
+            "%",
+            pal.memory,
+            if compact { 36.0 } else { 46.0 },
+        );
         let t = if m.total == 0 {
             fmt::DASH.into()
         } else if r.right() - end > 112.0 {
@@ -442,7 +485,7 @@ impl Dashboard<'_> {
             rect(end + 2.0, y - 9.0, r.right() - end - 2.0, 22.0),
             &t,
             mono(13.0),
-            INK,
+            pal.text,
             true,
         );
         let start = y + if compact { 20.0 } else { 26.0 };
@@ -452,7 +495,7 @@ impl Dashboard<'_> {
         graph(
             ui,
             rect(x, start, r.width(), graph_end - start),
-            &[self.trace("Memory", Metric::Memory, BLUE)],
+            &[self.trace("Memory", Metric::Memory, pal.memory)],
             false,
             !compact,
         );
@@ -465,38 +508,39 @@ impl Dashboard<'_> {
                 let y = line_y;
                 let cache = fmt::gb(m.swap_used);
                 let name = if small { "Avail" } else { "Available" };
-                let left_part = left(p, x, y, name, label.clone(), MUTED);
-                left(p, left_part.right() + 5.0, y, free, font.clone(), INK);
-                let num = right(p, r.right(), y, cache, font.clone(), INK);
-                right(p, num.left() - 5.0, y, "Swap", label.clone(), MUTED);
+                let left_part = left(p, x, y, name, label.clone(), pal.muted);
+                left(p, left_part.right() + 5.0, y, free, font.clone(), pal.text);
+                let num = right(p, r.right(), y, cache, font.clone(), pal.text);
+                right(p, num.left() - 5.0, y, "Swap", label.clone(), pal.muted);
             } else {
-                left(p, x, line_y, "Available", label, INK);
-                right(p, r.right(), line_y, free, font, BRIGHT);
+                left(p, x, line_y, "Available", label, pal.text);
+                right(p, r.right(), line_y, free, font, pal.bright);
             }
         }
         segmented(
             p,
             rect(x, r.bottom() - gauge_h, r.width(), gauge_h),
             self.meter(Metric::Memory, pct),
-            BLUE,
+            pal.memory,
             8.0,
         );
     }
 
     fn power(&self, ui: &Ui, row: Rect, plot: Rect) {
+        let pal = palette(ui.ctx());
         let p = ui.painter();
         let (scope, watts) = self.data.power_reading();
         let y = row.center().y;
         let stacked = row.width() < 385.;
         let size = if stacked { 27. } else { 32. };
-        let end = reading(p, row.left(), y, watts, "W", GOLD, size);
+        let end = reading(p, row.left(), y, watts, "W", pal.warning, size);
         let pitch = if stacked { 65. } else { 112. };
         let split = row.right() - pitch * 2.;
         let source = self.subtitle(Instrument::Power);
         let room = split - end - 17.;
         let font = sans(if stacked { 11.5 } else { 12.5 });
         let name = if p
-            .layout_no_wrap(source.clone(), font.clone(), MUTED)
+            .layout_no_wrap(source.clone(), font.clone(), pal.muted)
             .size()
             .x
             <= room
@@ -510,12 +554,12 @@ impl Dashboard<'_> {
             rect(end + 7., y - 11., room, 22.),
             name,
             font,
-            MUTED,
+            pal.muted,
             false,
         );
         for (i, (name, w, color)) in [
-            ("CPU", self.data.power.cpu_watts, MINT),
-            ("GPU", self.data.gpu_watts(), VIOLET),
+            ("CPU", self.data.power.cpu_watts, pal.accent),
+            ("GPU", self.data.gpu_watts(), pal.secondary),
         ]
         .into_iter()
         .enumerate()
@@ -529,43 +573,44 @@ impl Dashboard<'_> {
                 title_y,
                 name,
                 sans(12.),
-                if stacked { color } else { MUTED },
+                if stacked { color } else { pal.muted },
             );
             let amount = fmt::watts(w);
             let width = if stacked { pitch - 3. } else { pitch - 46. };
             let font = mono(13_f32.min(width / (amount.len() as f32 * 0.61)));
             if stacked {
-                left(p, x + 5., y + 8., amount, font, INK);
+                left(p, x + 5., y + 8., amount, font, pal.text);
             } else {
-                right(p, x + pitch - 8., y, amount, font, INK);
+                right(p, x + pitch - 8., y, amount, font, pal.text);
             }
         }
         graph(
             ui,
             plot,
-            &[self.trace(scope.label(), Metric::Power(scope), GOLD)],
+            &[self.trace(scope.label(), Metric::Power(scope), pal.warning)],
             false,
             plot.height() >= 88.,
         );
     }
 
     fn transfer(&self, ui: &Ui, row: Rect, plot: Rect, kind: Instrument) {
+        let pal = palette(ui.ctx());
         let p = ui.painter();
         let h = &self.data.host;
         let network = kind == Instrument::Network;
         let (values, valid) = if network {
             (
                 [
-                    ("Down", Metric::Download, h.network.down_bps, CYAN),
-                    ("Up", Metric::Upload, h.network.up_bps, PINK),
+                    ("Down", Metric::Download, h.network.down_bps, pal.network),
+                    ("Up", Metric::Upload, h.network.up_bps, pal.upload),
                 ],
                 h.network.valid,
             )
         } else {
             (
                 [
-                    ("Read", Metric::Read, h.disk.read_bps, CORAL),
-                    ("Write", Metric::Write, h.disk.write_bps, GOLD),
+                    ("Read", Metric::Read, h.disk.read_bps, pal.danger),
+                    ("Write", Metric::Write, h.disk.write_bps, pal.warning),
                 ],
                 h.disk.valid,
             )
@@ -595,13 +640,13 @@ impl Dashboard<'_> {
             let unit_w = if stacked || units.is_empty() {
                 0.
             } else {
-                p.layout_no_wrap(units.into(), unit_font.clone(), INK)
+                p.layout_no_wrap(units.into(), unit_font.clone(), pal.text)
                     .size()
                     .x
                     + 4.
             };
             let left_width = if wide { 37. } else { 16. };
-            let font = pixel(if stacked {
+            let font = pal.display(if stacked {
                 22.
             } else if pitch >= 128. {
                 28.
@@ -619,7 +664,7 @@ impl Dashboard<'_> {
                 end - unit_w,
                 val_y,
                 value,
-                pixel(font.size * scale),
+                FontId::new(font.size * scale, font.family),
                 color,
             );
             if wide {
@@ -629,7 +674,7 @@ impl Dashboard<'_> {
                     val_y,
                     label,
                     sans(12.),
-                    if valid { INK } else { MUTED },
+                    if valid { pal.text } else { pal.muted },
                 );
             } else if network {
                 let arrow = if i == 0 { Glyph::Down } else { Glyph::Up };
@@ -650,7 +695,7 @@ impl Dashboard<'_> {
                 if stacked { y + 9. } else { y + 1. },
                 units,
                 unit_font,
-                INK,
+                pal.text,
             );
         }
         graph(ui, plot, &plots, true, plot.height() >= 88.);
@@ -666,21 +711,25 @@ pub fn reading(
     accent: Color32,
     size: f32,
 ) -> f32 {
+    let pal = palette(p.ctx());
     let Some(n) = value else {
-        return left(p, x, y, fmt::DASH, sans(size * 0.65), MUTED).right();
+        return left(p, x, y, fmt::DASH, sans(size * 0.65), pal.muted).right();
     };
     let value = if n > 999.95 {
         format!("{n:.0}")
     } else {
         format!("{n:.1}")
     };
-    let a = left(p, x, y, value, pixel(size), accent);
+    if pal.id == Skin::Winamp && suffix == "%" && n.is_finite() && n.is_sign_positive() {
+        return super::analyzer::digits(p, pos2(x, y), &value, size, accent);
+    }
+    let a = left(p, x, y, value, pal.display(size), accent);
     left(
         p,
         a.right() + 3.0,
         y + size * 0.095,
         suffix,
-        pixel(size * 0.65),
+        pal.display(size * 0.65),
         accent,
     )
     .right()
@@ -694,6 +743,7 @@ pub fn core_grid(
     previous: &[f32],
     tween: f32,
 ) -> Option<usize> {
+    let pal = palette(ui.ctx());
     let cores = &host.cores;
     let p = ui.painter().with_clip_rect(area);
     let cursor = inspect_pointer(ui, area);
@@ -725,7 +775,7 @@ pub fn core_grid(
             10.5
         };
         let level = previous.get(i).map_or(pct, |&v| lerp(v..=pct, tween));
-        let color = core_color(level);
+        let color = core_color(pal, level);
         let number = left(
             &p,
             x,
@@ -735,7 +785,7 @@ pub fn core_grid(
                 .cloned()
                 .unwrap_or_else(|| format!("{i:02}")),
             mono(size),
-            MUTED,
+            pal.muted,
         );
         let end = x + w;
         let start = number.right() + 4.0;
@@ -757,7 +807,7 @@ pub fn core_grid(
                 y,
                 format!("{pct:.0}%"),
                 mono(size),
-                if pct > 0.1 { INK } else { DIM },
+                if pct > 0.1 { pal.text } else { pal.dim },
             );
         }
         let h = (row_h * 0.48).clamp(5.0, 12.0);
@@ -774,7 +824,7 @@ pub fn core_grid(
             fill(
                 &p,
                 rect(start, y - h / 2.0, range, h),
-                blend(LINE, color, (level / 100.0).sqrt()),
+                blend(pal.line, color, (level / 100.0).sqrt()),
             );
         }
         if cursor.is_some_and(|pos| rect(x, y - row_h / 2., w, row_h).contains(pos)) {
@@ -783,13 +833,13 @@ pub fn core_grid(
     }
     hovered
 }
-fn core_color(load: f32) -> Color32 {
+fn core_color(pal: &Palette, load: f32) -> Color32 {
     if load >= 90.0 {
-        CORAL
+        pal.danger
     } else if load >= 75.0 {
-        GOLD
+        pal.warning
     } else {
-        MINT
+        pal.accent
     }
 }
 
@@ -802,6 +852,7 @@ fn core_meters(
     previous: &[f32],
     tween: f32,
 ) -> Option<usize> {
+    let pal = palette(ui.ctx());
     let cores = &host.cores;
     let p = ui.painter();
     let per_row = (area.width() / 5.).floor().max(1.) as usize;
@@ -846,9 +897,18 @@ fn core_meters(
         let left = snap(x + inset(i - col, col));
         let right = snap(x + pitch - inset(i - col, col + 1));
         let level = previous.get(i).map_or(value, |&v| lerp(v..=value, tween));
-        let color = core_color(level);
-        let off = if active { READOUT_EDGE } else { LINE };
+        let color = core_color(pal, level);
+        let off = if active { pal.readout_edge } else { pal.line };
         let bottom = y + height;
+        if pal.id == Skin::MacOS && right - left >= 6. && height >= 5. {
+            let track = Rect::from_min_max(pos2(left, y), pos2(right, bottom));
+            let bar = track.with_min_y(bottom - height * (level / 100.).clamp(0., 1.));
+            p.rect_filled(track, 3., off);
+            if bar.is_positive() {
+                p.rect_filled(bar, 3., color);
+            }
+            continue;
+        }
         let step = height / steps as f32;
         for k in 0..steps {
             let lit = (level * 0.01 * steps as f32 - k as f32).clamp(0., 1.);
@@ -865,7 +925,7 @@ fn core_meters(
             let y = snap(bottom);
             mesh.add_colored_rect(
                 Rect::from_min_max(pos2(left, y - 1. / ppp), pos2(right, y)),
-                BRIGHT,
+                pal.bright,
             );
         }
     }

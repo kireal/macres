@@ -32,6 +32,7 @@ fn support_dir() -> io::Result<PathBuf> {
 }
 
 struct Launch {
+    theme: Option<ui::Skin>,
     size: [f32; 2],
     snapshot: Option<PathBuf>,
     after: Duration,
@@ -41,8 +42,9 @@ struct Launch {
     private: bool,
 }
 impl Launch {
-    fn read() -> Self {
+    fn read(mut args: impl Iterator<Item = std::ffi::OsString>) -> Result<Self, &'static str> {
         let mut opts = Self {
+            theme: None,
             size: [1760.0, 930.0],
             snapshot: None,
             after: Duration::from_secs(10),
@@ -51,7 +53,6 @@ impl Launch {
             still: false,
             private: false,
         };
-        let mut args = std::env::args_os().skip(1);
         while let Some(key) = args.next() {
             match key.to_str() {
                 Some("--snapshot") => opts.snapshot = args.next().map(PathBuf::from),
@@ -64,6 +65,13 @@ impl Launch {
                 Some("--counters-only") => opts.counters_only = true,
                 Some("--still") => opts.still = true,
                 Some("--private") => opts.private = true,
+                Some("--theme") => {
+                    opts.theme = Some(
+                        args.next()
+                            .and_then(|v| ui::Skin::parse(v.to_str()?))
+                            .ok_or(ui::Skin::USAGE)?,
+                    );
+                }
                 Some("--view") => {
                     opts.view = args
                         .next()
@@ -82,7 +90,7 @@ impl Launch {
                 _ => {}
             }
         }
-        opts
+        Ok(opts)
     }
 }
 
@@ -96,7 +104,10 @@ fn main() -> eframe::Result {
         fn mr_window_frame(frame: *mut f32) -> bool;
         fn mr_startup_error(message: *const libc::c_char);
     }
-    let mut launch = Launch::read();
+    let mut launch = Launch::read(std::env::args_os().skip(1)).unwrap_or_else(|error| {
+        eprintln!("{error}");
+        std::process::exit(2)
+    });
     let capture = launch.snapshot.is_some();
     let mut frame = [0., 0., launch.size[0], launch.size[1]];
     // SAFETY: AppKit reads and writes four floats synchronously on the main thread.

@@ -33,14 +33,20 @@ impl App {
                 .viewer
                 .command(ctx, r, !self.can_mirror())
                 .map(Reply::Viewer),
-            Command::Settings(r) => self
-                .update_settings(r, Preferences::save_settings)
-                .map(Reply::Settings),
+            Command::Settings(r) => {
+                let before = self.theme;
+                let result = self.update_settings(r, Preferences::save_settings)?;
+                if self.theme != before {
+                    self.theme.install(ctx);
+                }
+                Ok(Reply::Settings(result))
+            }
         }
     }
 
     fn current_settings(&self) -> Status {
         Status {
+            theme: self.theme,
             interval_ms: self.schedule.millis,
             monitor: if self.swarm.background {
                 Monitor::Always
@@ -83,6 +89,7 @@ impl App {
             );
         }
         let mut next = Status {
+            theme: request.theme.unwrap_or(current.theme),
             interval_ms: request.interval_ms.unwrap_or(current.interval_ms),
             monitor: request.monitor.unwrap_or(current.monitor),
             recording: request.recording.unwrap_or(current.recording),
@@ -115,6 +122,7 @@ impl App {
             self.confirm_clear = false;
         }
         self.swarm.background = next.monitor == Monitor::Always;
+        self.theme = next.theme;
         self.swarm.local_containers = next.local_containers;
         self.byte.enabled = next.byte;
         next.changed = next.would_change;
@@ -133,6 +141,7 @@ mod tests {
         let before = app.current_settings();
         let mut request = Request {
             settings: Operation::Configure,
+            theme: Some(crate::ui::Skin::MacOS),
             interval_ms: Some(5000),
             view: Some(View::Swarm),
             monitor: Some(Monitor::Always),
@@ -145,12 +154,14 @@ mod tests {
             .update_settings(request, |_| panic!("preview must be read-only"))
             .unwrap();
         assert!(result.would_change && !result.changed && result.paused && result.local_containers);
+        assert_eq!(result.theme, crate::ui::Skin::MacOS);
         assert_eq!(app.current_settings(), before);
         request.dry_run = false;
         assert!(app.update_settings(request, |_| Err("busy")).is_err());
         assert_eq!(app.current_settings(), before);
         let result = app.update_settings(request, |_| Ok(())).unwrap();
         assert!(result.changed && result.paused && !result.byte);
+        assert_eq!(app.theme, crate::ui::Skin::MacOS);
         assert_eq!(app.current_settings().view, View::Swarm);
         assert_eq!(app.schedule.millis, 5000);
         assert!(app.swarm.background && app.swarm.local_containers);

@@ -4,6 +4,25 @@ const inspector = (() => {
   "use strict";
   const $ = id => document.getElementById(id);
   const page = $("inspect"), cards = $("cards");
+  // Only apply a curated theme. The Mac supplies an ID, never CSS or a URL.
+  const guides = {
+    night:   {name:"Byte", role:"Activity guide", recap:"Recap", intro:"", peak:" jumped to "},
+    expanse: {name:"Vega", role:"Flight navigator", recap:"Briefing", intro:"Systems check. ", peak:" spike detected at "},
+    winamp:  {name:"Riff", role:"Studio DJ", recap:"Highlights", intro:"Here’s the mix. ", peak:" hit a high of "},
+    macos:   {name:"Mica", role:"Desk companion", recap:"Summary", intro:"Here’s what I noticed. ", peak:" climbed to "}
+  };
+  let guide = guides.night;
+  function appearance(id) {
+    const root=document.documentElement;
+    const theme=Object.hasOwn(guides,id)?id:"night";
+    if (root.dataset.theme===theme) return;
+    root.dataset.theme=theme;
+    guide=guides[theme];
+    $("guide").textContent=theme==="macos"?guide.name:guide.name.toUpperCase();
+    page.querySelector(".scene").setAttribute("aria-label",guide.name);
+    $("prompts").firstElementChild.textContent=guide.recap;
+    document.querySelector('meta[name="theme-color"]').content=getComputedStyle(root).getPropertyValue("--header").trim();
+  }
   const spec = {
     cpu: ["CPU", [1], "%", "M5 5h14v14H5z M9 9h6v6H9z M8 2v3m4-3v3m4-3v3M8 19v3m4-3v3m4-3v3M2 8h3m-3 4h3m-3 4h3m14-8h3m-3 4h3m-3 4h3"],
     memory: ["Memory", [2], "%", "M2 5h20v12H2z M6 9v4m4-4v4m4-4v4m4-4v4M5 17v3m5-3v3m4-3v3m5-3v3"],
@@ -97,8 +116,7 @@ const inspector = (() => {
       canvas.onpointercancel = resume;
       canvas.onkeydown = e => step(e,key);
       cards.append(node);
-      const style = getComputedStyle(node);
-      return {cols,key,canvas, colors:[style.getPropertyValue("--color").trim(),style.getPropertyValue("--other").trim()],
+      return {cols,key,canvas,
         side:node.querySelector("small"), values:node.querySelector(".values").children, axis:node.querySelector(".axis").children};
     });
   }
@@ -227,14 +245,14 @@ const inspector = (() => {
     const m=view(), row=current(m);
     let text, pose=0;
     $("resume").hidden=!cursor;
-    $("topic").textContent=cursor?localTime(cursor.at):machine<0?"Swarm guide":"Activity guide";
+    $("topic").textContent=cursor?localTime(cursor.at):machine<0?"Swarm guide":guide.role;
     if (cursor) {
       const cols=spec[cursor.key][1];
       const p=cursor.row;
       const peak=m.plot.bursts.find(([col,age])=>cols.includes(col) && Math.abs(m.plot.stamp-age-cursor.at)<3);
       if (!p || cols.every(col=>!number(p[col]))) text="I have no reading here. Slide along the graph to find a measured point.";
       else if (peak && number(p[peak[0]])) {
-        text=names[peak[0]]+" jumped to "+value(peak[0],p[peak[0]])+". Nearby quiet readings were around "+value(peak[0],peak[2])+".";
+        text=names[peak[0]]+guide.peak+value(peak[0],p[peak[0]])+". Nearby quiet readings were around "+value(peak[0],peak[2])+".";
         pose=3;
       } else {
         text=cols.map(col=>names[col]+" "+value(col,p[col])).join(" · ")+".";
@@ -247,7 +265,7 @@ const inspector = (() => {
       pose=2;
     } else if (data.paused) {
       text="Sampling is paused on the Mac. You can still inspect the last graph readings.";
-      pose=2;
+      pose=4;
     } else if (topic==="apps") {
       const leader=m.tasks[0], host=data.hosts[leader?.host];
       text=leader ? leader.name+(host?" on "+host.name:"")+" leads the sampled processes at "+percent(leader.cpu)+(machine<0?" of Swarm CPU. "+data.process_hosts+" of "+data.coverage[4]+" hosts reported processes.":" of this host’s CPU.") : "No fresh process list is available for this view.";
@@ -260,7 +278,7 @@ const inspector = (() => {
       const free=number(row[1]) && number(m.cores) ? ((100-row[1])*m.cores/100).toFixed(1) : null;
       const spare=m.memory ? bytes(Math.max(0,m.memory[1]-m.memory[0])) : null;
       const coverage=machine<0?m.chip+" reporting. ":m.guest?"Guest excluded from Swarm totals. ":"";
-      text=coverage+"CPU "+percent(row[1])+(free?", about "+free+" cores free":"")+". "+(spare?spare+" of memory available.":"Memory "+percent(row[2])+".");
+      text=guide.intro+coverage+"CPU "+percent(row[1])+(free?", about "+free+" cores free":"")+". "+(spare?spare+" of memory available.":"Memory "+percent(row[2])+".");
       if (row[1]>85 || row[2]>90) pose=3;
     }
     const scene=page.querySelector(".scene");
@@ -406,7 +424,6 @@ const inspector = (() => {
     let peak=b?1:100;
     select("metric","metric",r.key);
     tracks.className=r.key;
-    const color=getComputedStyle(tracks).getPropertyValue("--color").trim();
     while (tracks.children.length>hosts.length) tracks.lastChild.remove();
     r.lanes=hosts.map((host,i)=>{
       const points=[];
@@ -435,7 +452,7 @@ const inspector = (() => {
       }
       node.firstChild.textContent=node.firstChild.title=host.name;
       return {host,plot:{stamp:r.end,points,bursts:[]},canvas:node.children[1],
-        output:node.lastChild,cols:[1],colors:[color]};
+        output:node.lastChild,cols:[1]};
     });
     r.format=b?rate:percent;
     for (const lane of r.lanes) lane.plot.sharedMax=peak;
@@ -541,6 +558,7 @@ const inspector = (() => {
   }
   function update(next) {
     const first=!data;
+    appearance(next.theme);
     // A saved slot can move or be reused. Follow only the same in-memory
     // peer and leave the detail if it was removed, regardless of its label.
     const selected=!first && machine>0;
@@ -566,6 +584,7 @@ const inspector = (() => {
     clearCursor();
     if (!data) return;
     data=priorStamp=lastLines=undefined;
+    appearance("night");
     models=[];
     page.hidden=true;
     cards.replaceChildren();

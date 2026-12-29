@@ -16,6 +16,7 @@ const NOTICES: &str = concat!(
 );
 
 fn licenses(ui: &mut Ui, r: Rect) {
+    let pal = palette(ui.ctx());
     // Thousands of lines, so lay out only the subset that is on screen.
     static LINES: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
     let lines = LINES.get_or_init(|| NOTICES.lines().collect());
@@ -39,7 +40,7 @@ fn licenses(ui: &mut Ui, r: Rect) {
                     Label::new(
                         RichText::new(if line.is_empty() { " " } else { line })
                             .font(font.clone())
-                            .color(INK),
+                            .color(pal.text),
                     )
                     .extend()
                     .selectable(true),
@@ -51,6 +52,7 @@ fn licenses(ui: &mut Ui, r: Rect) {
 
 impl App {
     pub(super) fn dialogs(&mut self, ctx: &egui::Context) {
+        let pal = palette(ctx);
         let Some(dialog) = self.dialog.clone() else {
             return;
         };
@@ -58,7 +60,7 @@ impl App {
         if dialog == Dialog::Guide {
             let modal = Modal::new(Id::unique("byte-popup"))
                 .frame(Frame::NONE)
-                .backdrop_color(Color32::from_rgba_unmultiplied(3, 7, 15, 180))
+                .backdrop_color(pal.backdrop(180))
                 .show(ctx, |ui| {
                     let (r, _) =
                         ui.allocate_exact_size(vec2(340.0, dims.y.min(835.)), Sense::hover());
@@ -74,22 +76,31 @@ impl App {
         let (size, name, icon, color) = match &dialog {
             Dialog::Guide => unreachable!(),
             Dialog::Instrument(kind) => {
-                let (name, g, c) = kind.style();
+                let (name, g, c) = kind.style(pal);
                 (vec2(876.0, 646.0).min(dims), name, g, c)
             }
             Dialog::Settings => (
-                vec2(722.0, 583.0).min(dims),
-                "SETTINGS",
+                vec2(742.0, 587. + appearance::PICKER_HEIGHT).min(dims),
+                if pal.id == Skin::MacOS {
+                    "Settings"
+                } else {
+                    "SETTINGS"
+                },
                 Glyph::Settings,
-                MINT,
+                pal.accent,
             ),
             Dialog::Mac(idx) => (
                 vec2(900., if *idx == 0 { 645. } else { 765. }).min(dims),
                 "MACHINE",
                 Glyph::Computer,
-                VIOLET,
+                pal.secondary,
             ),
-            Dialog::Swarm => (vec2(700., 530.).min(dims), "SWARM", Glyph::Swarm, VIOLET),
+            Dialog::Swarm => (
+                vec2(700., 530.).min(dims),
+                "SWARM",
+                Glyph::Swarm,
+                pal.secondary,
+            ),
             Dialog::Tree => (
                 vec2(1220., 748.).min(dims),
                 if self.tree.as_ref().is_some_and(|t| t.is_usage()) {
@@ -104,14 +115,19 @@ impl App {
                 } else {
                     Glyph::Tree
                 },
-                MINT,
+                pal.accent,
             ),
-            Dialog::Fleets => (vec2(1220., 748.).min(dims), "FLEETS", Glyph::Swarm, VIOLET),
+            Dialog::Fleets => (
+                vec2(1220., 748.).min(dims),
+                "FLEETS",
+                Glyph::Swarm,
+                pal.secondary,
+            ),
             Dialog::Agents => (
                 vec2(1040., 636.).min(dims),
                 "AGENT BOARD",
                 Glyph::Group,
-                CYAN,
+                pal.network,
             ),
             Dialog::Report => (
                 vec2(1136., 724.).min(dims),
@@ -121,16 +137,26 @@ impl App {
                     "SWARM REPORT"
                 },
                 Glyph::Time,
-                MINT,
+                pal.accent,
             ),
-            Dialog::Recording => (vec2(688., 538.).min(dims), "HISTORY", Glyph::Time, MINT),
+            Dialog::Recording => (
+                vec2(688., 538.).min(dims),
+                "HISTORY",
+                Glyph::Time,
+                pal.accent,
+            ),
             Dialog::Viewer => (
                 vec2(676., 478.).min(dims),
                 "WEB VIEWER",
                 Glyph::Network,
-                CYAN,
+                pal.network,
             ),
-            Dialog::Licenses => (vec2(830., 620.).min(dims), "LICENSES", Glyph::List, MINT),
+            Dialog::Licenses => (
+                vec2(830., 620.).min(dims),
+                "LICENSES",
+                Glyph::List,
+                pal.accent,
+            ),
             Dialog::Process(id) => (
                 if matches!(id, Identity::Group(_)) {
                     vec2(900., 650.)
@@ -144,20 +170,27 @@ impl App {
                     "PROCESS DETAILS"
                 },
                 Glyph::Task,
-                MINT,
+                pal.accent,
             ),
         };
         let modal = Modal::new(Id::unique(("detail", &dialog)))
             .frame(Frame::NONE)
-            .backdrop_color(Color32::from_rgba_unmultiplied(3, 7, 15, 198))
+            .backdrop_color(pal.backdrop(198))
             .show(ctx, |ui| {
                 let (r, _) = ui.allocate_exact_size(size, Sense::hover());
                 let p = ui.painter().clone();
-                panel(&p, r, blend(EDGE, color, 0.43), PANEL);
+                panel(&p, r, blend(pal.edge, color, 0.43), pal.panel);
                 let inner = r.shrink(22.0);
                 let y = r.top() + 32.0;
                 icon.paint(&p, pos2(inner.left() + 12.0, y), 24.0, color);
-                let title = left(&p, inner.left() + 35.0, y, name, pixel(28.0), BRIGHT);
+                let title = left(
+                    &p,
+                    inner.left() + 35.0,
+                    y,
+                    name,
+                    pal.display(28.0),
+                    pal.bright,
+                );
                 if button(
                     ui,
                     rect(inner.right() - 29.0, y - 14.0, 29.0, 29.0),
@@ -169,7 +202,7 @@ impl App {
                     ui.close();
                 }
                 let mut content = inner.with_min_y(r.top() + 61.0);
-                hline(&p, inner.left(), r.top() + 56.0, inner.width(), EDGE);
+                hline(&p, inner.left(), r.top() + 56.0, inner.width(), pal.edge);
                 match &dialog {
                     Dialog::Guide => unreachable!(),
                     Dialog::Licenses => {
@@ -252,7 +285,7 @@ impl App {
                                 content.center().y,
                                 "Clearing saved history…",
                                 sans(15.),
-                                MINT,
+                                pal.accent,
                             );
                             ctx.request_repaint_after(Duration::from_millis(150));
                         } else {
@@ -297,7 +330,12 @@ impl App {
                         ) {
                             self.dialog = Some(Dialog::Licenses);
                         }
-                        self.settings(ui, content);
+                        let height = 501. + appearance::PICKER_HEIGHT;
+                        if content.height() < height {
+                            scroll(ui, content, height, |ui, r| self.settings(ui, r));
+                        } else {
+                            self.settings(ui, content);
+                        }
                     }
                     Dialog::Process(key) => {
                         if let Identity::Process(pid, start) = key
@@ -371,7 +409,7 @@ impl App {
                             ),
                             &subtitle,
                             sans(14.0),
-                            INK,
+                            pal.text,
                             false,
                         );
                         content.set_top(content.top() + 11.0);
@@ -389,13 +427,14 @@ impl App {
     }
 
     fn recording(&mut self, ui: &Ui, r: Rect) {
+        let pal = palette(ui.ctx());
         use crate::archive::Mode;
         let p = ui.painter();
         let x = r.left();
         let y = r.top() + 22.;
         let previous = (self.recorder.mode, self.swarm.background);
         let mut picked = false;
-        left(p, x, y, "Record on this Mac", sans(16.), BRIGHT);
+        left(p, x, y, "Record on this Mac", sans(16.), pal.bright);
         for (start, width, label, mode) in [
             (245., 63., "Off", Mode::Off),
             (315., 113., "Load only", Mode::Load),
@@ -422,8 +461,8 @@ impl App {
                 "Sample the five busiest processes per host about every five seconds."
             }
         };
-        left(p, x, y + 38., detail, sans(14.), INK);
-        left(p, x, y + 73., "Monitor saved hosts", sans(15.), BRIGHT);
+        left(p, x, y + 38., detail, sans(14.), pal.text);
+        left(p, x, y + 73., "Monitor saved hosts", sans(15.), pal.bright);
         for (start, width, label, always) in [
             (245., 166., "Only in Swarm", false),
             (418., 202., "While MacRes is open", true),
@@ -456,11 +495,18 @@ impl App {
                 "SSH starts in Swarm and stops when you leave. Pause stops all sampling."
             },
             sans(12.5),
-            MUTED,
+            pal.muted,
         );
-        hline(p, x, y + 125., r.width(), LINE);
+        hline(p, x, y + 125., r.width(), pal.line);
         let y = y + 39.;
-        left(p, x, y + 115., "LOCAL SQLITE HISTORY", pixel(21.), BRIGHT);
+        left(
+            p,
+            x,
+            y + 115.,
+            "LOCAL SQLITE HISTORY",
+            pal.display(21.),
+            pal.bright,
+        );
         for (i, (name, value)) in [
             (
                 "CPU, RAM, disk and network",
@@ -473,14 +519,14 @@ impl App {
         .enumerate()
         {
             let y = y + 146. + i as f32 * 27.;
-            left(p, x, y, name, sans(13.5), MUTED);
+            left(p, x, y, name, sans(13.5), pal.muted);
             right(
                 p,
                 r.right(),
                 y,
                 value,
                 if i == 2 { mono(12.) } else { sans(13.5) },
-                INK,
+                pal.text,
             );
         }
         left(
@@ -489,14 +535,14 @@ impl App {
             y + 228.,
             "Apps running as your user can read the database. Command lines and SSH keys are excluded.",
             sans(12.5),
-            MUTED,
+            pal.muted,
         );
-        hline(p, x, y + 251., r.width(), LINE);
-        left(p, x, y + 278., "AGENT CLI", pixel(21.), BRIGHT);
+        hline(p, x, y + 251., r.width(), pal.line);
+        left(p, x, y + 278., "AGENT CLI", pal.display(21.), pal.bright);
         let cmd = "macres swarm load --since 15m --json";
         let bar = rect(x, y + 300., r.width() - 118., 34.);
-        field(p, bar, EDGE, INSET);
-        left(p, x + 10., bar.center().y, cmd, mono(13.), MINT);
+        field(p, bar, pal.edge, pal.inset);
+        left(p, x + 10., bar.center().y, cmd, mono(13.), pal.accent);
         if action(
             ui,
             rect(r.right() - 108., y + 300., 108., 34.),
@@ -506,24 +552,24 @@ impl App {
             ui.ctx().copy_text(cmd.into());
         }
         if let Some(message) = self.monitoring_save.error() {
-            left(p, x, y + 356., message, sans(13.), CORAL);
+            left(p, x, y + 356., message, sans(13.), pal.danger);
         } else if let Some(status) = self.recorder.clear_status() {
             use crate::archive::ClearStatus;
             let (message, color) = match status {
                 ClearStatus::Clearing => {
                     ui.ctx()
                         .request_repaint_after(std::time::Duration::from_millis(150));
-                    ("Clearing saved history…", MINT)
+                    ("Clearing saved history…", pal.accent)
                 }
-                ClearStatus::Cleared => ("Saved history cleared.", MINT),
+                ClearStatus::Cleared => ("Saved history cleared.", pal.accent),
                 ClearStatus::Failed => (
                     "Could not confirm deletion. Check the history folder or other open windows.",
-                    CORAL,
+                    pal.danger,
                 ),
             };
             left(p, x, y + 356., message, sans(13.), color);
         } else if let Some(problem) = self.recorder.problem() {
-            left(p, x, y + 356., problem, sans(13.), CORAL);
+            left(p, x, y + 356., problem, sans(13.), pal.danger);
         } else {
             left(
                 p,
@@ -531,7 +577,7 @@ impl App {
                 y + 356.,
                 "Reads saved measurements without opening SSH connections.",
                 sans(13.),
-                MUTED,
+                pal.muted,
             );
         }
         let bottom = r.bottom() - 19.;
@@ -542,7 +588,7 @@ impl App {
                 bottom,
                 "Delete all saved sessions for every host?",
                 sans(13.5),
-                CORAL,
+                pal.danger,
             );
             if action(
                 ui,
@@ -574,12 +620,16 @@ impl App {
     }
 
     fn settings(&mut self, ui: &Ui, r: Rect) {
+        let top = r.top() + appearance::PICKER_HEIGHT;
+        self.theme = appearance::picker(ui, r.with_max_y(top), self.theme, &self.byte);
+        let r = r.with_min_y(top);
+        let pal = palette(ui.ctx());
         let x = r.left();
         let painter = ui.painter().clone();
         let p = &painter;
         let y = r.top() + 28.0;
         let row = |name: &str, line: f32| {
-            left(p, x, line, name, sans(15.0), INK);
+            left(p, x, line, name, sans(15.0), pal.text);
         };
         row("Refresh all hosts", y);
         row("History window", y + 45.0);
@@ -597,7 +647,7 @@ impl App {
             }
         }
         self.history_picker(ui, rect(r.right() - 288., y + 30., 291., 30.), "view-span");
-        hline(p, x, y + 71.0, r.width(), LINE);
+        hline(p, x, y + 71.0, r.width(), pal.line);
         if toggle(
             ui,
             r,
@@ -619,6 +669,8 @@ impl App {
             self.schedule.gpu_sensors = !self.schedule.gpu_sensors;
             self.monitor.change(self.schedule);
         }
+        let guide = pal.id.guide().name();
+        let reactions = format!("{guide} reactions");
         for (line, name, setting, enabled) in [
             (
                 y + 207.,
@@ -628,7 +680,7 @@ impl App {
             ),
             (
                 y + 247.,
-                "Byte reactions",
+                reactions.as_str(),
                 &mut self.reactions_override,
                 &mut self.byte_reactions,
             ),
@@ -651,9 +703,9 @@ impl App {
             y + 275.,
             "System follows Reduce Motion in macOS.",
             sans(12.7),
-            MUTED,
+            pal.muted,
         );
-        hline(p, x, y + 292., r.width(), LINE);
+        hline(p, x, y + 292., r.width(), pal.line);
         let y = y + 94.;
         let connected = self.sample.power.sensors;
         let status = if connected {
@@ -663,29 +715,41 @@ impl App {
         } else {
             "Counters only  •  Metal"
         };
-        left(p, x, y + 218.0, "Monitoring", sans(15.0), BRIGHT);
+        left(p, x, y + 218.0, "Monitoring", sans(15.0), pal.bright);
         right(
             p,
             r.right(),
             y + 218.0,
             status,
             mono(13.0),
-            if connected { MINT } else { MUTED },
+            if connected { pal.accent } else { pal.muted },
         );
-        hline(p, x, y + 240., r.width(), LINE);
-        left(p, x, y + 262., "SHORTCUTS", pixel(21.), BRIGHT);
+        hline(p, x, y + 240., r.width(), pal.line);
+        left(
+            p,
+            x,
+            y + 262.,
+            if pal.id == Skin::MacOS {
+                "Shortcuts"
+            } else {
+                "SHORTCUTS"
+            },
+            pal.display(21.),
+            pal.bright,
+        );
         right(
             p,
             r.right(),
             y + 262.,
             format!("MacRes   v{}", env!("CARGO_PKG_VERSION")),
             mono(12.5),
-            MUTED,
+            pal.muted,
         );
+        let shortcut = format!("Show or hide {guide}");
         for (i, (key, action)) in [
             ("Space", "Pause or resume"),
             ("1–6", "Open a panel"),
-            ("B", "Show or hide Byte"),
+            ("B", shortcut.as_str()),
             ("Cmd F", "Filter list"),
             ("G", "Group by app"),
             ("F", "Full list"),
@@ -701,13 +765,14 @@ impl App {
         {
             let x = x + (i % 3) as f32 * (r.width() / 3.0);
             let y = y + 287.0 + (i / 3) as f32 * 26.0;
-            left(p, x, y, key, mono(12.0), MINT);
+            left(p, x, y, key, mono(12.0), pal.accent);
             let indent = if key.len() > 8 { 82.0 } else { 57.0 };
-            left(p, x + indent, y, action, sans(12.8), INK);
+            left(p, x + indent, y, action, sans(12.8), pal.text);
         }
     }
 
     fn process_detail(&mut self, ui: &Ui, r: Rect, key: &Identity) {
+        let pal = palette(ui.ctx());
         let painter = ui.painter().clone();
         let p = &painter;
         let grouped = matches!(key, Identity::Group(_));
@@ -722,7 +787,7 @@ impl App {
                     "This process has ended."
                 },
                 sans(16.0),
-                MUTED,
+                pal.muted,
             );
             return;
         };
@@ -733,7 +798,7 @@ impl App {
         } else {
             format!("PID {}", row.pid)
         };
-        let id_rect = right(p, r.right(), y, id, mono(14.0), MUTED);
+        let id_rect = right(p, r.right(), y, id, mono(14.0), pal.muted);
         if let Some(texture) = self.icons.get(row.pid, row.started, &row.name) {
             p.image(
                 texture,
@@ -742,14 +807,14 @@ impl App {
                 Color32::WHITE,
             );
         } else {
-            Glyph::App.paint(p, pos2(x + 14.0, y), 24.0, BLUE);
+            Glyph::App.paint(p, pos2(x + 14.0, y), 24.0, pal.memory);
         }
         fit(
             p,
             rect(x + 39.0, y - 17.0, id_rect.left() - x - 50.0, 34.0),
             &row.name,
             sans(20.0),
-            BRIGHT,
+            pal.bright,
             false,
         );
         let summary = if grouped {
@@ -798,7 +863,7 @@ impl App {
             rect(x, y + 20.0, r.width(), 23.0),
             &summary,
             sans(13.5),
-            MUTED,
+            pal.muted,
             false,
         );
         let y = if grouped {
@@ -828,7 +893,7 @@ impl App {
                 (r.width() + 8.0) / 4.0 - 8.0,
                 70.0,
             );
-            field(p, cell, LINE, INSET);
+            field(p, cell, pal.line, pal.inset);
             let label = match col {
                 Column::Net => "Network I/O",
                 Column::Read => "Disk read",
@@ -842,7 +907,7 @@ impl App {
                 cell.top() + 18.0,
                 label,
                 sans(13.0),
-                MUTED,
+                pal.muted,
             );
             left(
                 p,
@@ -850,7 +915,7 @@ impl App {
                 cell.top() + 45.0,
                 cell_text(row, col),
                 mono(16.0),
-                column_color(col),
+                column_color(pal, col),
             );
             ui.interact(cell, ui.scope_id().with(("info", col)), Sense::hover())
                 .on_hover_text(col.hint());
@@ -865,13 +930,13 @@ impl App {
             cell_text(row, Column::CpuPower),
             cell_text(row, Column::GpuPower)
         );
-        let rail_rect = right(p, r.right(), y + 230.0, rails, mono(12.5), GOLD);
+        let rail_rect = right(p, r.right(), y + 230.0, rails, mono(12.5), pal.warning);
         fit(
             p,
             rect(x, y + 218.0, rail_rect.left() - x - 12., 24.),
             extras,
             sans(13.5),
-            INK,
+            pal.text,
             false,
         );
         left(
@@ -884,7 +949,7 @@ impl App {
                 "Power estimates use CPU and GPU activity. The process has no individual wattmeter."
             },
             sans(13.0),
-            MUTED,
+            pal.muted,
         );
         let network = if row.network.is_none() {
             "Waiting for per-process traffic from macOS nettop."
@@ -892,17 +957,24 @@ impl App {
             "Network combines incoming and outgoing traffic on external links."
         };
         if y + 287. < r.bottom() - 50. {
-            left(p, x, y + 277.0, network, sans(13.0), MUTED);
+            left(p, x, y + 277.0, network, sans(13.0), pal.muted);
         }
         if y + 314. < r.bottom() - 50.
             && row.count == 1
             && let Some(note) = self.byte.process_note(row.pid, row.started)
         {
-            Glyph::Talk.paint(p, pos2(x + 8., y + 303.), 16., VIOLET);
-            left(p, x + 23., y + 303., "Byte", sans(13.), VIOLET);
-            left(p, x + 62., y + 303., note, mono(12.5), INK);
+            Glyph::Talk.paint(p, pos2(x + 8., y + 303.), 16., pal.secondary);
+            left(
+                p,
+                x + 23.,
+                y + 303.,
+                pal.id.guide().name(),
+                sans(13.),
+                pal.secondary,
+            );
+            left(p, x + 62., y + 303., note, mono(12.5), pal.text);
         }
-        hline(p, x, r.bottom() - 50.0, r.width(), LINE);
+        hline(p, x, r.bottom() - 50.0, r.width(), pal.line);
         let b = rect(r.right() - 154.0, r.bottom() - 35.0, 154.0, 34.0);
         let search = if grouped {
             action(ui, b, "Show processes", Glyph::List)
@@ -933,6 +1005,7 @@ impl App {
 }
 
 pub(super) fn action(ui: &Ui, r: Rect, name: &str, glyph: Glyph) -> bool {
+    let pal = palette(ui.ctx());
     let response = click(ui, r, name);
     let hot = response.hovered() || response.has_focus();
     let painter = ui.painter().clone();
@@ -940,15 +1013,23 @@ pub(super) fn action(ui: &Ui, r: Rect, name: &str, glyph: Glyph) -> bool {
     field(
         p,
         r,
-        if hot { MINT } else { EDGE },
-        if hot { rgb(0x173539) } else { RAISED },
+        if hot { pal.accent } else { pal.edge },
+        if hot { pal.active_bg } else { pal.raised },
     );
-    glyph.paint(p, pos2(r.left() + 20.0, r.center().y), 15.0, MINT);
-    left(p, r.left() + 37.0, r.center().y, name, sans(14.0), BRIGHT);
+    glyph.paint(p, pos2(r.left() + 20.0, r.center().y), 15.0, pal.accent);
+    left(
+        p,
+        r.left() + 37.0,
+        r.center().y,
+        name,
+        sans(14.0),
+        pal.bright,
+    );
     response.clicked()
 }
 
 fn toggle(ui: &Ui, r: Rect, y: f32, name: &str, hint: &str, on: bool) -> bool {
+    let pal = palette(ui.ctx());
     let response = click(ui, rect(r.left(), y - 23.0, r.width(), 51.0), name);
     let hot = response.hovered() || response.has_focus();
     let painter = ui.painter().clone();
@@ -959,20 +1040,32 @@ fn toggle(ui: &Ui, r: Rect, y: f32, name: &str, hint: &str, on: bool) -> bool {
         y - 7.0,
         name,
         sans(15.0),
-        if hot { BRIGHT } else { INK },
+        if hot { pal.bright } else { pal.text },
     );
-    left(p, r.left(), y + 13.0, hint, sans(12.7), MUTED);
+    left(p, r.left(), y + 13.0, hint, sans(12.7), pal.muted);
     switch(p, r.right(), y, on);
     response.clicked()
 }
 
 pub(super) fn switch(p: &Painter, edge: f32, y: f32, on: bool) {
+    let pal = palette(p.ctx());
     let field_r = rect(edge - 48.0, y - 10.0, 48.0, 23.0);
+    if pal.id == Skin::MacOS {
+        let track = field_r.with_min_x(edge - 40.);
+        let knob = pos2(
+            if on { edge - 11.5 } else { track.left() + 11.5 },
+            track.center().y,
+        );
+        p.rect_filled(track, 12., if on { pal.accent } else { pal.readout_edge });
+        p.circle_filled(knob + vec2(0., 0.7), 10., Color32::from_black_alpha(28));
+        p.circle_filled(knob, 9.5, Color32::WHITE);
+        return;
+    }
     field(
         p,
         field_r,
-        if on { MINT } else { DIM },
-        if on { rgb(0x153735) } else { INSET },
+        if on { pal.accent } else { pal.dim },
+        if on { pal.active_bg } else { pal.inset },
     );
     let knob = rect(
         if on {
@@ -984,51 +1077,52 @@ pub(super) fn switch(p: &Painter, edge: f32, y: f32, on: bool) {
         16.0,
         15.0,
     );
-    fill(p, knob, if on { MINT } else { MUTED });
+    fill(p, knob, if on { pal.accent } else { pal.muted });
     if on {
-        Glyph::Check.paint(p, knob.center(), 11.0, INSET);
+        Glyph::Check.paint(p, knob.center(), 11.0, pal.inset);
     }
 }
 
 impl Dashboard<'_> {
     fn detail(&self, ui: &mut Ui, r: Rect, kind: Instrument) {
+        let pal = palette(ui.ctx());
         let rail = self.data.power_reading().0;
         let mut temperature_source = None;
         let lines = match kind {
             Instrument::Cpu => {
-                let mut lines = vec![self.trace("CPU load", Metric::Cpu, MINT)];
+                let mut lines = vec![self.trace("CPU load", Metric::Cpu, pal.accent)];
                 temperature_source = self.history.recent_temperature_source();
                 if temperature_source.is_some() {
-                    lines.push(self.trace("CPU temperature", Metric::CpuTemp, GOLD));
+                    lines.push(self.trace("CPU temperature", Metric::CpuTemp, pal.warning));
                 }
                 lines
             }
             Instrument::Gpu => vec![
-                self.trace("GPU load", Metric::Gpu, VIOLET),
-                self.trace("GPU memory", Metric::Vram, BLUE),
+                self.trace("GPU load", Metric::Gpu, pal.secondary),
+                self.trace("GPU memory", Metric::Vram, pal.memory),
             ],
             Instrument::Memory => vec![
-                self.trace("Physical", Metric::Memory, BLUE),
-                self.trace("Pressure", Metric::Pressure, VIOLET),
+                self.trace("Physical", Metric::Memory, pal.memory),
+                self.trace("Pressure", Metric::Pressure, pal.secondary),
             ],
             Instrument::Power => {
                 let mut traces = Vec::new();
                 if matches!(rail, Rail::Components | Rail::System) {
-                    traces.push(self.trace(rail.label(), Metric::Power(rail), GOLD));
+                    traces.push(self.trace(rail.label(), Metric::Power(rail), pal.warning));
                 }
                 traces.extend([
-                    self.trace("CPU", Metric::CpuPower, MINT),
-                    self.trace("GPU", Metric::GpuPower, VIOLET),
+                    self.trace("CPU", Metric::CpuPower, pal.accent),
+                    self.trace("GPU", Metric::GpuPower, pal.secondary),
                 ]);
                 traces
             }
             Instrument::Network => vec![
-                self.trace("Download", Metric::Download, CYAN),
-                self.trace("Upload", Metric::Upload, PINK),
+                self.trace("Download", Metric::Download, pal.network),
+                self.trace("Upload", Metric::Upload, pal.upload),
             ],
             Instrument::Disk => vec![
-                self.trace("Read", Metric::Read, CORAL),
-                self.trace("Write", Metric::Write, GOLD),
+                self.trace("Read", Metric::Read, pal.danger),
+                self.trace("Write", Metric::Write, pal.warning),
             ],
         };
         let mirrored = matches!(kind, Instrument::Network | Instrument::Disk);
@@ -1060,20 +1154,20 @@ impl Dashboard<'_> {
         let col = |i: usize| r.right() - 10.0 - (3 - i) as f32 * pitch;
         let hover_x = col(0) - pitch;
         let header_y = y;
-        left(p, x, y, "Sensor", sans(13.0), MUTED);
+        left(p, x, y, "Sensor", sans(13.0), pal.muted);
         for (i, name) in ["Current", "Minimum", "Average", "Peak"]
             .into_iter()
             .enumerate()
         {
-            right(p, col(i), y, name, sans(13.0), MUTED);
+            right(p, col(i), y, name, sans(13.0), pal.muted);
         }
         y += 15.0;
         for (i, t) in lines.iter().enumerate() {
             if i % 2 == 0 {
-                fill(p, rect(x, y, r.width(), 32.0), RAISED);
+                fill(p, rect(x, y, r.width(), 32.0), pal.raised);
             }
             fill(p, rect(x + 8.0, y + 12.0, 7.0, 7.0), t.color);
-            left(p, x + 24.0, y + 16.0, t.name, sans(14.0), BRIGHT);
+            left(p, x + 24.0, y + 16.0, t.name, sans(14.0), pal.bright);
             let s = t.stats();
             let last = t.data.points.last().and_then(|v| v.1);
             for (j, v) in [last, Some(s.min), Some(s.avg), Some(s.max)]
@@ -1086,7 +1180,7 @@ impl Dashboard<'_> {
                     y + 16.0,
                     fmt::metric(t.metric, v.filter(|_| s.count > 0)),
                     mono(13.5),
-                    if j == 0 { t.color } else { INK },
+                    if j == 0 { t.color } else { pal.text },
                 );
             }
             y += 32.0;
@@ -1098,9 +1192,9 @@ impl Dashboard<'_> {
                 pitch + 3.,
                 y - header_y + 14.,
             );
-            field(p, slot, READOUT_EDGE, rgb(0x17283e));
-            Glyph::Time.paint(p, pos2(slot.left() + 14., header_y), 13., MUTED);
-            right(p, hover_x, header_y, sample.label(), mono(12.), BRIGHT);
+            field(p, slot, pal.readout_edge, pal.readout);
+            Glyph::Time.paint(p, pos2(slot.left() + 14., header_y), 13., pal.muted);
+            right(p, hover_x, header_y, sample.label(), mono(12.), pal.bright);
             for (i, t) in lines.iter().enumerate() {
                 let value = sample.value(t);
                 let line_y = header_y + 31. + i as f32 * 32.;
@@ -1109,13 +1203,13 @@ impl Dashboard<'_> {
                     rect(slot.left() + 6., line_y - 11., pitch - 11., 22.),
                     &fmt::metric(t.metric, value),
                     mono(13.5),
-                    if value.is_some() { t.color } else { MUTED },
+                    if value.is_some() { t.color } else { pal.muted },
                     true,
                 );
             }
         }
         y += 11.0;
-        hline(p, x, y, r.width(), EDGE);
+        hline(p, x, y, r.width(), pal.edge);
         let lower = r.with_min_y(y + 9.0);
         match kind {
             Instrument::Cpu => self.processor_info(ui, lower, temperature_source),
@@ -1127,6 +1221,7 @@ impl Dashboard<'_> {
     }
 
     fn processor_info(&self, ui: &mut Ui, r: Rect, temperature_source: Option<&str>) {
+        let pal = palette(ui.ctx());
         let painter = ui.painter().clone();
         let p = &painter;
         let h = &self.data.host;
@@ -1136,13 +1231,13 @@ impl Dashboard<'_> {
         } else {
             format!("{} CPU cores    /    {}", h.physical_cores, h.topology)
         };
-        let clock = right(p, r.right(), y, fmt::clock(h.freq_mhz), mono(13.), INK);
+        let clock = right(p, r.right(), y, fmt::clock(h.freq_mhz), mono(13.), pal.text);
         fit(
             p,
             rect(r.left(), y - 11., clock.left() - r.left() - 8., 22.),
             &subtitle,
             sans(14.),
-            BRIGHT,
+            pal.bright,
             false,
         );
         let core_r = if let Some(source) = temperature_source {
@@ -1151,7 +1246,7 @@ impl Dashboard<'_> {
                 rect(r.left(), y + 9., r.width(), 22.),
                 &format!("Temperature sensor   ·   {source}"),
                 sans(13.),
-                GOLD,
+                pal.warning,
                 false,
             );
             r.with_min_y(y + 45.)
@@ -1175,16 +1270,23 @@ impl Dashboard<'_> {
                     .get(i)
                     .filter(|&&v| v > 0)
                     .map_or_else(String::new, |&v| fmt::clock(v));
-                field(p, slot, READOUT_EDGE, rgb(0x17283e));
-                left(p, slot.left() + 9., y, h.core_label(i), sans(13.), BRIGHT);
-                right(p, slot.left() + 140., y, clock, mono(12.), INK);
+                field(p, slot, pal.readout_edge, pal.readout);
+                left(
+                    p,
+                    slot.left() + 9.,
+                    y,
+                    h.core_label(i),
+                    sans(13.),
+                    pal.bright,
+                );
+                right(p, slot.left() + 140., y, clock, mono(12.), pal.text);
                 right(
                     p,
                     slot.right() - 9.,
                     y,
                     fmt::percent(Some(h.cores[i])),
                     mono(13.),
-                    MINT,
+                    pal.accent,
                 );
             }
         } else {
@@ -1194,12 +1296,13 @@ impl Dashboard<'_> {
                 core_r.center().y,
                 "Waiting for CPU counters",
                 sans(14.0),
-                MUTED,
+                pal.muted,
             );
         }
     }
 
     fn power_info(&self, ui: &mut Ui, r: Rect) {
+        let pal = palette(ui.ctx());
         let power = &self.data.power;
         let mut fields = vec![
             (
@@ -1245,11 +1348,12 @@ impl Dashboard<'_> {
             rect(r.left(), r.bottom() - 29., r.width(), 24.),
             note,
             sans(13.0),
-            MUTED,
+            pal.muted,
             false,
         );
     }
     fn gpu_info(&self, ui: &Ui, r: Rect) {
+        let pal = palette(ui.ctx());
         let Some(g) = &self.data.gpu else {
             return;
         };
@@ -1273,7 +1377,7 @@ impl Dashboard<'_> {
             r.bottom() - 13.,
             "GPU load uses the device counter when available. Active state includes time awake between jobs.",
             sans(13.),
-            MUTED,
+            pal.muted,
         );
     }
     fn memory_info(&self, ui: &Ui, r: Rect) {
@@ -1301,6 +1405,7 @@ impl Dashboard<'_> {
         pairs(ui, r, &fields);
     }
     fn io_info(&self, ui: &mut Ui, r: Rect, kind: Instrument) {
+        let pal = palette(ui.ctx());
         let h = &self.data.host;
         let disk = kind == Instrument::Disk;
         let headers = if disk {
@@ -1316,9 +1421,9 @@ impl Dashboard<'_> {
         let x = r.left();
         let right_col = |i: usize| r.right() - 17.0 - (4 - i) as f32 * 134.0;
         let y = r.top() + 14.0;
-        left(ui.painter(), x, y, headers[0], sans(13.5), MUTED);
+        left(ui.painter(), x, y, headers[0], sans(13.5), pal.muted);
         for (i, name) in headers.into_iter().enumerate().skip(1) {
-            right(ui.painter(), right_col(i), y, name, sans(13.5), MUTED);
+            right(ui.painter(), right_col(i), y, name, sans(13.5), pal.muted);
         }
         let area = r.with_min_y(r.top() + 31.0);
         if count == 0 {
@@ -1328,7 +1433,7 @@ impl Dashboard<'_> {
                 area.center().y,
                 "No active devices",
                 sans(14.0),
-                MUTED,
+                pal.muted,
             );
             return;
         }
@@ -1338,7 +1443,7 @@ impl Dashboard<'_> {
             let device_width = right_col(1) - x - 137.0;
             for i in 0..count {
                 let y = body.top() + 58.0 * i as f32;
-                hline(p, x, y, body.width(), LINE);
+                hline(p, x, y, body.width(), pal.line);
                 let rate = |v, valid: bool| {
                     if valid {
                         fmt::rate(v)
@@ -1354,7 +1459,7 @@ impl Dashboard<'_> {
                         rect(x, y + 6., device_width, 22.),
                         &title,
                         mono(13.),
-                        BRIGHT,
+                        pal.bright,
                         false,
                     );
                     fit(
@@ -1362,11 +1467,11 @@ impl Dashboard<'_> {
                         rect(x, y + 26., device_width, 19.),
                         &d.model,
                         sans(12.),
-                        MUTED,
+                        pal.muted,
                         false,
                     );
                     if let Some(pct) = percent(d.used, d.total) {
-                        segmented(p, rect(x, y + 47., device_width, 5.), pct, CORAL, 7.);
+                        segmented(p, rect(x, y + 47., device_width, 5.), pct, pal.danger, 7.);
                     }
                     let capacity = |v| {
                         if d.total > 0 {
@@ -1382,7 +1487,7 @@ impl Dashboard<'_> {
                             rate(d.read_bps, d.valid),
                             rate(d.write_bps, d.valid),
                         ],
-                        [INK, INK, CORAL, GOLD],
+                        [pal.text, pal.text, pal.danger, pal.warning],
                     )
                 } else {
                     let n = &h.network.interfaces[i];
@@ -1391,7 +1496,7 @@ impl Dashboard<'_> {
                         rect(x, y + 7.0, device_width, 22.0),
                         &n.name,
                         sans(14.0),
-                        BRIGHT,
+                        pal.bright,
                         false,
                     );
                     fit(
@@ -1399,7 +1504,7 @@ impl Dashboard<'_> {
                         rect(x, y + 27.0, device_width, 21.0),
                         &n.description,
                         sans(12.5),
-                        MUTED,
+                        pal.muted,
                         false,
                     );
                     (
@@ -1409,7 +1514,7 @@ impl Dashboard<'_> {
                             rate(n.down_bps, n.valid),
                             rate(n.up_bps, n.valid),
                         ],
-                        [INK, INK, CYAN, PINK],
+                        [pal.text, pal.text, pal.network, pal.upload],
                     )
                 };
                 for (j, text) in values.iter().enumerate() {
@@ -1421,6 +1526,7 @@ impl Dashboard<'_> {
 }
 
 fn pairs(ui: &Ui, r: Rect, fields: &[(&str, String)]) {
+    let pal = palette(ui.ctx());
     let painter = ui.painter().clone();
     let p = &painter;
     let rows = fields.len().div_ceil(2);
@@ -1429,17 +1535,17 @@ fn pairs(ui: &Ui, r: Rect, fields: &[(&str, String)]) {
     for (i, (name, text)) in fields.iter().enumerate() {
         let x = r.left() + (i % 2) as f32 * pitch;
         let y = r.top() + h * (i / 2) as f32;
-        left(p, x, y + h / 2.0, name, sans(14.0), MUTED);
+        left(p, x, y + h / 2.0, name, sans(14.0), pal.muted);
         fit(
             p,
             rect(x + 110.0, y, pitch - 146.0, h),
             text,
             mono(14.0),
-            INK,
+            pal.text,
             true,
         );
         if i / 2 + 1 < rows {
-            hline(p, x, y + h, pitch - 36.0, LINE);
+            hline(p, x, y + h, pitch - 36.0, pal.line);
         }
     }
 }

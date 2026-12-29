@@ -26,7 +26,16 @@ impl Byte {
         let what = title(spike.metric);
         let high = fmt::metric(spike.metric, Some(spike.value));
         let quiet = fmt::metric(spike.metric, Some(spike.quiet));
-        let mut line = format!("{what} hit {high}. Quiet periods averaged {quiet}.");
+        let mut line = match self.guide {
+            Persona::Byte => format!("{what} hit {high}. Quiet periods averaged {quiet}."),
+            Persona::Vega => {
+                format!("{what} spike confirmed at {high}. Quiet baseline averaged {quiet}.")
+            }
+            Persona::Riff => format!("{what} jumped to {high}! The quiet parts averaged {quiet}."),
+            Persona::Mica => format!(
+                "I spotted a jump in {what} to {high}. It averaged {quiet} during quieter stretches."
+            ),
+        };
         if mark.scope == Scope::Local
             && let Some(actor) = self.journal.spike_actor(&spike)
         {
@@ -64,26 +73,39 @@ impl Byte {
         line
     }
     pub(in crate::ui) fn spike_card(&self, ctx: &Context, mark: Highlight, paused: bool) {
+        let pal = palette(ctx);
         let painter = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::unique("byte-peak")));
         let line = self.describe(mark);
-        let text = painter.layout(line, sans(13.), BRIGHT, 206.);
+        let text = painter.layout(line, sans(13.), pal.bright, 206.);
         let rows = ((text.size().y + 7.) / 22.).ceil() as usize;
         let card = chart::readout_rect(ctx.content_rect(), mark.plot, rows);
-        panel(&painter, card, blend(EDGE, VIOLET, 0.65), PANEL);
+        panel(
+            &painter,
+            card,
+            blend(pal.edge, pal.secondary, 0.65),
+            pal.panel,
+        );
         let x = card.left() + 12.;
         let y = card.top() + 15.;
-        Glyph::Talk.paint(&painter, pos2(x + 7., y), 15., VIOLET);
-        left(&painter, x + 20., y, "BYTE", pixel(17.), BRIGHT);
+        Glyph::Talk.paint(&painter, pos2(x + 7., y), 15., pal.secondary);
+        left(
+            &painter,
+            x + 20.,
+            y,
+            self.guide.title(),
+            pal.display(17.),
+            pal.bright,
+        );
         right(
             &painter,
             card.right() - 12.,
             y,
             caption(mark, paused),
             mono(11.),
-            VIOLET,
+            pal.secondary,
         );
-        hline(&painter, x, card.top() + 28., card.width() - 24., EDGE);
-        painter.galley(pos2(x, card.top() + 34.), text, BRIGHT);
+        hline(&painter, x, card.top() + 28., card.width() - 24., pal.edge);
+        painter.galley(pos2(x, card.top() + 34.), text, pal.bright);
     }
 }
 

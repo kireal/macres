@@ -309,6 +309,14 @@ _Static_assert(sizeof(MRProcess) == 72, "MRProcess ABI changed");
 @end
 
 static MRMenuTarget *commands;
+static NSMenuItem *askGuide;
+
+void mr_guide_name(const char *name) {
+    @autoreleasepool {
+        askGuide.title = [NSString stringWithFormat:@"Ask %s…", name];
+    }
+}
+
 static NSMenuItem *action(NSString *title, NSString *key, NSInteger tag) {
     NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title
         action:@selector(performCommand:) keyEquivalent:key];
@@ -342,7 +350,8 @@ void mr_menu(void (*dispatch)(uint32_t)) {
         [view addItem:action(@"Swarm", @"k", 15)];
         [view addItem:action(@"Swarm Report…", @"r", 16)];
         [view addItem:action(@"App Patterns", @"9", 14)];
-        [view addItem:action(@"Ask Byte…", @"b", 9)];
+        askGuide = action(@"Ask Byte…", @"b", 9);
+        [view addItem:askGuide];
         [view addItem:NSMenuItem.separatorItem];
         [view addItem:action(@"Pause or Resume Sampling", @"p", 11)];
         [view addItem:action(@"Group by Application", @"g", 12)];

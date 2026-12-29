@@ -1,11 +1,12 @@
 //! Typed, local-only settings. No paths, commands or credentials cross this channel.
-use crate::archive::Mode;
+use crate::{archive::Mode, ui::Skin};
 use serde::{Deserialize, Serialize};
 
 pub(super) const USAGE: &str = "MacRes · settings for the running app
 
   macres settings status [--json]
   macres settings configure [--view this-mac|swarm] [--interval-ms 500|1000|2000|5000]
+      [--theme night|expanse|winamp|macos]
       [--monitor swarm|always] [--recording off|load|processes]
       [--byte on|off] [--local-containers on|off] [--dry-run] [--json]
 
@@ -42,6 +43,8 @@ pub enum Monitor {
 #[serde(deny_unknown_fields)]
 pub struct Request {
     pub settings: Operation,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub theme: Option<Skin>,
     pub view: Option<View>,
     pub interval_ms: Option<u64>,
     pub monitor: Option<Monitor>,
@@ -52,7 +55,8 @@ pub struct Request {
 }
 impl Request {
     pub fn persists(&self) -> bool {
-        self.interval_ms.is_some()
+        self.theme.is_some()
+            || self.interval_ms.is_some()
             || self.monitor.is_some()
             || self.recording.is_some()
             || self.byte.is_some()
@@ -82,6 +86,8 @@ impl Request {
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Status {
     pub view: View,
+    #[serde(default)]
+    pub theme: Skin,
     pub interval_ms: u64,
     pub monitor: Monitor,
     pub recording: Mode,
@@ -119,6 +125,9 @@ pub(super) fn parse(args: &[String]) -> Result<Request, &'static str> {
         match flag {
             "--json" | "--private" => (),
             "--dry-run" if !req.dry_run => req.dry_run = true,
+            "--theme" if req.theme.is_none() => {
+                req.theme = Some(args.next().and_then(Skin::parse).ok_or(Skin::USAGE)?);
+            }
             "--interval-ms" if req.interval_ms.is_none() => {
                 req.interval_ms = Some(args.next().and_then(|s| s.parse().ok()).ok_or(INTERVAL)?);
             }
@@ -158,6 +167,7 @@ pub(super) fn format(req: &Request, state: &Status, json: bool) -> String {
     if json {
         let mut reply = serde_json::json!(state);
         reply["schema_version"] = 1.into();
+        reply["guide"] = state.theme.guide().name().into();
         reply["command"] = serde_json::json!(req.settings);
         return reply.to_string();
     }
@@ -178,9 +188,11 @@ pub(super) fn format(req: &Request, state: &Status, json: bool) -> String {
     };
     let paused = if state.paused { " · paused" } else { "" };
     format!(
-        "{prefix}{view}{paused} · {} ms · monitor {monitor} · recording {} · Byte {} · local container detail {}",
+        "{prefix}{view}{paused} · {} · {} ms · monitor {monitor} · recording {} · {} {} · local container detail {}",
+        state.theme.name(),
         state.interval_ms,
         state.recording.label(),
+        state.theme.guide().name(),
         yes(state.byte),
         yes(state.local_containers)
     )
@@ -206,8 +218,17 @@ mod tests {
         assert_eq!(req.recording, Some(Mode::Load));
         assert_eq!(req.local_containers, Some(false));
         assert!(!read("configure --view this-mac").unwrap().persists());
+        for theme in Skin::ALL {
+            let req = read(&format!("configure --theme {}", theme.key())).unwrap();
+            assert_eq!(req.theme, Some(theme));
+            assert!(req.persists());
+        }
         for bad in [
             "configure",
+            "status --theme expanse",
+            "configure --theme",
+            "configure --theme arbitrary",
+            "configure --theme winamp --theme macos",
             "status --view swarm",
             "status --dry-run",
             "configure --interval-ms 1",

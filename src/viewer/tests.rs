@@ -100,6 +100,67 @@ fn one_public_hostname_and_no_wildcards_urls_or_ports() {
 }
 
 #[test]
+fn explore_colors_and_portraits_match_the_native_guide() {
+    use crate::ui::Skin;
+    let stylesheet = include_str!("inspect.css");
+    for skin in Skin::ALL {
+        let selector = if skin == Skin::Night {
+            ":root {".to_owned()
+        } else {
+            format!(":root[data-theme=\"{}\"] {{", skin.key())
+        };
+        let rules = stylesheet
+            .split_once(&selector)
+            .unwrap()
+            .1
+            .split('}')
+            .next()
+            .unwrap();
+        let palette = skin.palette();
+        macro_rules! roles {
+            ($($role:ident),*) => {
+                $(
+                    let c = palette.$role;
+                    let key = stringify!($role).replace('_', "-");
+                    let css = format!("--{key}:#{:02x}{:02x}{:02x};", c.r(), c.g(), c.b());
+                    assert!(rules.contains(&css), "{skin:?} missing {css}");
+                )*
+            }
+        }
+        roles!(
+            base,
+            header,
+            panel,
+            raised,
+            inset,
+            edge,
+            line,
+            bright,
+            text,
+            muted,
+            accent,
+            secondary,
+            memory,
+            positive,
+            warning,
+            network,
+            danger,
+            upload,
+            hover,
+            readout_edge,
+            active_bg,
+            active_edge,
+            alt_bg,
+            alt_edge,
+            bubble_bg,
+            bubble_edge
+        );
+        let guide = skin.guide().name().to_ascii_lowercase();
+        assert!(rules.contains(&format!("--portrait:url(\"/{guide}.png\")")));
+    }
+}
+
+#[test]
 fn static_shell_and_invalid_requests_never_start_capture() {
     let mut server = Server::start(0, Context::default(), None).unwrap();
     let port = server.port();
@@ -112,6 +173,14 @@ fn static_shell_and_invalid_requests_never_start_capture() {
     );
     assert_eq!(server.http.key.len(), 64);
     assert!(refresh(&mut server, true).is_none());
+    for name in ["skyline", "coast", "orbit", "byte", "vega", "riff", "mica"] {
+        let reply = call(
+            port,
+            &format!("GET /{name}.png HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n"),
+        );
+        assert!(reply.starts_with(b"HTTP/1.1 200 OK"), "{name}");
+        assert!(reply.windows(8).any(|s| s == b"\x89PNG\r\n\x1a\n"));
+    }
     for path in [
         "/",
         "/viewer.js",

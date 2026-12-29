@@ -32,6 +32,19 @@ pub(super) fn install(ctx: &Context) {
     unsafe { mr_menu(dispatch) }
 }
 
+pub(super) fn guide(name: &str) {
+    // No native menu on snapshot or headless test threads.
+    if !INBOX.with_borrow(|inbox| inbox.context.is_some()) {
+        return;
+    }
+    unsafe extern "C" {
+        fn mr_guide_name(name: *const std::ffi::c_char);
+    }
+    let name = std::ffi::CString::new(name).expect("static guide name");
+    // SAFETY: installed on the main thread. AppKit copies the name here.
+    unsafe { mr_guide_name(name.as_ptr()) }
+}
+
 /// Closing the window leaves recording, SSH and the viewer running.
 pub(super) fn hide() {
     unsafe extern "C" {

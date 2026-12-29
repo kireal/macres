@@ -62,11 +62,20 @@ const MacResCharts = (() => {
   // frame and cursor movement. Only new data, a resize or a time-range
   // change requires rebuilding them.
   function prepare(model,plot,rows,seconds,gap) {
-    const {canvas,cols,colors,cache}=model;
+    const {canvas,cols,cache}=model;
+    const theme=document.documentElement.dataset.theme;
     const rect=canvas.getBoundingClientRect(), w=rect.width, h=rect.height;
     if (w<=0 || h<=0) return;
     const dpr=Math.min(2,window.devicePixelRatio||1);
-    if (cache && cache.plot===plot && cache.seconds===seconds && cache.w===w && cache.h===h && cache.dpr===dpr) return cache;
+    if (cache && cache.theme===theme && cache.plot===plot && cache.seconds===seconds && cache.w===w && cache.h===h && cache.dpr===dpr) return cache;
+    // Re-read the two series and the backing surfaces only on a theme change.
+    // Keep the current chart, focus and time cursor in place.
+    if (!model.paint || model.paint.theme!==theme) {
+      const style=getComputedStyle(canvas);
+      const get=key=>style.getPropertyValue("--"+key).trim();
+      model.paint={theme,colors:[get("color"),get("other")],surface:get("panel"),ticks:get("line"),cursor:get("text")};
+    }
+    const {colors}=model.paint;
     const width=Math.round(w*dpr),height=Math.round(h*dpr);
     if (canvas.width!==width) canvas.width=width;
     if (canvas.height!==height) canvas.height=height;
@@ -98,19 +107,19 @@ const MacResCharts = (() => {
         if (Number.isFinite(v) && (!peak || v>peak.v)) peak={v,age,col};
       }
     }
-    model.cache={ctx,w,h,base,old,max,x,y,lines,grid,peak,plot,seconds,dpr};
+    model.cache={ctx,w,h,base,old,max,x,y,lines,grid,peak,plot,seconds,dpr,theme};
     return model.cache;
   }
 
   function paint(model,box,shift,remaining,cursor,detail,value) {
     if (!box) return;
-    const {ctx,w,h,base,x,y,max,old,lines,grid,peak,plot}=box, {cols,colors}=model;
+    const {ctx,w,h,base,x,y,max,old,lines,grid,peak,plot}=box, {cols,paint:{colors,surface,ticks}}=model;
     const dot=(px,py,c,radius)=>{
       ctx.beginPath(); ctx.arc(px,py,radius,0,2*Math.PI);
-      ctx.fillStyle=c; ctx.fill(); ctx.lineWidth=1.3; ctx.strokeStyle="#0c1221"; ctx.stroke();
+      ctx.fillStyle=c; ctx.fill(); ctx.lineWidth=1.3; ctx.strokeStyle=surface; ctx.stroke();
     };
     ctx.clearRect(0,0,w,h);
-    ctx.strokeStyle="#263650"; ctx.lineWidth=1;
+    ctx.strokeStyle=ticks; ctx.lineWidth=1;
     ctx.stroke(grid);
     ctx.save();
     // The interpolated scale stays between the previous and current bounds.
@@ -132,7 +141,7 @@ const MacResCharts = (() => {
     box.label=undefined;
     if (cursor) {
       const px=Math.min(w-1,Math.max(1,x(plot.stamp-cursor.at)));
-      ctx.strokeStyle="#cddbef"; ctx.lineWidth=1;
+      ctx.strokeStyle=model.paint.cursor; ctx.lineWidth=1;
       ctx.beginPath(); ctx.moveTo(px,0); ctx.lineTo(px,h); ctx.stroke();
       cols.forEach((col,i)=>{
         if (Number.isFinite(cursor.row?.[col])) dot(px,y(cursor.row[col]),colors[i],3.8);
@@ -149,7 +158,7 @@ const MacResCharts = (() => {
       const left=Math.max(0,Math.min(w-width,px-width/2));
       const top=py>24?py-23:py+6;
       box.label={left,top,width,px,py};
-      ctx.fillStyle="#101826"; ctx.fillRect(left,top,width,17);
+      ctx.fillStyle=surface; ctx.fillRect(left,top,width,17);
       ctx.fillStyle=color; ctx.fillText(title,left+5,top+12);
       dot(px,py,color,3.6);
     }

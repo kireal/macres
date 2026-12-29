@@ -1,11 +1,23 @@
 use std::{env, fs, path::PathBuf, process::Command};
 
+#[path = "assets/coast.rs"]
+mod coast;
 #[path = "assets/lookout.rs"]
 mod lookout;
 #[path = "assets/mascot.rs"]
 mod mascot;
+#[path = "assets/mica.rs"]
+mod mica;
+#[path = "assets/orbit.rs"]
+mod orbit;
+#[path = "assets/portrait.rs"]
+mod portrait;
+#[path = "assets/riff.rs"]
+mod riff;
 #[path = "assets/skyline.rs"]
 mod skyline;
+#[path = "assets/vega.rs"]
+mod vega;
 
 fn main() {
     for path in ["assets", "native", "build.rs", "scripts/build-sampler.sh"] {
@@ -28,10 +40,13 @@ fn main() {
         .expect("start native sampler build");
     assert!(sampler.success(), "native sampler build failed");
     fs::write(out.join("mascot.rgba"), mascot::logo(96)).unwrap();
-    fs::write(out.join("skyline.rgba"), skyline::render()).unwrap();
+    let skyline = skyline::render();
+    let orbit = orbit::render();
+    assert_eq!(orbit.len(), 1440 * 120 * 4);
+    let coast = coast::render();
     let poses: Vec<u8> = (0..5).flat_map(lookout::render).collect();
     assert_eq!(poses.len(), 160 * 56 * 4 * 5);
-    // Reuse the native pixel art. No external requests or image work at runtime.
+    // Both the native app and the viewer use these original illustrations.
     let image = |name: &str, w, h, rgba: &[u8]| {
         let file = fs::File::create(out.join(name)).unwrap();
         let mut encoder = png::Encoder::new(file, w, h);
@@ -44,7 +59,28 @@ fn main() {
             .unwrap();
     };
     image("icon.png", 512, 512, &mascot::logo(512));
-    image("skyline.png", 480, 40, &skyline::render());
+    image("skyline.png", 480, 40, &skyline);
+    image("orbit.png", 1440, 120, &orbit);
+    image("coast.png", 1440, 120, &coast);
     image("byte.png", 160, 56 * 5, &poses);
     fs::write(out.join("byte.rgba"), poses).unwrap();
+    image(
+        "vega.png",
+        480,
+        168 * 5,
+        &portrait::strip(3, |c, pose| {
+            c.window(&orbit, 480);
+            vega::draw(c, pose);
+        }),
+    );
+    image("riff.png", 160, 56 * 5, &portrait::strip(1, riff::draw));
+    image(
+        "mica.png",
+        480,
+        168 * 5,
+        &portrait::strip(3, |c, pose| {
+            c.window(&coast, 605);
+            mica::draw(c, pose);
+        }),
+    );
 }

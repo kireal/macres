@@ -1,6 +1,6 @@
 //! Local display preferences only. Process names, filters, measurements and
 //! window contents never enter this file. Snapshots don't read or save it.
-use super::{CADENCES, WINDOWS};
+use super::{CADENCES, Skin, WINDOWS};
 use crate::process::{Column, Sort};
 use std::{
     fs, io,
@@ -39,6 +39,7 @@ impl MonitoringSave {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Preferences {
+    pub theme: Skin,
     pub millis: u64,
     pub history: u64,
     pub recording: crate::archive::Mode,
@@ -66,6 +67,7 @@ pub(super) fn system_motion() -> bool {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            theme: Skin::default(),
             millis: 1000,
             history: 60,
             recording: crate::archive::Mode::default(),
@@ -96,6 +98,7 @@ impl Preferences {
             };
             let val = val.trim();
             match key.trim() {
+                "theme" => p.theme = Skin::parse(val).unwrap_or(p.theme),
                 "interval_ms" => {
                     p.millis = val
                         .parse()
@@ -159,7 +162,8 @@ impl Preferences {
     }
     fn encode(&self) -> String {
         format!(
-            "interval_ms={}\nhistory_s={}\nrecording={}\nbackground_swarm={}\nlocal_containers={}\nviewer_port={}\nviewer_host={}\ngpu_sensors={}\nmotion={}\nbyte_reactions={}\nbyte={}\nlookback_s={}\ngroup={}\npin={}\nsort={}\ndescending={}\n",
+            "theme={}\ninterval_ms={}\nhistory_s={}\nrecording={}\nbackground_swarm={}\nlocal_containers={}\nviewer_port={}\nviewer_host={}\ngpu_sensors={}\nmotion={}\nbyte_reactions={}\nbyte={}\nlookback_s={}\ngroup={}\npin={}\nsort={}\ndescending={}\n",
+            self.theme.key(),
             self.millis,
             self.history,
             self.recording.label(),
@@ -234,6 +238,9 @@ impl Preferences {
     }
 
     pub fn apply_settings(&mut self, r: &crate::control::settings::Request) {
+        if let Some(v) = r.theme {
+            self.theme = v;
+        }
         if let Some(v) = r.interval_ms {
             self.millis = v;
         }
@@ -290,6 +297,7 @@ impl Preferences {
             };
         }
         merge!(
+            theme,
             millis,
             history,
             sensors,
@@ -362,10 +370,33 @@ mod tests {
     fn unrecognized_settings_do_not_change_defaults() {
         assert_eq!(
             Preferences::parse(
-                "interval_ms=0\nhistory_s=-8\ngpu_sensors=e\ngrouping=1\nsort=TDP\n"
+                "theme=missing\ninterval_ms=0\nhistory_s=-8\ngpu_sensors=e\ngrouping=1\nsort=TDP\n"
             ),
             Preferences::default()
         );
+    }
+    #[test]
+    fn theme_round_trips_and_only_an_explicit_change_wins_the_merge() {
+        let legacy = Preferences::parse("interval_ms=5000\nbyte=false\n");
+        assert_eq!(legacy.theme, Skin::Night);
+        for theme in Skin::ALL {
+            let mut disk = legacy.clone();
+            disk.apply_settings(&crate::control::settings::Request {
+                theme: Some(theme),
+                ..Default::default()
+            });
+            let mut closing = legacy.clone();
+            closing.history = 900;
+            disk.merge_display(&legacy, &closing);
+            assert_eq!(disk.theme, theme);
+            assert_eq!(Preferences::parse(&disk.encode()), disk);
+            closing.theme = Skin::Expanse;
+            disk.merge_display(&legacy, &closing);
+            assert_eq!(disk.theme, Skin::Expanse);
+            assert_eq!(disk.history, 900);
+            assert_eq!(disk.millis, 5000);
+            assert!(!disk.byte);
+        }
     }
     #[test]
     fn every_graph_range_is_saved_independently_of_byte() {

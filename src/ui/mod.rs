@@ -1,5 +1,7 @@
 mod activity;
 mod agents;
+mod analyzer;
+mod appearance;
 mod byte;
 mod chart;
 mod containers;
@@ -18,6 +20,8 @@ mod style;
 mod swarm;
 mod table;
 mod tabs;
+mod theme;
+pub(crate) use theme::Skin;
 #[cfg(test)]
 mod tests;
 mod tree;
@@ -41,7 +45,6 @@ use style::*;
 use table::Table;
 
 const LOGO: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mascot.rgba"));
-const SKYLINE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/skyline.rgba"));
 pub(crate) const CADENCES: [u64; 4] = [500, 1000, 2000, 5000];
 const WINDOWS: [u64; 6] = [30, 60, 300, 900, 1800, crate::history::MAX_SECONDS];
 const RANGE_WIDTH: f32 = WINDOWS.len() as f32 * 45.;
@@ -94,6 +97,7 @@ fn saves_view_preferences(view: &str) -> bool {
 }
 
 pub struct App {
+    theme: Skin,
     monitor: Monitor,
     recorder: crate::archive::Recorder,
     viewer: web::Viewer,
@@ -131,7 +135,7 @@ pub struct App {
     byte: byte::Byte,
     dialog: Option<Dialog>,
     logo: TextureHandle,
-    panorama: TextureHandle,
+    artwork: appearance::Artwork,
     capture: Option<Capture>,
 }
 
@@ -148,7 +152,6 @@ impl App {
         options: Launch,
         start: impl FnOnce(egui::Context, Schedule, crate::archive::Sink) -> std::io::Result<Monitor>,
     ) -> std::io::Result<Self> {
-        configure(ctx);
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
         let load = |id, dimensions, bytes| {
             ctx.load_texture(
@@ -157,8 +160,16 @@ impl App {
                 TextureOptions::NEAREST,
             )
         };
-        let preferences = options.snapshot.is_none().then(Preferences::load);
-        let prefs = preferences.clone().unwrap_or_default();
+        let mut prefs = if options.snapshot.is_some() {
+            Preferences::default()
+        } else {
+            Preferences::load()
+        };
+        // A launch override becomes the initial value for this window. The
+        // display merge will only save a subsequent change made in Settings.
+        let theme = options.theme.unwrap_or(prefs.theme);
+        prefs.theme = theme;
+        configure(ctx, theme);
         let schedule = Schedule {
             paused: false,
             millis: prefs.millis,
@@ -190,7 +201,7 @@ impl App {
             name => Instrument::ALL
                 .iter()
                 .find(|i| {
-                    i.style()
+                    i.style(theme.palette())
                         .0
                         .split_whitespace()
                         .next()
@@ -216,6 +227,7 @@ impl App {
             .then(|| crate::control::Control::start(ctx).ok())
             .flatten();
         Ok(Self {
+            theme,
             monitor: start(ctx.clone(), schedule, recorder.sink.clone())?,
             viewer: web::Viewer::new(&prefs, control.is_some()),
             control,
@@ -225,9 +237,11 @@ impl App {
             history: History::default(),
             last_read: None,
             waiting_since: Some(Instant::now()),
-            preferences: preferences.filter(|_| {
-                !options.counters_only && !options.still && saves_view_preferences(&options.view)
-            }),
+            preferences: (options.snapshot.is_none()
+                && !options.counters_only
+                && !options.still
+                && saves_view_preferences(&options.view))
+            .then(|| prefs.clone()),
             motion_override: if options.still {
                 Some(false)
             } else {
@@ -300,7 +314,7 @@ impl App {
             byte,
             dialog,
             logo: load("MacRes", [96, 96], LOGO),
-            panorama: load("Night shift", [480, 40], SKYLINE),
+            artwork: appearance::Artwork::default(),
             capture: options.snapshot.map(|path| Capture {
                 deadline: Instant::now() + options.after,
                 destination: Some(path),
@@ -323,6 +337,7 @@ impl App {
             return;
         };
         let prefs = Preferences {
+            theme: self.theme,
             millis: self.schedule.millis,
             history: self.window,
             sensors: self.schedule.gpu_sensors,
@@ -697,25 +712,25 @@ impl App {
         }
     }
 
-    fn status(&self, ctx: &egui::Context) -> (Color32, &'static str) {
+    fn status(&self, ctx: &egui::Context) -> (Tone, &'static str) {
         if self.monitor.stopped() {
-            return (CORAL, "STOPPED");
+            return (Tone::Error, "STOPPED");
         }
         if self.schedule.paused {
-            return (GOLD, "PAUSED");
+            return (Tone::Warning, "PAUSED");
         }
         if let Some(last) = self.waiting_since.or(self.last_read) {
             let timeout = Duration::from_millis(self.schedule.millis * 3 + 1500);
             let remaining = timeout.saturating_sub(last.elapsed());
             if remaining.is_zero() {
-                return (CORAL, "DELAYED");
+                return (Tone::Error, "DELAYED");
             }
             // The watchdog fires even if a native driver hangs.
             ctx.request_repaint_after(remaining);
         }
         if self.waiting_since.is_some() {
             (
-                MUTED,
+                Tone::Neutral,
                 if self.last_read.is_some() {
                     "RESUMING"
                 } else {
@@ -723,68 +738,85 @@ impl App {
                 },
             )
         } else {
-            (MINT, "LIVE")
+            (Tone::Live, "LIVE")
         }
     }
 
     fn header(&mut self, ui: &Ui, r: Rect) {
+        let pal = palette(ui.ctx());
         let p = ui.painter();
         let y = r.center().y;
         let ctx = ui.ctx();
         let big = r.height() >= 70.0;
-        fill(p, r, SKY);
-        let bg_width = (r.height() * 12.0).min(r.width() - 635.0);
-        let sky = Rect::from_center_size(pos2(r.center().x - 10.0, y), vec2(bg_width, r.height()));
-        let uv = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
-        p.image(self.panorama.id(), sky, uv, Color32::WHITE);
-        hline(p, r.left(), r.bottom() - 1.0, r.width(), EDGE);
+        if pal.id == Skin::Winamp {
+            gradient(p, r, rgb(0x424259), pal.header);
+            hline(p, r.left(), r.top(), r.width(), rgb(0x82829c));
+        } else {
+            fill(p, r, pal.header);
+        }
 
         let maxed = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
         let start = r.right() - 316.;
         // Keep the native traffic lights accessible even at the smallest zoom.
         let brand_x = r.left() + (78. / ctx.zoom_factor()).max(74.);
         let size = if big { 52.0 } else { 44.0 };
-        p.image(
+        let name = appearance::brand(
+            p,
+            rect(brand_x + 4., y - size / 2., size, size),
             self.logo.id(),
-            rect(brand_x + 4.0, y - size / 2.0, size, size),
-            uv,
-            Color32::WHITE,
-        );
-        let name = left(
-            p,
-            brand_x + size + 11.0,
-            y,
-            "MAC",
-            pixel(if big { 43.0 } else { 38.0 }),
-            BRIGHT,
-        );
-        let name = left(
-            p,
-            name.right(),
-            y,
-            "RES",
-            pixel(if big { 43.0 } else { 38.0 }),
-            MINT,
+            pal,
         );
         let x = name.right() + 19.0;
-        vline(p, x - 1.0, y - 10.0, 20.0, EDGE);
+        let small_player = pal.id == Skin::Winamp && r.width() < 1100.;
+        let width = if small_player {
+            178.
+        } else if big {
+            212.
+        } else {
+            190.
+        };
+        let status_w = if small_player { 104. } else { 124. };
+        let toggle = rect((x + status_w).min(start - width - 10.), y - 18., width, 36.);
+        let opening = r.with_min_x(toggle.right()).with_max_x(start + 12.);
+        self.artwork.header(p, r, opening, pal.id);
+        hline(p, r.left(), r.bottom() - 1.0, r.width(), pal.edge);
+        vline(p, x - 1.0, y - 10.0, 20.0, pal.edge);
         let combined = self.table.pane == Pane::Swarm && self.swarm.combined();
         let (mut light, mut state) = self.status(ctx);
         if combined && !self.schedule.paused && !matches!(state, "DELAYED" | "STOPPED") {
             let (live, total) = self.swarm.coverage();
             (light, state) = if live == 0 {
-                (MUTED, "WAITING")
+                (Tone::Neutral, "WAITING")
             } else if live < total {
-                (GOLD, "PARTIAL")
+                (Tone::Warning, "PARTIAL")
             } else {
-                (MINT, "LIVE")
+                (Tone::Live, "LIVE")
             };
         }
-        fill(p, rect(x + 15.0, y - 4.0, 8.0, 8.0), light);
-        left(p, x + 31.0, y, state, pixel(21.0), light);
+        let light = light.color(pal);
+        if matches!(pal.id, Skin::MacOS | Skin::Expanse) {
+            p.circle_filled(pos2(x + 19., y), 4., light);
+        } else {
+            fill(p, rect(x + 15.0, y - 4.0, 8.0, 8.0), light);
+        }
+        left(p, x + 31.0, y, state, pal.display(21.0), light);
 
-        let width = if big { 212. } else { 190. };
-        let toggle = rect((x + 124.).min(start - width - 10.), y - 18., width, 36.);
+        if pal.id == Skin::Winamp {
+            let area = r
+                .with_min_x(toggle.right() + 10.)
+                .with_max_x(start)
+                .shrink2(vec2(0., if big { 13. } else { 10. }));
+            let history = if combined {
+                self.swarm.combined_history()
+            } else {
+                &self.history
+            };
+            analyzer::paint(
+                p,
+                area,
+                &history.series(crate::history::Metric::Cpu, self.window),
+            );
+        }
         for (i, area) in [
             r.with_max_x(toggle.left() - 3.),
             r.with_min_x(toggle.right() + 3.).with_max_x(start - 3.),
@@ -806,18 +838,18 @@ impl App {
                 ctx.send_viewport_cmd(ViewportCommand::StartDrag);
             }
         }
-        field(p, toggle, EDGE, INSET);
+        field(p, toggle, pal.edge, pal.inset);
         for (i, (label, glyph, color, hint)) in [
             (
                 "This Mac",
                 Glyph::Computer,
-                MINT,
+                pal.accent,
                 "Show this Mac’s dashboard",
             ),
             (
                 "Swarm",
                 Glyph::Swarm,
-                VIOLET,
+                pal.secondary,
                 "Combine live hosts and rank their busiest processes over SSH",
             ),
         ]
@@ -838,19 +870,28 @@ impl App {
             let tint = if selected {
                 color
             } else if hot {
-                BRIGHT
+                pal.bright
             } else {
-                MUTED
+                pal.muted
             };
             if selected {
-                field(p, area, blend(EDGE, color, 0.4), blend(PANEL, color, 0.14));
+                field(
+                    p,
+                    area,
+                    blend(pal.edge, color, 0.4),
+                    blend(pal.panel, color, 0.14),
+                );
             } else if hot {
-                fill(p, area, RAISED);
+                fill(p, area, pal.raised);
             }
             let l = area.center().x - if i == 0 { 37. } else { 32. };
             glyph.paint(p, pos2(l + 8., y), 16., tint);
             if background {
-                fill(p, rect(area.right() - 9., area.top() + 4., 5., 5.), VIOLET);
+                fill(
+                    p,
+                    rect(area.right() - 9., area.top() + 4., 5., 5.),
+                    pal.secondary,
+                );
             }
             left(p, l + 22., y, label, sans(13.), tint);
             if response.on_hover_text(hint).clicked() && (!selected || self.table.expanded) {
@@ -903,13 +944,13 @@ impl App {
             p,
             speed,
             if res.has_focus() {
-                MINT
+                pal.accent
             } else if res.hovered() {
-                DIM
+                pal.dim
             } else {
-                EDGE
+                pal.edge
             },
-            if res.hovered() { EDGE } else { RAISED },
+            if res.hovered() { pal.edge } else { pal.raised },
         );
         center(
             p,
@@ -917,9 +958,9 @@ impl App {
             y,
             format::refresh(self.schedule.millis),
             mono(13.0),
-            INK,
+            pal.text,
         );
-        Glyph::GearDown.paint(p, pos2(speed.right() - 13.0, y), 10.0, MUTED);
+        Glyph::GearDown.paint(p, pos2(speed.right() - 13.0, y), 10.0, pal.muted);
         let speed_button =
             res.on_hover_text("Set the sampling interval for this Mac and all Swarm hosts");
         Popup::menu(&speed_button).width(80.0).gap(5.0).show(|ui| {
@@ -945,30 +986,35 @@ impl App {
         let hot = talk.hovered() || talk.has_focus();
         let (fg, edge, bg) = if active {
             (
-                VIOLET,
-                if hot { VIOLET } else { rgb(0x63528e) },
-                rgb(0x272342),
+                pal.secondary,
+                if hot { pal.secondary } else { pal.alt_edge },
+                pal.alt_bg,
             )
         } else if hot {
-            (BRIGHT, DIM, EDGE)
+            (pal.bright, pal.dim, pal.edge)
         } else {
-            (INK, EDGE, RAISED)
+            (pal.text, pal.edge, pal.raised)
         };
         field(p, guide, edge, bg);
         Glyph::Talk.paint(p, pos2(guide.left() + 19., y), 18., fg);
-        left(p, guide.left() + 36., y, "Byte", sans(14.), fg);
+        let name = pal.id.guide().name();
+        left(p, guide.left() + 36., y, name, sans(14.), fg);
         if talk
-            .on_hover_text("Toggle Byte’s local activity guide  [B]")
+            .on_hover_text(format!("Show or hide {name}  [B]"))
             .clicked()
         {
             self.toggle_byte(ctx);
         }
         if self.viewer.enabled() {
-            let color = if self.viewer.watching() { MINT } else { CYAN };
+            let color = if self.viewer.watching() {
+                pal.accent
+            } else {
+                pal.network
+            };
             fill(p, rect(origin + 2., y + 12., 30., 3.), color);
         }
         if self.recorder.problem().is_some() {
-            fill(p, rect(origin + 28., y - 16., 6., 6.), GOLD);
+            fill(p, rect(origin + 28., y - 16., 6., 6.), pal.warning);
         }
         let gap = Rect::from_min_max(pos2(start, r.top()), pos2(guide.left() - 1.0, r.bottom()));
         if gap.is_positive()
@@ -991,10 +1037,11 @@ impl App {
     }
 
     fn footer(&mut self, ui: &Ui, r: Rect) {
+        let pal = palette(ui.ctx());
         let p = ui.painter();
         let y = r.center().y;
         let mut x = r.left() + 2.0;
-        Glyph::Time.paint(p, pos2(x + 7.0, y), 14.0, MUTED);
+        Glyph::Time.paint(p, pos2(x + 7.0, y), 14.0, pal.muted);
         x = left(
             p,
             x + 22.0,
@@ -1006,12 +1053,12 @@ impl App {
                 format!("Up {}", format::duration(self.sample.host.uptime_secs))
             },
             mono(12.5),
-            MUTED,
+            pal.muted,
         )
         .right()
             + 20.0;
         if r.width() > 1060.0 {
-            vline(p, x, y - 7.0, 14.0, EDGE);
+            vline(p, x, y - 7.0, 14.0, pal.edge);
             let sampling = rect(x + 9.0, y - 13.0, 185.0, 26.0);
             left(
                 p,
@@ -1023,7 +1070,7 @@ impl App {
                     format!("Sample {:.1} ms", self.sample.collection_ms)
                 },
                 mono(12.0),
-                DIM,
+                pal.dim,
             );
             ui.interact(sampling, ui.scope_id().with("duration"), Sense::hover())
                 .on_hover_text(if self.swarm.combined() {
@@ -1048,9 +1095,9 @@ impl App {
                 ("F", "Full list"),
             ] {
                 let keybox = rect(x, y - 10.0, if key.len() > 1 { 49.0 } else { 21.0 }, 20.0);
-                field(p, keybox, EDGE, RAISED);
-                center(p, keybox.center().x, y, key, mono(11.5), INK);
-                left(p, keybox.right() + 6., y, label, sans(12.5), MUTED);
+                field(p, keybox, pal.edge, pal.raised);
+                center(p, keybox.center().x, y, key, mono(11.5), pal.text);
+                left(p, keybox.right() + 6., y, label, sans(12.5), pal.muted);
                 let end = keybox.right()
                     + match key {
                         "Space" => 57.,
@@ -1087,7 +1134,7 @@ impl App {
         } else {
             String::from("History")
         };
-        right(p, x - 10.0, y, caption, sans(13.0), MUTED);
+        right(p, x - 10.0, y, caption, sans(13.0), pal.muted);
         self.history_picker(ui, rect(x, y - 14., RANGE_WIDTH, 28.), "duration");
     }
 
@@ -1284,7 +1331,9 @@ impl eframe::App for App {
         self.mirror(ctx, true);
     }
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        let pal = palette(ui.ctx());
         let ctx = ui.ctx().clone();
+        self.byte.set_guide(pal.id.guide());
         self.byte.swarm_input_changed = false;
         let shareable = self.can_mirror();
         chart::marker::reset(&ctx);
@@ -1300,7 +1349,7 @@ impl eframe::App for App {
         self.menu(&ctx);
         self.keyboard(&ctx);
         self.transition = self.transition(&ctx);
-        fill(ui.painter(), r, BASE);
+        fill(ui.painter(), r, pal.base);
         // Export only the requested sheet. Keep the live process table out of the PNG.
         if self.capture.is_some()
             && matches!(
@@ -1430,9 +1479,15 @@ impl eframe::App for App {
         // including the final visible frame before the app is covered.
         self.sync_swarm(&ctx);
         self.mirror(&ctx, shareable);
+        // The picker is painted after the dashboard. Redraw them as one
+        // frame with matching visuals, preserving input, history and focus.
+        if self.theme != pal.id {
+            self.theme.install(&ctx);
+            ctx.request_discard("Changed MacRes theme");
+        }
     }
     fn clear_color(&self, _: &Visuals) -> [f32; 4] {
-        BASE.to_normalized_gamma_f32()
+        self.theme.palette().base.to_normalized_gamma_f32()
     }
 }
 

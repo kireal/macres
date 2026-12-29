@@ -2,6 +2,8 @@
 //! is open, a summary of that view's most recent snapshot.
 mod containers;
 mod patterns;
+mod persona;
+pub(crate) use persona::Persona;
 mod scene;
 mod spike;
 pub(super) mod swarm;
@@ -23,13 +25,14 @@ pub fn input_id() -> Id {
 }
 
 fn prompt(ui: &Ui, p: &Painter, r: Rect, label: &str, active: bool) -> bool {
+    let pal = palette(ui.ctx());
     let res = click(ui, r, ("byte-prompt", label));
     let hot = active || res.hovered() || res.has_focus();
     field(
         p,
         r,
-        if hot { VIOLET } else { EDGE },
-        if hot { rgb(0x292748) } else { RAISED },
+        if hot { pal.secondary } else { pal.edge },
+        if hot { pal.alt_bg } else { pal.raised },
     );
     center(
         p,
@@ -37,7 +40,7 @@ fn prompt(ui: &Ui, p: &Painter, r: Rect, label: &str, active: bool) -> bool {
         r.center().y,
         label,
         sans(12.),
-        if hot { BRIGHT } else { INK },
+        if hot { pal.bright } else { pal.text },
     );
     res.clicked()
 }
@@ -52,6 +55,7 @@ pub(super) enum Lead {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Conversation {
     Auto,
+    Greeting,
     Selected(Topic, bool),
     Question(Ask),
     Patterns(Query, Option<ProcessKey>),
@@ -69,6 +73,7 @@ fn process_key(f: &ProcessFinding) -> ProcessKey {
 }
 
 pub struct Byte {
+    guide: Persona,
     pub enabled: bool,
     pub(super) archive_enabled: bool,
     pub(super) swarm_input_changed: bool,
@@ -110,7 +115,9 @@ const CHATTER: [Option<Ask>; 10] = [
 
 impl Byte {
     pub fn new(ctx: &Context, enabled: bool, window: u64) -> Self {
+        let guide = palette(ctx).id.guide();
         Self {
+            guide,
             enabled,
             archive_enabled: false,
             swarm_input_changed: false,
@@ -130,7 +137,7 @@ impl Byte {
             talk: Conversation::Auto,
             next: 0,
             turn: 0.,
-            speech: voice::answer(Ask::Recap, &Report::default(), None),
+            speech: voice::answer(guide, Ask::Recap, &Report::default(), None),
             reset_scroll: true,
             lead: None,
         }
@@ -228,6 +235,23 @@ impl Byte {
         });
     }
 
+    pub(super) fn set_guide(&mut self, guide: Persona) {
+        if self.guide == guide {
+            return;
+        }
+        self.guide = guide;
+        // Keep a pinned finding, the current question and any draft intact.
+        // Reword it here even when paused, without waiting for another sample.
+        if self.talk == Conversation::Auto
+            && let Some(id) = self.speech.focus
+            && let Some(f) = self.report.findings.iter().find(|f| key(f) == id)
+        {
+            self.speech = voice::highlight(guide, f);
+        } else {
+            self.speak(self.talk);
+        }
+    }
+
     fn speak(&mut self, choice: Conversation) {
         self.talk = choice;
         if choice == Conversation::Tasks {
@@ -235,17 +259,25 @@ impl Byte {
             return;
         }
         self.tasks.forget_readings();
+        if choice == Conversation::Greeting {
+            self.speech = Speech {
+                text: self.guide.hello().into(),
+                pose: 1,
+                focus: None,
+            };
+            return;
+        }
         if let Some(state) = &self.swarm {
             self.speech = match choice {
-                Conversation::Swarm(q) => state.answer(q),
-                _ => state.auto(self.next),
+                Conversation::Swarm(q) => state.answer(self.guide, q),
+                _ => state.auto(self.guide, self.next),
             };
             return;
         }
         self.speech = match choice {
-            Conversation::Tasks | Conversation::Swarm(_) => voice::answer(Ask::Recap, &self.report, None),
+            Conversation::Greeting | Conversation::Tasks | Conversation::Swarm(_) => voice::answer(self.guide, Ask::Recap, &self.report, None),
             Conversation::Auto => match CHATTER[self.next % CHATTER.len()] {
-                Some(ask) => voice::answer(ask, &self.report, None),
+                Some(ask) => voice::answer(self.guide, ask, &self.report, None),
                 None => patterns::answer(Query::Patterns, self.process_report(), self.next / 5),
             },
             Conversation::NoProcessMatch => Speech {
@@ -261,16 +293,17 @@ impl Byte {
                     focus: None, pose: 0,
                 }),
             Conversation::Question(ask) => {
-                voice::answer(ask, &self.report, self.containers.as_ref())
+                voice::answer(self.guide, ask, &self.report, self.containers.as_ref())
             }
             Conversation::Selected(topic, change) => self
                 .report
                 .findings
                 .iter()
                 .find(|f| key(f) == (topic, change))
-                .map(voice::highlight)
+                .map(|f| voice::highlight(self.guide, f))
                 .unwrap_or_else(|| {
                     voice::answer(
+                        self.guide,
                         if change {
                             Ask::Change
                         } else {
@@ -352,7 +385,7 @@ impl Byte {
             } else if let Some(id) = self.speech.focus
                 && let Some(f) = self.report.findings.iter().find(|f| key(f) == id)
             {
-                self.speech = voice::highlight(f);
+                self.speech = voice::highlight(self.guide, f);
             } else if previous < 8.0
                 || elapsed > 7.5
                 || !self.next.is_multiple_of(CHATTER.len())
@@ -365,6 +398,7 @@ impl Byte {
             Conversation::Question(Ask::Containers(_))
                 | Conversation::Patterns(..)
                 | Conversation::NoProcessMatch
+                | Conversation::Greeting
         ) {
             // Process findings and container snapshots have their own cadence.
             self.speak(self.talk);
@@ -374,6 +408,15 @@ impl Byte {
     fn ask(&mut self) {
         if self.draft.trim().is_empty() {
             return;
+        }
+        let subject = self.guide.addressed(&self.draft);
+        if self.guide.is_greeting(subject) {
+            self.draft.clear();
+            self.speak(Conversation::Greeting);
+            return;
+        }
+        if subject.len() != self.draft.len() {
+            self.draft = subject.to_owned();
         }
         if self.task_request() {
             let q = std::mem::take(&mut self.draft);
@@ -416,20 +459,28 @@ impl Byte {
     }
 
     pub fn draw(&mut self, ui: &mut Ui, r: Rect, reactions: bool, paused: bool) -> bool {
+        let pal = palette(ui.ctx());
         self.poll_archive(ui.ctx());
         if self.swarm.is_none() && !ui.input(|i| i.pointer.primary_down()) {
             self.refresh();
         }
         let tight = r.height() < 690.0;
         let p = ui.painter().with_clip_rect(r.expand(2.0));
-        panel(&p, r, blend(EDGE, VIOLET, 0.22), PANEL);
+        panel(&p, r, blend(pal.edge, pal.secondary, 0.22), pal.panel);
         let x = r.left() + 14.0;
         let right_edge = r.right() - 14.0;
         let w = right_edge - x;
         let head = if tight { 37.0 } else { 46.0 };
         let y = r.top() + head / 2.;
-        Glyph::Talk.paint(&p, pos2(x + 10.0, y), 21.0, VIOLET);
-        let title = left(&p, x + 29.0, y, "BYTE", pixel(25.), BRIGHT);
+        Glyph::Talk.paint(&p, pos2(x + 10.0, y), 21.0, pal.secondary);
+        let title = left(
+            &p,
+            x + 29.0,
+            y,
+            self.guide.title(),
+            pal.display(25.),
+            pal.bright,
+        );
         let point = super::chart::marker::current(ui.ctx()).filter(|p| !p.foreground);
         let heading = point.map(|mark| spike::caption(mark, paused));
         left(
@@ -447,18 +498,20 @@ impl Byte {
             } else if self.swarm.is_some() {
                 "Swarm guide"
             } else {
-                "Activity guide"
+                self.guide.role()
             }),
             sans(13.0),
-            MUTED,
+            pal.muted,
         );
         let close = rect(r.right() - 40., y - 15., 30., 30.);
         let response = click(ui, close, "hide-byte");
         if response.hovered() || response.has_focus() {
-            field(&p, close, EDGE, RAISED);
+            field(&p, close, pal.edge, pal.raised);
         }
-        Glyph::Close.paint(&p, close.center(), 11., MUTED);
-        let hide = response.on_hover_text("Hide Byte  [B]").clicked();
+        Glyph::Close.paint(&p, close.center(), 11., pal.muted);
+        let hide = response
+            .on_hover_text(format!("Hide {}  [B]", self.guide.name()))
+            .clicked();
         let scene_width = r.width() - 4.;
         let scene = rect(
             r.left() + 2.,
@@ -475,9 +528,12 @@ impl Byte {
                 .map_or(&self.report, |state| &state.scene),
             reactions,
             paused,
-        ) && self.talk == Conversation::Auto
-        {
-            self.cycle();
+        ) {
+            match self.talk {
+                Conversation::Auto => self.speak(Conversation::Greeting),
+                Conversation::Greeting => self.cycle(),
+                _ => (), // Keep the answer to a selected question or app.
+            }
         }
         // Keep input, send and prompts fixed when an answer changes topic.
         // Keep at least one complete highlight below the summary in a
@@ -492,11 +548,11 @@ impl Byte {
         };
         let bubble = rect(x, scene.bottom() + 10., w, bubble_h);
         let next = click(ui, bubble, "next-tip");
-        let bg = rgb(0x212442);
+        let bg = pal.bubble_bg;
         let line = if next.hovered() {
-            VIOLET
+            pal.secondary
         } else {
-            rgb(0x554f80)
+            pal.bubble_edge
         };
         panel(&p, bubble, line, bg);
         for i in 0..4 {
@@ -540,17 +596,17 @@ impl Byte {
         } else {
             self.speech.text.clone()
         };
-        let mut galley = p.layout(line.clone(), sans(size), BRIGHT, area.width());
+        let mut galley = p.layout(line.clone(), sans(size), pal.bright, area.width());
         while galley.size().y > area.height() && size > 11.5 {
             size -= 0.5;
-            galley = p.layout(line.clone(), sans(size), BRIGHT, area.width());
+            galley = p.layout(line.clone(), sans(size), pal.bright, area.width());
         }
         let long_reply = galley.size().y > area.height();
         if long_reply {
             // Long app names and multiple engines can exceed a small bubble.
             // Keep the full explanation available on hover.
             let mut job =
-                epaint::text::LayoutJob::simple(line.clone(), sans(size), BRIGHT, area.width());
+                epaint::text::LayoutJob::simple(line.clone(), sans(size), pal.bright, area.width());
             job.wrap.max_rows = galley
                 .rows
                 .iter()
@@ -562,13 +618,13 @@ impl Byte {
         p.with_clip_rect(area).galley(
             pos2(area.left(), area.center().y - galley.size().y / 2.),
             galley,
-            BRIGHT,
+            pal.bright,
         );
         Glyph::ArrowRight.paint(
             &p,
             pos2(bubble.right() - 11., bubble.bottom() - 14.),
             11.,
-            VIOLET,
+            pal.secondary,
         );
         let tip = if self.talk == Conversation::Auto {
             "Next observation"
@@ -597,13 +653,13 @@ impl Byte {
         let prompts = if self.swarm.is_some() {
             use swarm::Question;
             [
-                ("Recap", Conversation::Swarm(Question::Recap)),
+                (self.guide.recap(), Conversation::Swarm(Question::Recap)),
                 ("Changes", Conversation::Swarm(Question::Change)),
                 ("Hosts", Conversation::Swarm(Question::Coverage)),
             ]
         } else {
             [
-                ("Recap", Conversation::Question(Ask::Recap)),
+                (self.guide.recap(), Conversation::Question(Ask::Recap)),
                 ("I/O bursts", Conversation::Question(Ask::Spikes)),
                 ("Top apps", Conversation::Question(Ask::Apps)),
             ]
@@ -660,19 +716,19 @@ impl Byte {
                 }
             )
         };
-        Glyph::Time.paint(&p, pos2(x + 7., y), 14., MUTED);
-        left(&p, x + 20., y, time, sans(12.5), MUTED);
+        Glyph::Time.paint(&p, pos2(x + 7., y), 14., pal.muted);
+        left(&p, x + 20., y, time, sans(12.5), pal.muted);
         let info = right(
             &p,
             right_edge,
             y,
             if paused { "At pause" } else { "Local only" },
             sans(12.5),
-            MUTED,
+            pal.muted,
         );
         ui.interact(info.expand(3.),ui.scope_id().with("about-byte"),Sense::hover())
-            .on_hover_text("Byte uses local rules and records up to one hour in memory. Gaps and pauses are excluded. No data is sent or saved. Energy and traffic are integrated estimates.");
-        hline(&p, x, y + 13., w, LINE);
+            .on_hover_text(format!("{} uses local rules and keeps up to one hour in memory. Gaps and pauses are excluded. Energy and traffic are integrated estimates.", self.guide.name()));
+        hline(&p, x, y + 13., w, pal.line);
         let y = y + 13.;
         let heading = if tight { 16. } else { 22. };
         let half = (w + 6.) / 2.;
@@ -688,10 +744,17 @@ impl Byte {
             let active = self.show_patterns == (i == 1);
             let hot = response.hovered() || response.has_focus();
             if hot {
-                fill(&p, tab, RAISED);
+                fill(&p, tab, pal.raised);
             }
-            let ink = if active || hot { BRIGHT } else { MUTED };
-            let text = left(&p, tab.left() + 3., tab.center().y, label, pixel(19.), ink);
+            let ink = if active || hot { pal.bright } else { pal.muted };
+            let text = left(
+                &p,
+                tab.left() + 3.,
+                tab.center().y,
+                label,
+                pal.display(19.),
+                ink,
+            );
             left(
                 &p,
                 text.right() + 8.,
@@ -699,11 +762,11 @@ impl Byte {
                 count,
                 mono(12.),
                 if count == 0 {
-                    DIM
+                    pal.dim
                 } else if i == 0 {
-                    MINT
+                    pal.accent
                 } else {
-                    VIOLET
+                    pal.secondary
                 },
             );
             if active {
@@ -712,7 +775,7 @@ impl Byte {
                     tab.left(),
                     tab.bottom() - 1.,
                     tab.width(),
-                    if i == 0 { MINT } else { VIOLET },
+                    if i == 0 { pal.accent } else { pal.secondary },
                 );
             }
             let hint = if i == 1 {
@@ -744,7 +807,7 @@ impl Byte {
                 top + 12.,
                 message,
                 sans(12.),
-                if partial { GOLD } else { MUTED },
+                if partial { pal.warning } else { pal.muted },
             );
             top + 25.
         } else {
@@ -759,7 +822,7 @@ impl Byte {
             self.totals(ui, &p, totals);
             totals.bottom() + if tight { 3. } else { 7. }
         };
-        hline(&p, x, separator, w, LINE);
+        hline(&p, x, separator, w, pal.line);
         let list = Rect::from_min_max(
             pos2(r.left() + 3., separator + 3.),
             pos2(r.right() - 3., r.bottom() - 12.),
@@ -769,8 +832,14 @@ impl Byte {
     }
 
     fn question(&mut self, ui: &mut Ui, p: &Painter, r: Rect) {
+        let pal = palette(ui.ctx());
         let focus = ui.memory(|m| m.has_focus(input_id()));
-        field(p, r, if focus { VIOLET } else { EDGE }, INSET);
+        field(
+            p,
+            r,
+            if focus { pal.secondary } else { pal.edge },
+            pal.inset,
+        );
         let submit = r.with_min_x(r.right() - 33.);
         let task_hint = self.tasks.context || self.wants_tasks();
         let input = TextEdit::singleline(&mut self.draft)
@@ -778,17 +847,17 @@ impl Byte {
             .char_limit(120)
             .hint_text(
                 RichText::new(if task_hint {
-                    "Ask about a task or host…"
+                    format!("Ask {} about a task or host…", self.guide.name())
                 } else if self.swarm.is_some() {
-                    "Ask Byte about Swarm…"
+                    format!("Ask {} about Swarm…", self.guide.name())
                 } else {
-                    "Ask Byte about this Mac…"
+                    format!("Ask {} about this Mac…", self.guide.name())
                 })
-                .color(MUTED),
+                .color(pal.muted),
             )
             .desired_width(r.width() - 50.)
             .font(sans(13.5))
-            .text_color(INK)
+            .text_color(pal.text)
             .frame(Frame::NONE)
             .margin(0.);
         let response = ui.place(
@@ -810,12 +879,16 @@ impl Byte {
         });
         let send = click(ui, submit, "ask-byte");
         let color = if send.hovered() || !self.draft.is_empty() {
-            MINT
+            pal.accent
         } else {
-            MUTED
+            pal.muted
         };
         Glyph::Send.paint(p, submit.center(), 15., color);
-        if send.on_hover_text("Ask Byte  [Enter]").clicked() || enter {
+        if send
+            .on_hover_text(format!("Ask {}  [Enter]", self.guide.name()))
+            .clicked()
+            || enter
+        {
             if self.draft.trim().is_empty() {
                 self.speak(if self.swarm.is_some() {
                     Conversation::Swarm(swarm::Question::Help)
@@ -831,6 +904,7 @@ impl Byte {
     }
 
     fn totals(&mut self, ui: &Ui, p: &Painter, r: Rect) {
+        let pal = palette(ui.ctx());
         let row_h = r.height() / 4.;
         let t = &self.report;
         let pair = |values: Option<(u64, u64)>, first: &str, second: &str| {
@@ -848,7 +922,7 @@ impl Byte {
         let rows = [
             (
                 Glyph::Cpu,
-                MINT,
+                pal.accent,
                 "Avg load",
                 (format!("CPU {}", avg(t.cpu)), format!("GPU {}", avg(t.gpu))),
                 Topic::Cpu,
@@ -857,7 +931,7 @@ impl Byte {
             ),
             (
                 Glyph::Network,
-                CYAN,
+                pal.network,
                 "Net total",
                 pair(t.network, "↓", "↑"),
                 Topic::Download,
@@ -866,7 +940,7 @@ impl Byte {
             ),
             (
                 Glyph::Drive,
-                CORAL,
+                pal.danger,
                 "Disk total",
                 pair(t.disk, "R", "W"),
                 Topic::Read,
@@ -875,7 +949,7 @@ impl Byte {
             ),
             (
                 Glyph::Bolt,
-                GOLD,
+                pal.warning,
                 "Energy",
                 t.energy.map_or_else(
                     || (String::new(), fmt::DASH.into()),
@@ -892,7 +966,7 @@ impl Byte {
             let cell = rect(r.left() - 4., y - row_h / 2., r.width() + 8., row_h);
             let response = click(ui, cell, ("byte-stat", i));
             if response.hovered() || response.has_focus() {
-                fill(p, cell, RAISED);
+                fill(p, cell, pal.raised);
             }
             glyph.paint(p, pos2(r.left() + 8., y), 16., *c);
             let partial = t.partial(*topic) || *topic == Topic::Cpu && t.partial(Topic::Gpu);
@@ -901,13 +975,13 @@ impl Byte {
             } else {
                 label.to_string()
             };
-            left(p, r.left() + 22., y, title, sans(12.5), MUTED);
+            left(p, r.left() + 22., y, title, sans(12.5), pal.muted);
             let space = (r.width() - 81.) / 2.;
             for (k, value) in [first, second].into_iter().enumerate() {
                 let end = r.right() - (1 - k) as f32 * space;
                 let size =
                     ((space - 4.) / (value.chars().count().max(1) as f32 * 0.61)).clamp(10.4, 12.0);
-                right(p, end, y, value.as_str(), mono(size), INK);
+                right(p, end, y, value.as_str(), mono(size), pal.text);
             }
             let mut help = tip.to_string();
             if partial {
@@ -935,6 +1009,7 @@ impl Byte {
     }
 
     fn list(&mut self, ui: &mut Ui, r: Rect, tight: bool, paused: bool) {
+        let pal = palette(ui.ctx());
         if !r.is_positive() {
             return;
         }
@@ -960,7 +1035,7 @@ impl Byte {
                     "No unusual activity detected"
                 },
                 sans(13.0),
-                MUTED,
+                pal.muted,
             );
             return;
         }
@@ -995,17 +1070,18 @@ impl Byte {
                     let id = process_key(f);
                     let (label, value) = patterns::label(f.kind);
                     let c = match f.kind {
-                        Kind::MemoryGrowth { .. } | Kind::LargeMemory { .. } => BLUE,
-                        Kind::SustainedGpu { .. } => VIOLET,
-                        Kind::HeavyWrites { .. } => GOLD,
-                        Kind::HeavyNetwork { .. } => CYAN,
-                        Kind::CpuBursts { .. } => CORAL,
-                        _ => MINT,
+                        Kind::MemoryGrowth { .. } | Kind::LargeMemory { .. } => pal.memory,
+                        Kind::SustainedGpu { .. } => pal.secondary,
+                        Kind::HeavyWrites { .. } => pal.warning,
+                        Kind::HeavyNetwork { .. } => pal.network,
+                        Kind::CpuBursts { .. } => pal.danger,
+                        _ => pal.accent,
                     };
                     let res = click(ui, item, ("process-pattern", id)).on_hover_text(format!(
-                        "{}  ·  PID {}\nAsk Byte about this pattern",
+                        "{}  ·  PID {}\nAsk {} about this pattern",
                         voice::clean_name(&f.name),
-                        f.pid
+                        f.pid,
+                        self.guide.name()
                     ));
                     (
                         Conversation::Patterns(Query::Patterns, Some(id)),
@@ -1034,11 +1110,11 @@ impl Byte {
                         voice::when(f.age)
                     };
                     let res = click(ui, item, ("event", topic, change))
-                        .on_hover_text("Ask Byte about this reading");
+                        .on_hover_text(format!("Ask {} about this reading", self.guide.name()));
                     (
                         Conversation::Selected(topic, change),
                         res,
-                        color(topic),
+                        color(pal, topic),
                         title,
                         detail,
                         stamp,
@@ -1052,22 +1128,22 @@ impl Byte {
                     _ => self.talk == ask,
                 };
                 if selected {
-                    field(p, item, blend(EDGE, c, 0.36), blend(PANEL, c, 0.09));
+                    field(p, item, blend(pal.edge, c, 0.36), blend(pal.panel, c, 0.09));
                 } else if res.hovered() || res.has_focus() {
-                    field(p, item, EDGE, RAISED);
+                    field(p, item, pal.edge, pal.raised);
                 }
                 let x = r.left() + 18.;
                 let end = r.right() - 13.;
                 let mid = y + h * 0.5;
                 let offset = if tight { 9. } else { 10.5 };
                 if i != 0 {
-                    vline(p, x, y, h * 0.5 - 6., EDGE);
+                    vline(p, x, y, h * 0.5 - 6., pal.edge);
                 }
                 if i + 1 < count {
-                    vline(p, x, mid + 6., h * 0.5 - 6., EDGE);
+                    vline(p, x, mid + 6., h * 0.5 - 6., pal.edge);
                 }
                 fill(p, rect(x - 3., mid - 3., 7., 7.), c);
-                let time = right(p, end, mid - offset, stamp, mono(12.0), MUTED);
+                let time = right(p, end, mid - offset, stamp, mono(12.0), pal.muted);
                 fit(
                     p,
                     rect(x + 14., mid - offset - 10., time.left() - x - 18., 20.),
@@ -1086,7 +1162,7 @@ impl Byte {
                     ),
                     &detail,
                     mono(12.),
-                    INK,
+                    pal.text,
                     false,
                 );
                 if let Some(lead) = lead {
@@ -1094,9 +1170,9 @@ impl Byte {
                     let open = click(ui, button, ("open-lead", i));
                     let hot = open.hovered() || open.has_focus();
                     if hot {
-                        field(p, button, c, RAISED);
+                        field(p, button, c, pal.raised);
                     }
-                    let ink = if hot { BRIGHT } else { MUTED };
+                    let ink = if hot { pal.bright } else { pal.muted };
                     Glyph::ArrowRight.paint(p, button.center(), 11., ink);
                     let hint = match &lead {
                         Lead::Process(..) => "Open process details".to_owned(),
@@ -1125,15 +1201,15 @@ impl Byte {
 fn key(f: &Finding) -> (Topic, bool) {
     (f.topic, matches!(f.pattern, Pattern::MemoryChange { .. }))
 }
-fn color(t: Topic) -> Color32 {
+fn color(pal: &Palette, t: Topic) -> Color32 {
     use Topic::*;
     match t {
-        Cpu => MINT,
-        Gpu | Vram => VIOLET,
-        Memory => BLUE,
-        Download => CYAN,
-        Upload => PINK,
-        Read => CORAL,
-        Write | Power => GOLD,
+        Cpu => pal.accent,
+        Gpu | Vram => pal.secondary,
+        Memory => pal.memory,
+        Download => pal.network,
+        Upload => pal.upload,
+        Read => pal.danger,
+        Write | Power => pal.warning,
     }
 }

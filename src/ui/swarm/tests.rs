@@ -939,6 +939,7 @@ fn viewer_identity_follows_the_actual_peer_across_duplicate_labels_and_reorderin
         let bytes = app.dashboard_for("LIVE").unwrap();
         assert!(!String::from_utf8_lossy(&bytes).contains(".test"));
         let data: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(data["theme"], app.theme.key());
         data["hosts"]
             .as_array()
             .unwrap()

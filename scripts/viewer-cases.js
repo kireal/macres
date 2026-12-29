@@ -77,7 +77,7 @@
 
   const a = host(7, 21), b = host(9, 39), c = host(11, 44);
   show(data(a, b));
-  const model = {canvas:find(".cpu canvas"), cols:[1], colors:["#59efb4"]};
+  const model = {canvas:find(".cpu canvas"), cols:[1]};
   const box = MacResCharts.prepare(model, a.plot, a.plot.points, 60, 7500);
   MacResCharts.paint(model, box, 5000, 1, null, false, ()=>"83.0%");
   const movingX = box.x(24000)+box.x(0)-box.x(5000);
@@ -207,6 +207,31 @@
   window.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape"}));
   check(find("#replay").hidden && !find("#cards").hidden && !find("#list").hidden &&
     !find("#tracks").children.length, "Escape returns to Swarm");
+  click('[data-scope="local"]');
+  click('[data-range="60"]');
+  const canvas=find(".cpu canvas"), chart={canvas,cols:[1]};
+  const themed=data(host(7, 21));
+  let previous;
+  for (const [theme, name, accent] of [
+    ["expanse","Vega","#62dfff"],["winamp","Riff","#71ff40"],
+    ["macos","Mica","#005cc5"],["night","Byte","#59efb4"]
+  ]) {
+    show({...themed,theme});
+    check(find("#guide").textContent.toLowerCase()===name.toLowerCase(), theme+" uses its guide");
+    check(find(".scene").getAttribute("aria-label")===name, theme+" labels its portrait");
+    check(getComputedStyle(find(".scene")).backgroundImage.includes(name.toLowerCase()+".png"),theme+" portrait");
+    const family=getComputedStyle(find(".heading b")).fontFamily;
+    check(family.includes(theme==="night"?"Jersey":theme==="macos"?"system-ui":"monospace"),
+      theme+" chart typeface");
+    check(canvas===find(".cpu canvas"), "theme preserves the chart");
+    check(find("main").scrollWidth<=innerWidth,theme+" dashboard fits the viewport");
+    const next=MacResCharts.prepare(chart, a.plot, a.plot.points, 60, 7500);
+    check(next && next!==previous && chart.paint.colors[0]===accent,theme+" invalidates chart colors");
+    previous=next;
+  }
+  show({...themed,theme:"unrecognized"});
+  check(document.documentElement.dataset.theme==="night", "unknown themes fall back to Night Pixel");
+  click('[data-scope="swarm"]');
   click("#replayToggle");
   inspector.clear();
   check(!find("canvas") && !find("#rows").textContent && !find("#ranking").textContent &&
