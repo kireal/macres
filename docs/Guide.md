@@ -56,7 +56,9 @@ Hover over a graph to see the value at the pointer. The readout stays in one pla
 
 Choose **30s**, **1m**, **5m**, **15m**, **30m** or **1h** below the dashboard, inside a panel or in Settings. Until the range fills up, the footer shows how much history is available. The graph range and Byte’s lookback period are independent.
 
-When sampling pauses, the graph holds its position until a fresh reading arrives. The line then connects the measurements on either side. Hover over an interval with no data to see **No sample**. Paused time stays out of the averages.
+When sampling pauses, the graph holds its position until a fresh reading arrives. Curves connect the measurements on either side. [Winamp Classic](Themes.md#read-winamp-classic-charts) leaves unmeasured columns dark. Hover over an interval with no data to see **No sample**. Paused time stays out of the averages.
+
+In Winamp Classic, the lit segments in each dashboard column show the time-weighted average. A bright tick marks the highest reading. Point at the tick to inspect a short burst. Detail panels keep curves when several readings overlap.
 
 - **CPU** shows a strip of core meters just above Power. Hover for the load on one core. In the detail view, hover over a core for its active clock when available. E, P and S indicate efficiency, performance and super cores. When the Mac reports temperature, the panel adds a gold graph in degrees Celsius. The two graphs share the sample column. One missed reading leaves the current temperature blank. A second hides the temperature graph.
 - **GPU** shows graphics activity, clocks and memory. GPU memory comes from the same unified RAM as app memory. The panel separates GPU device load from time spent in active frequency states.
@@ -337,7 +339,7 @@ Byte checks about every ten seconds. Some findings can appear after 15–30 seco
 
 ## Settings
 
-Choose **Theme** to change the look of the dashboard and its companion. Night Pixel is the default. You can [compare all four designs](Themes.md) while keeping the same graph range, filter, pause state and conversation.
+In **MacRes 0.6.2** or later, press `⌘,` or `F1` and choose a portrait under **Theme** to change the dashboard and its companion. Night Pixel is the default. You can [compare all four designs](Themes.md) while keeping the same graph range, filter, pause state and conversation.
 
 Choose a sample interval of 0.5, 1, 2 or 5 seconds for all hosts. **Smooth updates** animates charts and meters. **Byte reactions** takes the current guide’s name and controls the portrait separately. Both follow the Mac’s Reduce Motion preference when set to **System**. Turn smooth updates off and leave reactions on to keep the guide responsive between readings, even at five-second intervals. MacRes keeps sampling in the background while the computer is awake. Pause to stop sampling, the network helper and any Swarm connections. On resume, a fresh pair of samples supplies the first rates.
 

@@ -2,7 +2,7 @@
 
 [![macOS CI](https://github.com/kireal/macres/actions/workflows/macos.yml/badge.svg?branch=main)](https://github.com/kireal/macres/actions/workflows/macos.yml)
 
-A pixel-art resource monitor for **Apple silicon Macs**, written in Rust and rendered with Metal. Watch CPU, GPU, memory, power, network and disk activity, then ask Byte what happened while you were away.
+A resource monitor for **Apple silicon Macs**, written in Rust and rendered with Metal. Watch CPU, GPU, memory, power, network and disk activity, then ask your companion what happened while you were away. Start with Byte in a pixel-art city or [choose another theme](docs/Themes.md).
 
 **[Download MacRes for Apple silicon](https://github.com/kireal/macres/releases/latest/download/MacRes-apple-silicon.dmg)** · [Portable ZIP](https://github.com/kireal/macres/releases/latest/download/MacRes-apple-silicon.zip) · [Releases and checksums](https://github.com/kireal/macres/releases/latest)
 
@@ -16,7 +16,7 @@ brew install --cask kireal/tap/macres
 
 Requires an M-series Mac with macOS 13 or later. Tested on an M4 running macOS 15.8.3. The app is ad hoc signed and has no Apple notarization. [Check your download](docs/Guide.md#check-your-download) or [upgrade with Homebrew](docs/Guide.md#homebrew).
 
-This page follows `main`. **Process trees, Usage, Tasks and Fleets require MacRes 0.6.0 or later.** Check the [latest release](https://github.com/kireal/macres/releases/latest) for the version in the download. In Finder, select MacRes and press `⌘I` to check your installed version.
+This page follows `main`. **Theme selection requires MacRes 0.6.2 or later.** Process trees, Usage, Tasks and Fleets require 0.6.0 or later. Check the [latest release](https://github.com/kireal/macres/releases/latest) for the version in the download. In Finder, select MacRes and press `⌘I` to check your installed version.
 
 ![MacRes dashboard with six live charts, a sortable process list and Byte explaining a rise in one app’s memory use](docs/MacRes.png)
 
@@ -24,7 +24,7 @@ This page follows `main`. **Process trees, Usage, Tasks and Fleets require MacRe
 
 ## Try it
 
-- **[Choose a theme](docs/Themes.md).** In the theme preview build, open **Settings → Theme** with `⌘,`. Night Pixel keeps Byte at the city desk. Expanse brings Vega aboard, Winamp Classic puts Riff at the turntables, and macOS gives Mica a sunny window.
+- **[Choose a theme](docs/Themes.md).** Press `⌘,` and select a portrait under **Theme**. Night Pixel keeps Byte at the city desk. Expanse brings Vega aboard, [Winamp Classic](docs/Themes.md#read-winamp-classic-charts) pairs Riff with six LED charts, and macOS gives Mica a sunny window.
 - **Inspect a chart.** Hover to read a sample in a fixed spot. Click a panel to compare that sample with the current, minimum, average and peak readings. Choose a range from 30 seconds to one hour.
 - **Check individual cores.** Hover over a meter above Power for one core’s load. Press `1` to compare CPU load with temperature and see clocks for each core. Press `2` for GPU activity and unified memory.
 - **Find a process.** Press `⌘F`, type `cpu>2 ram>1g` and click a heading to sort. Press `G` to group apps with their helpers. Open a group and choose **Show processes** to inspect its members. Press `W` to compare CPU, GPU and combined power estimates.

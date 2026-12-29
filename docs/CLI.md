@@ -175,7 +175,7 @@ macres settings configure --view this-mac --json
 | `--byte on\|off` | Show or hide the current guide. Close dialogs first. |
 | `--local-containers on\|off` | Control this Mac’s machine detail. The local Containers tab works independently. |
 
-The JSON response includes the `theme` key, the companion’s name in `guide` and the existing `byte` visibility flag. For a one-launch preview, pass [`--theme` to the app executable](Guide.md#launch-options).
+Theme selection requires MacRes 0.6.2 or later. The JSON response includes the `theme` key, the companion’s name in `guide` and the existing `byte` visibility flag. For a one-launch preview, pass [`--theme` to the app executable](Guide.md#launch-options).
 
 All choices except `--view` are saved. `--private` is accepted for consistency. Settings responses contain no host names, process names or credentials. The settings and viewer commands use the same local socket and exit codes. Exit 1 indicates invalid arguments, 2 a rejected operation, and 3 a result the app could not confirm.
 

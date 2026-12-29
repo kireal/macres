@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>MacRes · Themes</title>
+  <title>MacRes 0.6.2 · Compare themes</title>
   <link rel="icon" href="icon.webp">
   <link rel="stylesheet" href="gallery.css">
   <script defer src="gallery.js"></script>
@@ -15,7 +15,7 @@
     <div class="switch" id="views" role="group" aria-label="Preview">
       <button data-view="dashboard">Dashboard</button>
       <button data-view="compact">Compact</button>
-      <button data-view="cpu">CPU</button>
+      <button data-view="details" aria-controls="instruments">Details</button>
       <button data-view="settings">Settings</button>
       <button data-view="companions">Companions</button>
     </div>
@@ -35,6 +35,14 @@
         <select id="right-name" aria-label="Compare with"></select>
       </div>
       <figure id="screens">
+        <div class="switch" id="instruments" role="group" aria-label="Detail panel" hidden>
+          <button data-panel="cpu">CPU</button>
+          <button data-panel="gpu">GPU</button>
+          <button data-panel="memory">Memory</button>
+          <button data-panel="power">Power</button>
+          <button data-panel="network">Network</button>
+          <button data-panel="disk">Disk I/O</button>
+        </div>
         <div id="screen">
           <img id="primary" src="night.webp" alt="Night Pixel dashboard with Byte" draggable="false">
           <img id="secondary" hidden alt="" draggable="false">
@@ -44,8 +52,11 @@
           </div>
         </div>
         <figcaption>
-          <span id="caption"></span>
-          <a id="original" href="night.webp" target="_blank" rel="noopener">Full size</a>
+          <span id="caption" aria-live="polite"></span>
+          <div id="originals">
+            <a id="original" href="night.webp" target="_blank" rel="noopener">Full size</a>
+            <a id="other-original" hidden target="_blank" rel="noopener"></a>
+          </div>
         </figcaption>
       </figure>
       <section id="companions" aria-label="Companion expressions and example answers" hidden>
@@ -62,7 +73,7 @@
     </div>
   </main>
   <footer>
-    <span>MacRes preview · Simulated readings</span>
+    <span>MacRes 0.6.2 · Simulated readings</span>
     <span id="keys"><kbd>1</kbd>–<kbd>4</kbd> Theme <kbd>C</kbd> Compare</span>
   </footer>
   <noscript>Open a dashboard directly.

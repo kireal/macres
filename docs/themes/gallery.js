@@ -43,18 +43,44 @@ const themes = {
 const views = {
   dashboard: ['Dashboard', '1370 × 840', ''],
   compact: ['Compact dashboard', '740 × 480', '-compact'],
-  cpu: ['CPU detail', '1240 × 820', '-cpu'],
   settings: ['Settings', '1240 × 820', '-settings']
 };
 const id = name => document.getElementById(name);
 const keys = Object.keys(themes);
 const rightMenu = id('right-name');
-const [initial, page] = location.hash.slice(1).split('/');
-let left = keys.includes(initial) ? initial : 'night';
-let right = left === 'night' ? 'expanse' : 'night';
-let view = [...Object.keys(views), 'companions'].includes(page) ? page : 'dashboard';
+const panels = Array.from(id('instruments').children);
+const instruments = new Map(panels.map(b => [b.dataset.panel, b.textContent]));
+let left, right, view, compare;
+let panel = 'cpu';
 let pose = 1;
-let compare = false;
+
+// A link such as #winamp/network/night restores the same split view.
+// Only known IDs can be used to construct image paths.
+function readSelection() {
+  const [first, page, second] = location.hash.slice(1).split('/');
+  left = keys.includes(first) ? first : 'night';
+  compare = keys.includes(second) && second !== left;
+  right = compare ? second : left === 'night' ? 'expanse' : 'night';
+  if (instruments.has(page)) {
+    panel = page;
+    view = 'details';
+  } else {
+    view = page === 'companions' || Object.hasOwn(views, page) ? page : 'dashboard';
+  }
+  render(false);
+}
+
+function saveSelection() {
+  const page = view === 'details' ? panel : view;
+  const hash = '#' + left + '/' + page + (compare ? '/' + right : '');
+  if (location.hash === hash) return;
+  try {
+    history.replaceState(null, '', hash);
+  } catch {
+    // Some browsers restrict the History API on local files.
+    location.replace(hash);
+  }
+}
 
 function label(tag, name) {
   const el = document.createElement(tag);
@@ -101,6 +127,10 @@ for (const b of id('views').children) b.onclick = () => {
   view = b.dataset.view;
   render();
 };
+for (const b of panels) b.onclick = () => {
+  panel = b.dataset.panel;
+  render();
+};
 for (const b of id('situations').children) b.onclick = () => {
   pose = Number(b.dataset.pose);
   render();
@@ -125,11 +155,13 @@ document.addEventListener('keydown', e => {
   if (/^[1-4]$/.test(e.key)) selectTheme(keys[Number(e.key) - 1]);
 });
 
-function render() {
+function render(save = true) {
+  if (save) saveSelection();
   const people = view === 'companions';
   const name = themes[left].title;
   for (const tile of id('themes').children) tile.setAttribute('aria-pressed', tile.dataset.theme === left);
   for (const b of id('views').children) b.setAttribute('aria-pressed', b.dataset.view === view);
+  for (const b of panels) b.setAttribute('aria-pressed', b.dataset.panel === panel);
   for (const b of id('situations').children) b.setAttribute('aria-pressed', Number(b.dataset.pose) === pose);
   id('compare').setAttribute('aria-pressed', compare);
   id('pair').hidden = !compare;
@@ -142,18 +174,23 @@ function render() {
     id('desks').replaceChildren(...(compare ? [left, right] : [left]).map(desk));
     return;
   }
-  const [title, size, suffix] = views[view];
+  id('instruments').hidden = view !== 'details';
+  const [title, size, suffix] = view === 'details'
+    ? [instruments.get(panel) + ' detail', '1240 × 820', '-' + panel]
+    : views[view];
   const source = key => key + suffix + '.webp';
   id('screens').dataset.view = view;
   id('primary').src = id('original').href = source(left);
   id('primary').alt = name + ' · ' + title;
-  id('secondary').hidden = id('divider').hidden = !compare;
+  id('secondary').hidden = id('divider').hidden = id('other-original').hidden = !compare;
   if (compare) {
-    id('secondary').src = source(right);
+    id('secondary').src = id('other-original').href = source(right);
     id('secondary').alt = themes[right].title + ' · ' + title;
+    id('other-original').textContent = 'Full size · ' + themes[right].title;
     id('split').oninput();
   }
-  id('caption').textContent = compare ? 'Drag the divider to compare.' : name + ' · ' + title + ' · ' + size;
+  id('caption').textContent = compare ? title + ' · Drag the divider to compare.' : name + ' · ' + title + ' · ' + size;
   id('original').textContent = compare ? 'Full size · ' + name : 'Full size';
 }
-render();
+window.addEventListener('hashchange', readSelection);
+readSelection();
