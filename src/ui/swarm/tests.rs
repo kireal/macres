@@ -277,6 +277,47 @@ fn small_and_large_windows_keep_the_actions_and_metrics_visible() {
 }
 
 #[test]
+fn a_host_without_live_readings_says_so_in_its_row_and_detail() {
+    for size in [vec2(960., 630.), vec2(1760., 930.)] {
+        let (ctx, mut app) = fixture();
+        app.table.pane = Pane::Swarm;
+        app.table.expanded = true;
+        let now = Instant::now();
+        let mut states = vec![];
+        let old = now.checked_sub(Duration::from_secs(60)).unwrap();
+        for (name, status) in [
+            ("Alpha", Status::Live(now, reading(18.))),
+            ("Bravo", Status::Live(old, reading(18.))),
+            ("Delta", Status::Trouble(Failure::Offline, None)),
+        ] {
+            let mut peer = host(&name.to_lowercase(), name);
+            peer.model = Some("M4 Pro".into());
+            app.swarm.peers.push(peer);
+            states.push(status);
+        }
+        // Opening the pane starts every connection afresh.
+        render(&ctx, &mut app, size, vec![]);
+        for (peer, status) in app.swarm.peers.iter_mut().zip(states) {
+            peer.status = status;
+        }
+        let out = render(&ctx, &mut app, size, vec![]);
+        for text in ["M4 Pro", "Delayed · M4 Pro", "Offline · M4 Pro"] {
+            assert!(labels(&out).any(|(s, _)| s == text), "missing {text}");
+        }
+        assert!(labels(&out).any(|(s, _)| s.starts_with("Delayed. Last sample 60s ago.")));
+        for (idx, state) in [(1, None), (2, Some("Delayed")), (3, Some("Offline"))] {
+            app.dialog = Some(Dialog::Mac(idx));
+            render(&ctx, &mut app, size, vec![]);
+            let out = render(&ctx, &mut app, size, vec![]);
+            for word in ["Live", "Delayed", "Offline"] {
+                let shown = labels(&out).any(|(s, _)| s == word);
+                assert_eq!(shown, state == Some(word), "{word} for host {idx}");
+            }
+        }
+    }
+}
+
+#[test]
 fn sleep_inclusive_remote_history_cannot_treat_pre_sleep_values_as_recent() {
     let start = Instant::now();
     let mut peer = host("studio", "");

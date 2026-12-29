@@ -248,7 +248,26 @@ impl View {
         }
     }
 
+    /// Fleets are a separate feature that needs an agent to publish a report.
+    /// Offer them once there is one to open, or a saved file to repair.
+    fn check_fleets(&mut self, ui: &Ui) {
+        if !self.persist {
+            return;
+        }
+        self.fleet_reports
+            .poll(ui.ctx(), std::time::Duration::from_secs(5), || {
+                fleets::load().map(|f| !f.is_empty())
+            });
+        // Never move a neighboring button under a click.
+        if let Some(found) = self.fleet_reports.latest()
+            && !ui.input(|i| i.pointer.any_down() || i.pointer.any_released())
+        {
+            self.show_fleets = !matches!(found, Ok(false));
+        }
+    }
+
     fn toolbar(&mut self, ui: &mut Ui, r: Rect, expanded: &mut bool) -> Action {
+        self.check_fleets(ui);
         let y = r.center().y;
         let count = self.peers.len() + 1;
         let unit = if count == 1 { "host" } else { "hosts" };
@@ -308,18 +327,21 @@ impl View {
         ) {
             action = Action::Agents;
         }
-        let fleets = before(agents, 85., 59.);
-        if pill(
-            ui,
-            fleets,
-            "Fleets",
-            Glyph::Swarm,
-            GOLD,
-            "Monitor separate fleets reported by agents on this Mac",
-        ) {
-            action = Action::Fleets;
+        let mut next = agents;
+        if self.show_fleets {
+            next = before(agents, 85., 59.);
+            if pill(
+                ui,
+                next,
+                "Fleets",
+                Glyph::Swarm,
+                GOLD,
+                "Monitor separate fleets reported by agents on this Mac",
+            ) {
+                action = Action::Fleets;
+            }
         }
-        let trees = before(fleets, 82., 54.);
+        let trees = before(next, 82., 54.);
         if pill(
             ui,
             trees,
@@ -433,22 +455,27 @@ impl View {
             rect(description.left(), description.center().y - 3., 6., 6.),
             color,
         );
-        let detail = match peer {
-            None if !self.chip.is_empty() => self.chip.as_str(),
-            None if local.0 == "LIVE" => "This Mac",
+        let hardware = match peer {
+            None if !self.chip.is_empty() => Some(self.chip.as_str()),
+            None if local.0 == "LIVE" => Some("This Mac"),
             Some(Peer {
                 model: Some(model), ..
-            }) => model.as_ref(),
+            }) => Some(model.as_ref()),
             Some(Peer {
                 status: Status::Live(_, data),
                 ..
-            }) => data.platform.label(),
-            _ => label,
+            }) => Some(data.platform.label()),
+            _ => None,
+        };
+        // Name any other state before the hardware, which may be cut short.
+        let detail = match hardware {
+            Some(name) if peer.is_some() && label != "Live" => format!("{label} · {name}"),
+            name => name.unwrap_or(label).to_owned(),
         };
         fit(
             p,
             description.with_min_x(description.left() + 12.),
-            detail,
+            &detail,
             sans(12.),
             if color == MINT { MUTED } else { color },
             false,
@@ -469,7 +496,8 @@ impl View {
             let note = peer.hint(self.paused);
             if response
                 .on_hover_text(format!(
-                    "{address} · {label}\n{detail}\n{note}\nClick for graphs and top processes."
+                    "{address} · {label}\n{}\n{note}\nClick for graphs and top processes.",
+                    hardware.unwrap_or("Hardware unknown")
                 ))
                 .clicked()
             {

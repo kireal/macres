@@ -12,6 +12,9 @@ use std::{
 };
 
 const TTL: i64 = 120_000;
+// A declaration without a hold blocks nobody. Let it outlast a long build
+// that keeps the agent from checking in.
+const LOG_TTL: i64 = 2 * 60 * 60 * 1000;
 const DAY: i64 = 86_400_000;
 const LIMIT: usize = 128;
 const BYTES: usize = 512 * 1024;
@@ -113,6 +116,14 @@ impl Lease {
         self.finished_ms.is_none() && !self.expired
     }
 
+    pub(super) fn log_only(&self) -> bool {
+        self.need == [0.; 3]
+    }
+
+    fn ttl(&self) -> i64 {
+        if self.log_only() { LOG_TTL } else { TTL }
+    }
+
     fn valid(&self) -> bool {
         let job = &self.job;
         self.id.len() == 32
@@ -154,7 +165,9 @@ impl Lease {
                 .is_none_or(|s| (self.created_ms..=self.updated_ms).contains(&s))
             && match self.finished_ms {
                 Some(t) => t == self.updated_ms && t == self.expires_ms,
-                None => self.updated_ms.checked_add(TTL) == Some(self.expires_ms),
+                None => [TTL, self.ttl()]
+                    .iter()
+                    .any(|t| self.updated_ms.checked_add(*t) == Some(self.expires_ms)),
             }
     }
 }
@@ -187,6 +200,10 @@ fn decode(bytes: &[u8], now: i64, current: i64, current_boot: Option<&str>) -> R
         if heartbeat < 0 || !entry.valid() || entries.iter().any(|e: &Lease| e.id == entry.id) {
             return Err(INVALID);
         }
+        let ttl = entry.ttl();
+        if entry.finished_ms.is_none() {
+            entry.expires_ms = entry.updated_ms.saturating_add(ttl);
+        }
         let elapsed = current.saturating_sub(heartbeat);
         // A sandbox can withhold the boot UUID from either client. In that
         // case compare the two estimates of boot time, allowing five seconds
@@ -196,14 +213,14 @@ fn decode(bytes: &[u8], now: i64, current: i64, current_boot: Option<&str>) -> R
             _ => now.saturating_sub(entry.updated_ms).abs_diff(elapsed) <= 5_000,
         };
         let recent = if same_boot {
-            elapsed < DAY + if entry.finished_ms.is_some() { 0 } else { TTL }
+            elapsed < DAY + if entry.finished_ms.is_some() { 0 } else { ttl }
         } else {
             entry.expires_ms > now.saturating_sub(DAY)
         };
         if recent {
             entry.key = key;
             entry.heartbeat = heartbeat;
-            entry.expired = !same_boot || !(0..TTL).contains(&elapsed);
+            entry.expired = !same_boot || !(0..ttl).contains(&elapsed);
             entries.push(entry);
         }
     }
@@ -298,7 +315,7 @@ impl Book {
         // claim that expired in the meantime.
         let bytes = agent_data::read(&path, BYTES).map_err(|_| INVALID)?;
         let (now_ms, tick) = clock()?;
-        if !(0..=i64::MAX - TTL).contains(&now_ms) {
+        if !(0..=i64::MAX - LOG_TTL).contains(&now_ms) {
             return Err(INVALID);
         }
         let entries = bytes
@@ -387,7 +404,7 @@ impl Book {
         if self.entries.iter().any(|entry| entry.id == id) {
             return Err(WRITE);
         }
-        Ok(Lease {
+        let mut entry = Lease {
             key,
             heartbeat: self.tick,
             boot: boot(),
@@ -400,14 +417,16 @@ impl Book {
             job,
             created_ms: self.now,
             updated_ms: self.now,
-            expires_ms: self.now + TTL,
+            expires_ms: 0,
             started_ms: None,
             finished_ms: None,
             process: None,
             pid: None,
             command_hint: None,
             ssh_link: None,
-        })
+        };
+        entry.expires_ms = self.now + entry.ttl();
+        Ok(entry)
     }
 
     pub(super) fn start(&mut self, id: &str, process: Started<'_>) -> Result<Option<Lease>> {
@@ -453,7 +472,7 @@ impl Book {
             return Ok(None);
         };
         entry.updated_ms = self.now.max(entry.updated_ms);
-        entry.expires_ms = entry.updated_ms + TTL;
+        entry.expires_ms = entry.updated_ms + entry.ttl();
         entry.heartbeat = self.tick;
         entry.boot = boot().or(entry.boot);
         edit(&mut entry);
@@ -475,8 +494,11 @@ impl Book {
             let (i, _) = next
                 .iter()
                 .enumerate()
-                .filter(|(_, e)| !e.active())
-                .min_by_key(|(_, e)| e.expires_ms)
+                // A quiet log entry must not block a reservation for hours.
+                .filter(|(_, e)| {
+                    !e.active() || e.log_only() && self.tick.saturating_sub(e.heartbeat) >= TTL
+                })
+                .min_by_key(|(_, e)| (e.active(), e.updated_ms))
                 .ok_or("The agent board is full.")?;
             next.remove(i);
         }
@@ -500,9 +522,21 @@ impl Book {
         if self.lock.is_none() {
             return Err(WRITE);
         }
+        // MacRes 0.6.0 and earlier reject the whole board unless every open entry has the
+        // short expiry. Keep writing it and derive the longer one on load.
+        let entries = next
+            .iter()
+            .map(|e| {
+                let mut e = e.clone();
+                if e.finished_ms.is_none() {
+                    e.expires_ms = e.updated_ms + TTL;
+                }
+                (e.key, e.heartbeat, e)
+            })
+            .collect();
         let saved = Saved {
             version: VERSION,
-            entries: next.iter().map(|e| (e.key, e.heartbeat, e)).collect(),
+            entries,
         };
         let bytes = serde_json::to_vec(&saved).map_err(|_| WRITE)?;
         if bytes.len() > BYTES {
@@ -592,7 +626,52 @@ mod tests {
             .record(KEY, 1, job(), started("ssh", Some(55), None))
             .unwrap();
         assert_eq!(active_launchers(&f.open(6)).len(), 1);
-        assert!(active_launchers(&f.open(5 + TTL)).is_empty());
+        assert_eq!(active_launchers(&f.open(5 + LOG_TTL - 1)).len(), 1);
+        assert!(active_launchers(&f.open(5 + LOG_TTL)).is_empty());
+    }
+
+    #[test]
+    fn a_log_entry_outlasts_a_long_build_and_stays_readable_by_the_last_release() {
+        let f = Fixture::new();
+        let log = f
+            .open(0)
+            .record(KEY, 1, job(), started("cargo", Some(55), None))
+            .unwrap();
+        let hold = f.open(0).reserve(KEY, 1, NEED, FREE, job()).unwrap();
+        assert_eq!(log.expires_ms, NOW + LOG_TTL);
+        assert_eq!(hold.expires_ms, NOW + TTL);
+        let raw: Saved<Lease> =
+            serde_json::from_slice(&fs::read(f.open(1).path.clone()).unwrap()).unwrap();
+        assert!(
+            raw.entries
+                .iter()
+                .all(|(_, _, e)| e.expires_ms == e.updated_ms + TTL)
+        );
+        let later = f.open(10 * 60_000);
+        let find = |b: &Book, id: &str| b.list().iter().find(|e| e.id == id).unwrap().clone();
+        assert!(find(&later, &log.id).active() && !find(&later, &hold.id).active());
+        assert_eq!(find(&later, &log.id).expires_ms, NOW + LOG_TTL);
+        assert_eq!(later.holds(&KEY).total, [0.; 3]);
+        drop(later);
+        let renewed = f.open(LOG_TTL - 1).renew(&log.id).unwrap().unwrap();
+        assert_eq!(renewed.expires_ms, NOW + 2 * LOG_TTL - 1);
+        assert!(!find(&f.open(2 * LOG_TTL - 1), &log.id).active());
+    }
+
+    #[test]
+    fn a_board_full_of_quiet_logs_still_accepts_a_reservation() {
+        let f = Fixture::new();
+        let mut b = f.open(0);
+        for _ in 0..LIMIT {
+            b.record(KEY, 1, job(), started("cargo", None, None))
+                .unwrap();
+        }
+        assert!(b.reserve(KEY, 1, NEED, FREE, job()).is_err());
+        drop(b);
+        let mut b = f.open(TTL);
+        b.reserve(KEY, 1, NEED, FREE, job()).unwrap();
+        assert_eq!(b.list().len(), LIMIT);
+        assert_eq!(b.holds(&KEY).total, NEED);
     }
 
     #[test]

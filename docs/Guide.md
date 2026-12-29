@@ -74,6 +74,8 @@ When sampling pauses, the graph holds its position until a fresh reading arrives
 
 If temperatures or watts are missing, open **Settings** and check **Apple silicon sensors**. Some Mac and macOS combinations expose fewer sensors. A dash means a reading is unavailable, and zero means the counter reported no activity at the displayed precision. The [measurement notes](Measurements.md) explain how MacRes chooses a meter and what it can still display with sensors disabled.
 
+Click a chart and choose **Top processes** to close it and rank this Mac’s processes by that resource. Disk uses reads or writes, whichever is higher at that moment.
+
 ### Inspect a burst
 
 On a mostly quiet CPU, GPU, network or disk graph, MacRes marks one exceptional reading. Hover over the square or its label. Byte shows how far it rose above the quiet level. A local observation can include a busy process sampled at that moment. A transfer can show the estimated bytes in the interval. On a remote or combined chart, Byte sticks to that chart’s measurements. Move away to return to your conversation.
@@ -206,7 +208,7 @@ These desktop views pause the whole [browser viewer](Viewer.md), including Explo
 
 ### Monitor a fleet
 
-Choose **Swarm → Fleets** to see separate groups reported by agents. **Personal** opens the combined dashboard for This Mac and saved SSH hosts. Select a fleet on the left to inspect its latest report. The most recently updated fleet opens first. Switch between fleets without changing your saved hosts.
+Choose **Swarm → Fleets** to see separate groups reported by agents. The **Fleets** button appears within a few seconds of the first report and stays hidden while there are none. **Personal** opens the combined dashboard for This Mac and saved SSH hosts. Select a fleet on the left to inspect its latest report. The most recently updated fleet opens first. Switch between fleets without changing your saved hosts.
 
 ![Three simulated fleets and a 20-worker Spot run with progress, status and measurement coverage](Fleets.png)
 
@@ -278,6 +280,8 @@ Destinations and labels are in `~/Library/Application Support/MacRes/swarm.json`
 
 Press `⌘B` to ask a question. Try “What happened in the last 30 minutes?”, “Who was writing to disk?”, “RAM change”, “Energy 1h” or “GPU temperature”. Click **Recap**, **I/O bursts**, **Top apps**, a highlighted event or a summary reading for more detail. Type `help` for examples.
 
+Click the arrow beside a highlight or pattern to open that process. If several processes share the name, or it has closed, Processes opens filtered to it. Byte can’t look up a clock time or day such as “at 3pm” or “this morning”. Ask about a recent interval or press `⌘R` for older activity.
+
 In **Usage**, **Tasks** or **Tree**, try **Task CPU** or **Task RAM**. Click a machine in **By host** for its largest task. On **This Mac**, choose **By agent**. [See example task questions](SwarmAnalytics.md#ask-byte).
 
 In the combined **Swarm** dashboard, try **Last hour**, **CPU jumps**, **Fit 4 agents** or type `CPU for Python now`, `Who started Python?`, `Who started Python on Studio?`, `disk peak` or `efficiency 7d`. Byte uses live CPU leaders for current process questions, the local agent board for declarations and the SQLite archive for history. [See how Byte interprets the evidence](SwarmAnalytics.md#ask-byte).
@@ -327,13 +331,15 @@ Byte checks about every ten seconds. Some findings can appear after 15–30 seco
 | P / Control-Command-F | Always on top / full screen |
 | Command-comma or F1 | Settings, shortcuts and license notices |
 | Escape | Close a panel, clear a search or leave the full list |
-| Command-W / Command-Q | Close / quit |
+| Command-W / Command-Q | Hide the window and keep monitoring / quit |
 
 ## Settings
 
 Choose a sample interval of 0.5, 1, 2 or 5 seconds for all hosts. **Smooth updates** animates charts and meters. **Byte reactions** controls the portrait separately. Both follow the Mac’s Reduce Motion preference when set to **System**. Turn smooth updates off and leave reactions on to keep Byte responsive between readings, even at five-second intervals. MacRes keeps sampling in the background while the computer is awake. Pause to stop sampling, the network helper and any Swarm connections. On resume, a fresh pair of samples supplies the first rates.
 
-MacRes saves preferences on normal exit in `~/Library/Application Support/MacRes/preferences.ini`. Recording, background SSH choices and the viewer’s port and hostname save immediately when applied. The [History controls](#connections-and-recording) apply independently of the visible graph window.
+Closing the window hides MacRes. Sampling, recording and viewer sharing continue. Click its Dock icon to return, or press `⌘Q` to quit.
+
+MacRes saves preferences when you close the window or quit, in `~/Library/Application Support/MacRes/preferences.ini`. Recording, background SSH choices and the viewer’s port and hostname save immediately when applied. The [History controls](#connections-and-recording) apply independently of the visible graph window.
 
 ## View on a phone or computer
 

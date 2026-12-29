@@ -42,6 +42,13 @@ fn prompt(ui: &Ui, p: &Painter, r: Rect, label: &str, active: bool) -> bool {
     res.clicked()
 }
 
+/// A process Byte named. Host highlights know the executable but not the PID.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Lead {
+    Process(u32, u64),
+    Name(String),
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Conversation {
     Auto,
@@ -83,6 +90,7 @@ pub struct Byte {
     turn: f64,
     speech: Speech,
     reset_scroll: bool,
+    lead: Option<Lead>,
 }
 
 // Give a different process a turn every five observations. Skip these
@@ -124,7 +132,12 @@ impl Byte {
             turn: 0.,
             speech: voice::answer(Ask::Recap, &Report::default(), None),
             reset_scroll: true,
+            lead: None,
         }
+    }
+
+    pub(super) fn take_lead(&mut self) -> Option<Lead> {
+        self.lead.take()
     }
 
     pub(super) fn open_patterns(&mut self) {
@@ -379,6 +392,7 @@ impl Byte {
         let (pattern, target) = match ask {
             Ask::Containers(_)
             | Ask::Window
+            | Ask::Earlier
             | Ask::Help
             | Ask::Temperatures(_)
             | Ask::PowerDraw { .. }
@@ -965,6 +979,7 @@ impl Byte {
             scroll = scroll.vertical_scroll_offset(0.);
         }
         let mut picked = None;
+        let mut opened = None;
         let target = if tight { 45. } else { 54. };
         let rows = (r.height() / target)
             .round()
@@ -975,7 +990,7 @@ impl Byte {
             let mut y = ui.cursor().min.y;
             for i in range {
                 let item = rect(r.left() + 4., y, r.width() - 13., h);
-                let (ask, res, c, title, detail, stamp) = if self.show_patterns {
+                let (ask, res, c, title, detail, stamp, lead) = if self.show_patterns {
                     let f = &self.process_report().findings[self.pattern_rows[i]];
                     let id = process_key(f);
                     let (label, value) = patterns::label(f.kind);
@@ -999,6 +1014,7 @@ impl Byte {
                         voice::clean_name(&f.name),
                         format!("{label}  ·  {}", elapsed(f.observed)),
                         value,
+                        Some(Lead::Process(f.pid, f.started)),
                     )
                 } else {
                     let f = &self.report.findings[self.highlights[i]];
@@ -1026,6 +1042,7 @@ impl Byte {
                         title,
                         detail,
                         stamp,
+                        voice::leader(f).map(|name| Lead::Name(name.to_owned())),
                     )
                 };
                 let selected = match (self.talk, ask) {
@@ -1061,19 +1078,45 @@ impl Byte {
                 );
                 fit(
                     p,
-                    rect(x + 14., mid + offset - 10., end - x - 14., 20.),
+                    rect(
+                        x + 14.,
+                        mid + offset - 10.,
+                        end - x - 14. - if lead.is_some() { 20. } else { 0. },
+                        20.,
+                    ),
                     &detail,
                     mono(12.),
                     INK,
                     false,
                 );
+                if let Some(lead) = lead {
+                    let button = rect(end - 17., mid + offset - 11., 25., 22.);
+                    let open = click(ui, button, ("open-lead", i));
+                    let hot = open.hovered() || open.has_focus();
+                    if hot {
+                        field(p, button, c, RAISED);
+                    }
+                    let ink = if hot { BRIGHT } else { MUTED };
+                    Glyph::ArrowRight.paint(p, button.center(), 11., ink);
+                    let hint = match &lead {
+                        Lead::Process(..) => "Open process details".to_owned(),
+                        Lead::Name(name) => {
+                            format!("Find {} in Processes", voice::clean_name(name))
+                        }
+                    };
+                    if open.on_hover_text(hint).clicked() {
+                        opened = Some(lead);
+                    }
+                }
                 if res.clicked() {
                     picked = Some(ask);
                 }
                 y += h;
             }
         });
-        if let Some(choice) = picked {
+        if opened.is_some() {
+            self.lead = opened;
+        } else if let Some(choice) = picked {
             self.speak(choice);
         }
     }

@@ -373,6 +373,13 @@ bool mr_window_frame(float *frame) {
     }
 }
 
+// Clicking the Dock icon or switching back unhides an app without extra code.
+void mr_hide(void) {
+    @autoreleasepool {
+        [NSApp hide:nil];
+    }
+}
+
 void mr_startup_error(const char *message) {
     @autoreleasepool {
         NSAlert *alert = [[NSAlert alloc] init];

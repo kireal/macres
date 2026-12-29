@@ -59,7 +59,8 @@ its remote job with the same --ssh-link. Use one label per dispatch.
 Use a known --command-hint like cargo's test or python3's train.py.
 Reserve and resolve take place options, default 80% recent coverage.
 A duration also requires 3+ past intervals and 80% sustained matches.
-Renew every 45s. Holds expire after 120s without renewal. Finish releases.
+Renew reservations every 45s. Holds expire after 120s without renewal.
+A direct start holds nothing and lasts 2h per check-in. Finish either when done.
 The board is local and advisory. No command runs or terminates jobs.
 Use board --clear-inactive to delete finished and unconfirmed entries.
 Placement compares fresh CPU and requested RAM and system volume space with

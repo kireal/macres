@@ -311,6 +311,9 @@ fn history_toolbar_buttons_fit_next_to_search_and_open_the_intended_sheet() {
             app.byte.enabled = true;
             render(&ctx, &mut app, size, vec![]);
             let frame = render(&ctx, &mut app, size, vec![]);
+            assert!(!labels(&frame).any(|(s, _)| s == "Fleets"));
+            app.swarm.show_fleets = true;
+            let frame = render(&ctx, &mut app, size, vec![]);
             let bounds = |name: &str| {
                 labels(&frame)
                     .find(|(s, _)| *s == name)

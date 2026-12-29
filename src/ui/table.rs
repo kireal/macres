@@ -123,6 +123,19 @@ impl Table {
         self.selected = None;
         self.refresh();
     }
+    /// Show the largest users of one resource across the whole list.
+    pub fn rank(&mut self, column: Column) {
+        self.sort = Sort { column, desc: true };
+        self.search(String::new());
+    }
+    /// The only running process with this executable name.
+    pub fn single(&self, name: &str) -> Option<Identity> {
+        let mut rows = self.rows.iter().filter(|r| r.name == name);
+        let row = rows.next()?;
+        rows.next()
+            .is_none()
+            .then_some(Identity::Process(row.pid, row.started))
+    }
     pub fn active(&self) -> &[Row] {
         if self.grouped {
             &self.groups
