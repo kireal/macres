@@ -32,6 +32,15 @@ pub(super) fn install(ctx: &Context) {
     unsafe { mr_menu(dispatch) }
 }
 
+/// Closing the window leaves recording, SSH and the viewer running.
+pub(super) fn hide() {
+    unsafe extern "C" {
+        fn mr_hide();
+    }
+    // SAFETY: egui runs its logic on the main thread. AppKit takes no pointer.
+    unsafe { mr_hide() }
+}
+
 impl App {
     pub(super) fn menu(&mut self, ctx: &Context) {
         let commands = INBOX.with_borrow_mut(|inbox| std::mem::take(&mut inbox.commands));

@@ -718,11 +718,18 @@ fn human(data: &Value) -> String {
     if let Some(id) = data["job_id"].as_str() {
         let _ = writeln!(s, "Job {id}");
         if data["entry"]["finished_ms"].is_null() {
-            let _ = writeln!(
-                s,
-                "Renew every 45s. Expires {}. Finish to release.",
-                stamp(data["entry"]["expires_ms"].as_i64().unwrap_or_default())
-            );
+            let holds = ["cores", "ram_gib", "disk_gib"]
+                .iter()
+                .any(|key| data["entry"][key].as_f64().is_some_and(|n| n > 0.));
+            let expires = stamp(data["entry"]["expires_ms"].as_i64().unwrap_or_default());
+            let _ = if holds {
+                writeln!(s, "Renew every 45s. Expires {expires}. Finish to release.")
+            } else {
+                writeln!(
+                    s,
+                    "Log only. Finish when done. Expires {expires} unless renewed."
+                )
+            };
         } else {
             s.push_str("Finished. Any capacity hold was released.");
         }

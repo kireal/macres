@@ -318,6 +318,28 @@ impl App {
         }
     }
 
+    fn save_display(&mut self) {
+        let Some(old) = &self.preferences else {
+            return;
+        };
+        let prefs = Preferences {
+            millis: self.schedule.millis,
+            history: self.window,
+            sensors: self.schedule.gpu_sensors,
+            motion: self.motion_override,
+            byte_reactions: self.reactions_override,
+            byte: self.byte.enabled,
+            lookback: self.byte.window,
+            grouped: self.table.grouped,
+            topmost: self.topmost,
+            sort: self.table.sort,
+            ..old.clone()
+        };
+        // Compare the next save with what is on disk, not with the launch.
+        if prefs.save_display(old) {
+            self.preferences = Some(prefs);
+        }
+    }
     fn toggle_pause(&mut self) {
         self.schedule.paused = !self.schedule.paused;
         if !self.schedule.paused {
@@ -368,7 +390,47 @@ impl App {
             self.report.open_tasks();
             self.dialog = Some(Dialog::Report);
         }
+        if let Some(lead) = self.byte.take_lead() {
+            self.follow(lead);
+        }
         hide
+    }
+    fn follow(&mut self, lead: byte::Lead) {
+        let id = match &lead {
+            byte::Lead::Process(pid, started) => Some(Identity::Process(*pid, *started)),
+            byte::Lead::Name(name) => self.table.single(name),
+        };
+        if let Some(id) = id {
+            self.dialog = Some(Dialog::Process(id));
+        } else if let byte::Lead::Name(name) = lead {
+            // Several instances share this name, or the last one has exited.
+            self.show_processes();
+            self.table.search(name);
+        }
+    }
+    /// Bring the local process list into view from a sheet or another pane.
+    fn show_processes(&mut self) {
+        if self.swarm.combined() {
+            self.set_dashboard(false);
+        }
+        self.table.pane = Pane::Processes;
+        self.local_tree = None;
+        self.dialog = None;
+    }
+    fn rank_processes(&mut self, kind: Instrument) {
+        use crate::process::Column;
+        let disk = &self.sample.host.disk;
+        let column = match kind {
+            Instrument::Cpu => Column::Cpu,
+            Instrument::Gpu => Column::Gpu,
+            Instrument::Memory => Column::Ram,
+            Instrument::Power => Column::Power,
+            Instrument::Network => Column::Net,
+            Instrument::Disk if disk.write_bps > disk.read_bps => Column::Write,
+            Instrument::Disk => Column::Read,
+        };
+        self.show_processes();
+        self.table.rank(column);
     }
     fn toggle_byte(&mut self, ctx: &egui::Context) {
         if ctx.content_rect().width() < 1300.0 || self.table.expanded {
@@ -1134,25 +1196,16 @@ impl eframe::App for App {
         self.control = None;
         self.swarm.stop();
         self.recorder.stop();
-        let Some(old) = self.preferences.take() else {
-            return;
-        };
-        let prefs = Preferences {
-            millis: self.schedule.millis,
-            history: self.window,
-            sensors: self.schedule.gpu_sensors,
-            motion: self.motion_override,
-            byte_reactions: self.reactions_override,
-            byte: self.byte.enabled,
-            lookback: self.byte.window,
-            grouped: self.table.grouped,
-            topmost: self.topmost,
-            sort: self.table.sort,
-            ..old.clone()
-        };
-        prefs.save_display(&old);
+        self.save_display();
     }
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Quit still ends the app through on_exit. A snapshot window has no
+        // work to continue, so let it close.
+        if self.capture.is_none() && ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.save_display();
+            menu::hide();
+        }
         // Logic runs even when covered. A pending egui screenshot requests
         // its own paint, so submit it once the requested view is ready.
         self.screenshot(ctx);

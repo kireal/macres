@@ -18,7 +18,7 @@ cargo run --release --locked
 ./scripts/smoke.sh
 ```
 
-Close the app before running the next command. The build script checks formatting, runs Clippy and the MacRes and macmon test suites, then creates `dist/MacRes.app`, the portable ZIP and checksums. Add `--dmg` to create a disk image using [uv](https://docs.astral.sh/uv/) and the pinned packages in [package_dmg.py](scripts/package_dmg.py). Without uv, install those packages in a Python 3.11 or newer environment first.
+Quit the app with `⌘Q` before running the next command. The build script checks formatting, runs Clippy and the MacRes and macmon test suites, then creates `dist/MacRes.app`, the portable ZIP and checksums. Add `--dmg` to create a disk image using [uv](https://docs.astral.sh/uv/) and the pinned packages in [package_dmg.py](scripts/package_dmg.py). Without uv, install those packages in a Python 3.11 or newer environment first.
 
 `--check` also runs the [WebKit viewer tests](scripts/viewer-cases.js) offscreen at widths of 320, 390, 1024 and 1440 pixels. They use synthetic readings and exercise host selection, touch, keyboard navigation, missing samples and clearing the dashboard. They open no listener and need no account.
 
@@ -26,7 +26,7 @@ The smoke test verifies the archives, deployment target, linked libraries and co
 
 ### Try agent-reported fleets locally
 
-Build a debug binary with `cargo build --locked`, then run `python3 scripts/demo-fleets.py`. The demo uses a temporary home and submits three simulated fleets through the real CLI. Watch Shard 05 get a new instance ID after an interruption, select **Stale**, then switch to **batch-eval** to see a status-only report. Close the app to stop the feed and remove the temporary profile. No cloud or SSH access is needed.
+Build a debug binary with `cargo build --locked`, then run `python3 scripts/demo-fleets.py`. The demo uses a temporary home and submits three simulated fleets through the real CLI. Watch Shard 05 get a new instance ID after an interruption, select **Stale**, then switch to **batch-eval** to see a status-only report. Quit the app with `⌘Q` to stop the feed and remove the temporary profile. No cloud or SSH access is needed.
 
 To try the agent workflow yourself, copy the commands printed by the demo into another terminal one at a time. They preview, add, inspect and forget a fourth fleet called **spot-canary**. Keep the temporary `HOME` prefix on each command so changes appear in the demo window.
 

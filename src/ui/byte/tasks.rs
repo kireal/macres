@@ -77,7 +77,8 @@ fn answer(query: &str, data: &Snapshot) -> String {
         "earlier",
         "past",
         "today",
-    ]) || swarm::history_span(&words(text).collect::<Vec<_>>()) != Ok(None)
+    ]) || super::voice::names_moment(text)
+        || swarm::history_span(&words(text).collect::<Vec<_>>()) != Ok(None)
     {
         return "I can measure tasks now. Saved history has machine readings, but no task ownership.".into();
     }

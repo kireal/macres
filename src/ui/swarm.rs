@@ -10,13 +10,13 @@ mod overview;
 mod tests;
 mod trees;
 
-use super::{Pane, chart, format as fmt, glyph::Glyph, style::*};
+use super::{Pane, chart, format as fmt, glyph::Glyph, reader::Reader, style::*};
 use crate::{
     history::{History, Metric, percent},
     swarm::{
         Failure, Monitor, Platform, Reading, Status, Watch, aggregate,
         config::{self, Host},
-        history_time,
+        fleets, history_time,
     },
     telemetry::{Sample, host::HostSample},
 };
@@ -260,10 +260,15 @@ impl Peer {
                 } else {
                     ""
                 };
-                format!(
-                    "{source}{context} Last sample {}s ago.",
-                    at.elapsed().as_secs()
-                )
+                let age = at.elapsed();
+                if age >= self.stale_after {
+                    format!(
+                        "Delayed. Last sample {}s ago. {source}{context}",
+                        age.as_secs()
+                    )
+                } else {
+                    format!("{source}{context} Last sample {}s ago.", age.as_secs())
+                }
             }
             Status::Trouble(e, Some(next)) => format!(
                 "{} Retrying in {}s.",
@@ -306,6 +311,8 @@ pub(super) struct View {
     enabled: bool,
     changed: bool,
     board: overview::Board,
+    fleet_reports: Reader<bool>,
+    pub show_fleets: bool,
 }
 
 impl View {
@@ -360,6 +367,8 @@ impl View {
             // Classify nested guests on first sync, even when paused.
             changed: true,
             board: overview::Board::default(),
+            fleet_reports: Reader::default(),
+            show_fleets: false,
         }
     }
 

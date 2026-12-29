@@ -76,7 +76,7 @@ impl Board {
             p,
             x + 76.,
             top + 31.,
-            "Agents report their own jobs. A missed check-in releases the hold after 2 minutes.",
+            "Agents report their own jobs. Holds end 2 minutes after a missed check-in.",
             sans(14.5),
             BRIGHT,
         );

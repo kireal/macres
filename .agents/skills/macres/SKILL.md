@@ -21,14 +21,14 @@ macres swarm start --host '#2' --process cargo --pid 4178 \
   --why "Verify the macOS build" --json
 ```
 
-A direct start holds no capacity. Save the returned `job_id` privately as `JOB`.
+A direct start holds no capacity and stays active for two hours without a check-in. Save the returned `job_id` privately as `JOB` and finish it when the work ends. Renew it only if the job runs longer.
 
 For **Tasks**, use one unique `--session` for this launch and a distinct `--task` for each assignment. Reuse the same agent, session and task on every participating host. Give the PID and exact executable name on that host. Check `macres swarm --help` for optional hints first. For a known SSH handoff, put the same short `--ssh-link` on the outgoing `ssh` client and the supervised worker. Use a different link for each dispatch. A recognized `--command-hint` like `train.py` for `python3` can describe the operation. Omit uncertain hints. Never invent an SSH connection from matching process names or pass a full command line.
 
 - Only reserve when you can supervise the job and check in during execution. Use `macres swarm reserve --cores 2 --ram-gib 10` with the four ownership flags and `--json` **before** launch. Optionally require historical fit with `--duration 20h`. Use that response’s `selected` and `job_id`. Attach the process once with `macres swarm start "$JOB" --process cargo --pid 4178 --json`.
-- Use short waits for long jobs. Renew with `macres swarm renew "$JOB" --json` every 45 seconds while supervising. A blocking call can outlive the lease. Never leave a detached heartbeat running.
+- Use short waits for long reserved jobs. Renew with `macres swarm renew "$JOB" --json` every 45 seconds while supervising. A blocking call can outlive the lease. Never leave a detached heartbeat running.
 - On completion, cancellation or launch failure, run `macres swarm finish "$JOB" --json`. Only update your own entry. After an uncertain write, reread the board before retrying.
-- After 120 seconds of silence the hold expires and the entry becomes `unconfirmed`. Verify the actual job before any relaunch. MacRes never starts, stops or enforces limits on processes.
+- After 120 seconds of silence a reservation expires and the entry becomes `unconfirmed`. Verify the actual job before any relaunch. MacRes never starts, stops or enforces limits on processes.
 
 ## Monitor a launcher fleet
 
@@ -44,7 +44,7 @@ For a separate group such as an AWS Spot run, verify `macres swarm --help` inclu
 ]}
 ```
 
-3. Preview `macres swarm sync spot-training --dry-run --json < snapshot.json`. Check `added`, `removed` and `would_change`. Apply the same input without `--dry-run`. Verify `macres swarm show spot-training --json` and direct the user to **Swarm → Fleets**.
+3. Preview `macres swarm sync spot-training --dry-run --json < snapshot.json`. Check `added`, `removed` and `would_change`. Apply the same input without `--dry-run`. Verify `macres swarm show spot-training --json` and direct the user to **Swarm → Fleets**, which appears after the first report.
 4. Publish on successful polls. Skip incomplete or failed polls. Omitted workers disappear. Only send an empty roster for a confirmed empty fleet. An identical retry is safe. On exit 3, check `reason`. Retry `busy`, reread on `conflict` and stop on a `storage` error.
 5. When monitoring is no longer needed, stop publishing and use `macres swarm forget spot-training --dry-run` before forgetting the local report. This leaves the instances alone.
 

@@ -318,12 +318,21 @@ impl App {
                     }
                     Dialog::Instrument(kind) => {
                         let kind = *kind;
-                        let x = inner.right() - RANGE_WIDTH - 50.0;
+                        let mut x = inner.right() - RANGE_WIDTH - 50.0;
                         self.history_picker(
                             ui,
                             rect(x, y - 13., RANGE_WIDTH, 26.),
                             "detail-window",
                         );
+                        x -= 153.;
+                        if action(
+                            ui,
+                            rect(x, y - 14., 144., 28.),
+                            "Top processes",
+                            Glyph::List,
+                        ) {
+                            self.rank_processes(kind);
+                        }
                         let h = &self.sample.host;
                         let subtitle = match kind {
                             Instrument::Cpu => h.cpu_name.clone(),

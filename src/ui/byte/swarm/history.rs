@@ -109,6 +109,11 @@ fn parse(text: &str) -> Option<Request> {
     if has(&["yesterday"]) {
         return Some(Request::Yesterday(lower));
     }
+    if super::super::voice::names_moment(text) {
+        return Some(Request::Hint(
+            "I can’t look up a clock time or day here. Try recap 6h, or open Report to pick a moment.",
+        ));
+    }
     if let Some(p) = Profile::ALL.into_iter().find(|p| lower.contains(p.name())) {
         return Some(Request::Place(Workload::Profile(p)));
     }

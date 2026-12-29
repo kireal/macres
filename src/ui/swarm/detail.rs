@@ -242,9 +242,13 @@ impl View {
         };
         let color = state.map_or(local.0, |s| s.1);
         fill(p, rect(x, y - 4., 8., 8.), color);
+        let mut start = x + 17.;
+        if let Some((label, _)) = state.filter(|s| s.0 != "Live") {
+            start = left(p, start, y, label, sans(14.), color).right() + 11.;
+        }
         fit(
             p,
-            rect(x + 17., y - 12., switch.left() - x - 30., 24.),
+            rect(start, y - 12., switch.left() - start - 13., 24.),
             name,
             sans(17.),
             BRIGHT,
