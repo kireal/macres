@@ -526,7 +526,8 @@ impl App {
                 self.dialog = Some(Dialog::Process(id));
             }
         }
-        if key(Key::Escape) {
+        // Let the open menu handle Escape before the panel behind it.
+        if !Popup::is_any_open(ctx) && key(Key::Escape) {
             let active = match self.table.pane {
                 Pane::Swarm => self.card_tree.as_mut(),
                 Pane::Processes => self.local_tree.as_mut(),

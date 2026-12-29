@@ -104,7 +104,9 @@ Press `W` to cycle the estimated power column. CPU percentages use total machine
 
 ### See what uses CPU and memory
 
-Choose **Usage** in **Processes** or in the **Top Processes** card on your personal **Swarm** dashboard. Switch between **This Mac** and **Swarm** to compare the same view at both scales.
+Choose **Usage** in **Processes** or on your personal **Swarm** dashboard. Switch between **This Mac** and **Swarm** to compare the same view at both scales.
+
+The Swarm card keeps **Usage** and **Tasks** side by side. Choose **Usage** to see which apps and agents are busy, or **Tasks** to see what they are doing. **More** opens the choices for **Process trees** and **Top processes**. The expand icon stays at the far right.
 
 ![A synthetic Swarm with one Claude run using 17.06 CPU cores across two hosts](SwarmUsage.png)
 
@@ -168,7 +170,7 @@ To compare machines while keeping the local charts, press `⌘K` or `M` from Pro
 
 ### Tasks across machines
 
-Choose **Tasks** in the top-process card on the Swarm dashboard, or press `G` there. The busiest tasks appear first. Each row names the work, the agent and the machines involved. The totals at the bottom cover the listed tasks. Click **CPU cores** or **RAM** to change the order.
+Choose **Tasks** next to **Usage** on the Swarm dashboard, or press `G` from the process ranking. The busiest tasks appear first. Each row names the work, the agent and the machines involved. The totals at the bottom cover the listed tasks. Click **CPU cores** or **RAM** to change the order.
 
 ![A synthetic Swarm dashboard showing three tasks with their CPU and RAM totals](SwarmTasks.png)
 
@@ -186,7 +188,7 @@ Open **Task report** to [compare the personal Swarm with one machine](SwarmAnaly
 
 ### Trace a run between machines
 
-Choose **Tree** on an expanded task to see the underlying run. Its total can be higher because it includes the launcher and its other tasks. Choose **Back to tasks** to restore the breakdown. The Swarm dashboard also has a **Tree** shortcut for paths to the five CPU leaders. Switch to **Groups** to see the global tree. Use **Trees** above the host list for the full browser, or **Process tree** in one machine’s details.
+Choose **Tree** on an expanded task to see the underlying run. Its total can be higher because it includes the launcher and its other tasks. Choose **Back to tasks** to restore the breakdown. On the Swarm dashboard, choose **More → Process trees**. **Top 5** shows paths to the five CPU leaders. **Groups** shows the global tree. Use **Trees** above the host list for the full browser, or **Process tree** in one machine’s details.
 
 ![A compact Swarm tree tracing Claude through SSH to Python workers on a second machine](SwarmGroups.png)
 

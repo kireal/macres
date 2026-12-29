@@ -351,20 +351,10 @@ impl Display<'_> {
 impl View {
     pub(in crate::ui) fn top_processes(&self, ui: &Ui, area: Rect) -> Option<usize> {
         let p = &ui.painter().with_clip_rect(area.expand(1.));
-        panel(p, area, EDGE, PANEL);
         let r = area.shrink2(vec2(14., 9.));
         let board = &self.board;
         let x = r.left();
         let y = r.top() + 14.;
-        Glyph::Task.paint(p, pos2(x + 10., y), 20., VIOLET);
-        left(
-            p,
-            x + 28.,
-            y,
-            "TOP PROCESSES",
-            pixel(if r.width() < 312. { 20. } else { 22. }),
-            BRIGHT,
-        );
         let coverage = board.ranked_hosts.count_ones();
         let count = self.coverage().1;
         let end = r.right() - 11.;

@@ -3,6 +3,124 @@
 use super::*;
 use crate::ui::{tabs, tree::rows::headers};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum CardView {
+    Usage,
+    Tasks,
+    Tree,
+    List,
+}
+
+impl CardView {
+    fn current(tree: Option<&Panel>) -> Self {
+        match tree {
+            None => Self::List,
+            Some(t) if t.is_usage() => Self::Usage,
+            Some(t) if t.is_tasks() => Self::Tasks,
+            Some(_) => Self::Tree,
+        }
+    }
+
+    // Keep every target stationary, including when no tree sampler is active.
+    fn header(self, ui: &Ui, r: Rect) -> (Self, bool) {
+        let mut next = self;
+        let p = ui.painter();
+        let y = r.top() + 14.;
+        let (title, icon, hint) = match self {
+            Self::Usage => ("ACTIVITY", Glyph::App, "Expand usage"),
+            Self::Tasks => ("ACTIVITY", Glyph::App, "Expand tasks"),
+            Self::Tree => ("TREES", Glyph::Tree, "Expand process trees"),
+            Self::List => ("PROCESSES", Glyph::Task, "Browse all processes by machine"),
+        };
+        let compact = r.width() < 356.;
+        let expand = rect(r.right() - 27., y - 13., 27., 26.);
+        let menu_w = if compact { 52. } else { 59. };
+        let more = rect(expand.left() - menu_w - 3., y - 13., menu_w, 26.);
+        let width = if compact { 48. } else { 61. };
+        let tabs = rect(more.left() - 2. * width - 5., y - 14., 2. * width, 28.);
+        icon.paint(p, pos2(r.left() + 10., y), 20., VIOLET);
+        left(
+            p,
+            r.left() + 28.,
+            y,
+            title,
+            pixel(if compact { 20. } else { 22. }),
+            BRIGHT,
+        );
+        field(p, tabs, LINE, INSET);
+        for (i, view, label, hint) in [
+            (
+                0.,
+                Self::Usage,
+                "Usage",
+                "Compare apps and agents by CPU and RAM",
+            ),
+            (1., Self::Tasks, "Tasks", "Compare tasks across machines"),
+        ] {
+            let cell = rect(tabs.left() + i * width, tabs.top(), width, tabs.height());
+            let res = click(ui, cell, ("swarm-view", view));
+            let fg = if view == self {
+                field(p, cell, rgb(0x63528e), rgb(0x272342));
+                VIOLET
+            } else if res.hovered() || res.has_focus() {
+                fill(p, cell.shrink(1.), RAISED);
+                BRIGHT
+            } else {
+                MUTED
+            };
+            center(p, cell.center().x, y, label, sans(13.), fg);
+            if res.on_hover_text(hint).clicked() {
+                next = view;
+            }
+        }
+        let res = click(ui, more, "swarm-more");
+        let popup = Popup::menu(&res).gap(4.).width(164.);
+        let hot = res.hovered() || res.has_focus() || popup.is_open();
+        let fg = if hot {
+            BRIGHT
+        } else if matches!(self, Self::Tree | Self::List) {
+            VIOLET
+        } else {
+            MUTED
+        };
+        if hot {
+            field(p, more, EDGE, RAISED);
+        }
+        center(p, more.center().x - 6., y, "More", sans(13.), fg);
+        Glyph::GearDown.paint(p, pos2(more.right() - 8., y), 9., fg);
+        popup.show(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.;
+            for (view, name, icon) in [
+                (Self::Tree, "Process trees", Glyph::Tree),
+                (Self::List, "Top processes", Glyph::List),
+            ] {
+                let (row, _) = ui.allocate_exact_size(vec2(158., 31.), Sense::hover());
+                let res = click(ui, row, ("process-view", view));
+                let p = ui.painter();
+                if res.hovered() || res.has_focus() {
+                    fill(p, row, EDGE);
+                }
+                icon.paint(p, pos2(row.left() + 15., row.center().y), 16., VIOLET);
+                left(p, row.left() + 30., row.center().y, name, sans(13.), BRIGHT);
+                if view == self {
+                    Glyph::Check.paint(p, pos2(row.right() - 13., row.center().y), 13., MINT);
+                }
+                if res.clicked() {
+                    next = view;
+                    ui.close();
+                }
+            }
+        });
+        let res = click(ui, expand, "open-full-tree");
+        let hot = res.hovered() || res.has_focus();
+        if hot {
+            field(p, expand, EDGE, RAISED);
+        }
+        Glyph::Expand.paint(p, expand.center(), 15., if hot { BRIGHT } else { MUTED });
+        (next, res.on_hover_text(hint).clicked())
+    }
+}
+
 impl App {
     pub(in crate::ui) fn toggle_tree(&mut self) {
         match self.table.pane {
@@ -95,133 +213,53 @@ impl App {
         let p = ui.painter().clone();
         let r = area.shrink2(vec2(14., 9.));
         let y = r.top() + 14.;
-        let compact = r.width() < 383.;
-        let button_w = if compact { 46. } else { 58. };
-        let toggle = rect(r.right() - button_w, y - 13., button_w, 26.);
-        let shortcut = |i: f32| toggle.translate(vec2(-i * (button_w + 5.), 0.));
+        panel(&p, area, EDGE, PANEL);
+        let mode = CardView::current(self.card_tree.as_ref());
+        let (next, expand) = mode.header(ui, r);
+        if mode != next {
+            match next {
+                CardView::List => self.card_tree = None,
+                CardView::Tree => match &mut self.card_tree {
+                    Some(tree) => tree.set_tasks(false),
+                    None => self.card_tree = Some(Panel::top()),
+                },
+                CardView::Usage | CardView::Tasks => {
+                    let tree = self.card_tree.get_or_insert_with(Panel::tasks);
+                    tree.set_tasks(true);
+                    tree.filter.usage = next == CardView::Usage;
+                }
+            }
+            ui.ctx().request_repaint();
+        }
+        if expand {
+            self.tree = Some(
+                self.card_tree
+                    .as_ref()
+                    .map_or_else(Panel::default, |tree| Panel {
+                        groups: tree.groups.expanded(),
+                        filter: Filter {
+                            agents: tree.filter.agents,
+                            grouped: tree.filter.grouped,
+                            tasks: tree.filter.tasks,
+                            usage: tree.filter.usage,
+                            order: tree.filter.order,
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    }),
+            );
+            self.dialog = Some(Dialog::Tree);
+        }
         let Some(mut tree) = self.card_tree.take() else {
             if let Some(idx) = self.swarm.top_processes(ui, area) {
                 self.dialog = Some(Dialog::Mac(idx));
             }
-            if swarm::pill(
-                ui,
-                shortcut(2.),
-                "Usage",
-                Glyph::App,
-                VIOLET,
-                "See which apps and agent runs use the most CPU and RAM",
-            ) {
-                self.card_tree = Some(Panel::usage());
-            }
-            if swarm::pill(
-                ui,
-                shortcut(1.),
-                "Tasks",
-                Glyph::Group,
-                VIOLET,
-                "See tasks, machines and total CPU and RAM  [G]",
-            ) {
-                self.card_tree = Some(Panel::tasks());
-            }
-            if swarm::pill(
-                ui,
-                toggle,
-                "Tree",
-                Glyph::Tree,
-                MINT,
-                "Show paths to the busiest Swarm processes  [T]",
-            ) {
-                self.card_tree = Some(Panel::top());
-            }
             return;
         };
-        panel(&p, area, EDGE, PANEL);
-        let (title, icon) = if tree.is_usage() {
-            ("USAGE", Glyph::App)
-        } else if tree.is_tasks() {
-            ("TASKS", Glyph::Group)
-        } else if compact {
-            ("TREES", Glyph::Tree)
-        } else {
-            ("PROCESS TREES", Glyph::Tree)
-        };
-        icon.paint(&p, pos2(r.left() + 10., y), 20., VIOLET);
-        left(&p, r.left() + 28., y, title, pixel(22.), BRIGHT);
-        let full = rect(toggle.left() - 33., y - 13., 28., 26.);
-        let back = swarm::pill(
-            ui,
-            toggle,
-            "List",
-            Glyph::List,
-            MINT,
-            "Return to top processes  [T]",
-        );
-        if button(
-            ui,
-            full,
-            "open-full-tree",
-            Glyph::Expand,
-            false,
-            if tree.is_usage() {
-                "Open full usage summary"
-            } else if tree.is_tasks() {
-                "Open task breakdown"
-            } else {
-                "Open full process trees"
-            },
-        ) {
-            self.tree = Some(Panel {
-                groups: tree.groups.expanded(),
-                filter: Filter {
-                    agents: tree.filter.agents,
-                    grouped: tree.filter.grouped,
-                    tasks: tree.filter.tasks,
-                    usage: tree.filter.usage,
-                    order: tree.filter.order,
-                    ..Default::default()
-                },
-                ..Default::default()
-            });
-            self.dialog = Some(Dialog::Tree);
-        }
         tree.groups.read_board = !self.private && self.capture.is_none();
         tree.groups.all_hosts = true;
         tree.groups.usage.expected_hosts = Some(self.swarm.coverage().1);
         let before = tree.filter.clone();
-        let mode = shortcut(1.).translate(vec2(-33., 0.));
-        let (name, icon) = if tree.is_tasks() {
-            ("Tree", Glyph::Tree)
-        } else {
-            ("Tasks", Glyph::Group)
-        };
-        if swarm::pill(
-            ui,
-            mode,
-            name,
-            icon,
-            CYAN,
-            "Switch between task totals and process trees",
-        ) {
-            tree.set_tasks(!tree.is_tasks());
-        }
-        let other = shortcut(2.).translate(vec2(-33., 0.));
-        let (name, icon) = if tree.is_usage() {
-            ("Tasks", Glyph::Group)
-        } else {
-            ("Usage", Glyph::App)
-        };
-        if swarm::pill(
-            ui,
-            other,
-            name,
-            icon,
-            VIOLET,
-            "Switch between usage and individual tasks",
-        ) {
-            let usage = !tree.is_usage();
-            tree.set_tasks(true);
-            tree.filter.usage = usage;
-        }
         let y = y + 30.;
         if !tree.is_tasks() {
             let mut x = r.left();
@@ -283,9 +321,7 @@ impl App {
             self.dialog = Some(Dialog::Tree);
         }
         self.open_group_detail(&mut tree);
-        if !back {
-            self.card_tree = Some(tree);
-        }
+        self.card_tree = Some(tree);
     }
 
     // Small local panes and the Swarm card open the same detail window.

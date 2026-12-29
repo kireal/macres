@@ -133,6 +133,10 @@ pub(super) fn click_label(ctx: &Context, app: &mut App, size: Vec2, label: &str)
         .map(|(_, r)| r.center())
         .last()
         .unwrap_or_else(|| panic!("Missing {label} in {:?}", app.dialog));
+    click_at(ctx, app, size, pos);
+}
+
+pub(super) fn click_at(ctx: &Context, app: &mut App, size: Vec2, pos: Pos2) {
     for pressed in [true, false] {
         render(
             ctx,

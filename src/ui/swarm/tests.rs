@@ -2,7 +2,7 @@
 use super::*;
 use crate::ui::{
     App, Dialog,
-    tests::{click_label, fixture, key, labels, render},
+    tests::{click_at, click_label, fixture, key, labels, render},
 };
 
 fn host(name: &str, label: &str) -> Peer {
@@ -423,7 +423,7 @@ fn top_switch_works_in_small_and_large_windows_and_restores_prior_pane() {
         assert!(app.swarm.board.ranking_enabled);
         assert_eq!(app.table.pane, Pane::Swarm);
         let frame = render(&ctx, &mut app, size / ctx.zoom_factor(), vec![]);
-        for expected in ["TOP PROCESSES", "CPU", "MEMORY", "NETWORK", "DISK I/O"] {
+        for expected in ["PROCESSES", "CPU", "MEMORY", "NETWORK", "DISK I/O"] {
             assert!(
                 labels(&frame).any(|(s, r)| s == expected && r.is_finite()),
                 "{expected} at {size:?}"
@@ -906,7 +906,7 @@ fn viewer_identity_follows_the_actual_peer_across_duplicate_labels_and_reorderin
 }
 
 #[test]
-fn compact_swarm_card_switches_directly_between_trees_and_tasks() {
+fn compact_swarm_card_keeps_technical_views_in_the_more_menu() {
     let (ctx, mut app) = fixture();
     app.private = true;
     app.set_dashboard(true);
@@ -914,14 +914,59 @@ fn compact_swarm_card_switches_directly_between_trees_and_tasks() {
     render(&ctx, &mut app, size, vec![]);
     render(&ctx, &mut app, size, vec![key(Key::G)]);
     assert!(app.card_tree.as_ref().unwrap().is_tasks());
-    click_label(&ctx, &mut app, size, "Tree");
+    click_label(&ctx, &mut app, size, "More");
+    let out = render(&ctx, &mut app, size, vec![]);
+    assert!(labels(&out).any(|(s, _)| s == "Top processes"));
+    assert!(labels(&out).any(|(s, _)| s == "Process trees"));
+    render(&ctx, &mut app, size, vec![key(Key::Escape)]);
+    let out = render(&ctx, &mut app, size, vec![]);
+    assert!(app.card_tree.as_ref().unwrap().is_tasks());
+    assert!(!labels(&out).any(|(s, _)| s == "Top processes"));
+    click_label(&ctx, &mut app, size, "More");
+    click_label(&ctx, &mut app, size, "Process trees");
     let out = render(&ctx, &mut app, size, vec![]);
     let bounds = |label: &str| labels(&out).find(|(s, _)| *s == label).unwrap().1;
     assert!(bounds("TREES").right() < bounds("Tasks").left());
     click_label(&ctx, &mut app, size, "Tasks");
     assert!(app.card_tree.as_ref().unwrap().is_tasks());
-    click_label(&ctx, &mut app, size, "List");
+    click_label(&ctx, &mut app, size, "More");
+    click_label(&ctx, &mut app, size, "Top processes");
     assert!(app.card_tree.is_none());
+}
+
+#[test]
+fn swarm_expand_stays_in_one_place_and_preserves_the_selected_view() {
+    let (ctx, mut app) = fixture();
+    app.private = true;
+    app.set_dashboard(true);
+    let size = vec2(960., 630.);
+    render(&ctx, &mut app, size, vec![]);
+    let out = render(&ctx, &mut app, size, vec![]);
+    let expand = labels(&out).find(|(s, _)| *s == "More").unwrap().1.center() + vec2(49., 0.);
+    for (name, title) in [
+        ("Top processes", "PROCESS TREES"),
+        ("Usage", "USAGE"),
+        ("Tasks", "TASKS"),
+        ("Process trees", "PROCESS TREES"),
+    ] {
+        if name == "Process trees" {
+            click_label(&ctx, &mut app, size, "More");
+        }
+        if name != "Top processes" {
+            click_label(&ctx, &mut app, size, name);
+        }
+        render(&ctx, &mut app, size, vec![]);
+        click_at(&ctx, &mut app, size, expand);
+        assert_eq!(app.dialog, Some(Dialog::Tree));
+        render(&ctx, &mut app, size, vec![]);
+        let out = render(&ctx, &mut app, size, vec![]);
+        assert!(
+            labels(&out).any(|(s, _)| s == title),
+            "missing {title} from {name}"
+        );
+        render(&ctx, &mut app, size, vec![key(Key::Escape)]);
+        assert!(app.dialog.is_none());
+    }
 }
 
 #[test]
@@ -950,7 +995,8 @@ fn personal_dashboard_toggles_in_place_and_requests_only_visible_tree_sources() 
         )
     };
     assert!(!send(0));
-    click_label(&ctx, &mut app, size, "Tree");
+    click_label(&ctx, &mut app, size, "More");
+    click_label(&ctx, &mut app, size, "Process trees");
     assert!(send(0));
     assert!(!send(1) && !send(2));
     app.swarm
@@ -1017,7 +1063,8 @@ fn dashboard_groups_follow_an_agent_onto_another_machine_without_host_sections()
     app.table.update(&mut app.sample.clone(), false);
     click_label(&ctx, &mut app, size, "Tasks");
     assert!(app.card_tree.as_ref().unwrap().is_tasks());
-    click_label(&ctx, &mut app, size, "Tree");
+    click_label(&ctx, &mut app, size, "More");
+    click_label(&ctx, &mut app, size, "Process trees");
     let watch = app.swarm.peers[0].watch.clone();
     assert!(watch.send_test_tree(
         Status::Live(Instant::now(), reading(80.)),
@@ -1148,7 +1195,7 @@ fn a_task_opens_host_costs_before_showing_any_processes() {
         labels(&out).filter(|(s, _)| *s == "Prepare images").count(),
         1
     );
-    for text in ["TASKS", "14.00", "4.00 GiB"] {
+    for text in ["ACTIVITY", "Tasks", "14.00", "4.00 GiB"] {
         assert!(has(&out, text), "missing {text}");
     }
     assert!(labels(&out).any(|(s, _)| s.contains("GPU worker + Coordinator")));
@@ -1181,7 +1228,10 @@ fn a_task_opens_host_costs_before_showing_any_processes() {
     ] {
         assert!(has(&out, text), "missing {text}");
     }
-    assert!(!has(&out, "Tasks") && !has(&out, "By launcher"));
+    // Only the fixed tab behind the sheet remains. The run itself
+    // has one way back to its task breakdown.
+    assert_eq!(labels(&out).filter(|(s, _)| *s == "Tasks").count(), 1);
+    assert!(!has(&out, "By launcher"));
     click_label(&ctx, &mut app, size, "python3");
     let out = draw(&mut app);
     assert!(has(&out, "Back to run  ·  PID 402"));
@@ -1228,7 +1278,8 @@ fn usage_follows_the_dashboard_scope_and_opens_per_host_costs() {
         render(&ctx, &mut app, size, vec![]);
         let out = render(&ctx, &mut app, size, vec![]);
         for value in [
-            "USAGE",
+            "ACTIVITY",
+            "Usage",
             "Claude",
             "2 hosts",
             "14.00",
@@ -1429,8 +1480,9 @@ fn compact_card_actions_and_usage_costs_keep_the_same_alignment() {
                 .1
         };
         let out = draw(&mut app);
-        let buttons = ["Usage", "Tasks", "Tree"].map(|name| bounds(&out, name));
-        assert!(buttons[0].left() > bounds(&out, "TOP PROCESSES").right());
+        let controls = |out: &FullOutput| ["Usage", "Tasks", "More"].map(|name| bounds(out, name));
+        let buttons = controls(&out);
+        assert!(buttons[0].left() > bounds(&out, "PROCESSES").right() + 12.);
         assert!(
             buttons
                 .windows(2)
@@ -1449,9 +1501,24 @@ fn compact_card_actions_and_usage_costs_keep_the_same_alignment() {
                 click_label(&ctx, &mut app, size, name);
             }
             let out = draw(&mut app);
+            assert_eq!(controls(&out), buttons);
+            assert!(bounds(&out, "ACTIVITY").right() < buttons[0].left());
+            assert!(
+                !labels(&out)
+                    .any(|(s, _)| matches!(s, "Tree" | "List" | "Process trees" | "Top processes"))
+            );
             assert!((cpu - bounds(&out, "5.00").right()).abs() < 1.);
             let ram = bounds(&out, "1.00 GiB").right();
             assert!(ram > cpu + 60. && (ram - bounds(&out, "RAM").right()).abs() < 1.);
         }
+        click_label(&ctx, &mut app, size, "More");
+        click_label(&ctx, &mut app, size, "Process trees");
+        let trees = draw(&mut app);
+        assert_eq!(controls(&trees), buttons);
+        assert!(bounds(&trees, "TREES").right() < buttons[0].left());
+        click_label(&ctx, &mut app, size, "More");
+        click_label(&ctx, &mut app, size, "Top processes");
+        assert_eq!(controls(&draw(&mut app)), buttons);
+        assert!(app.card_tree.is_none());
     }
 }
