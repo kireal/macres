@@ -4,7 +4,9 @@ MacRes lets people, scripts and [local agents](../.agents/skills/macres/SKILL.md
 
 ## Get started
 
-The CLI requires MacRes 0.4.0 or later. Agent jobs, workload profiles, `resolve`, `apps`, `explain`, `anomalies` and `efficiency` require 0.5.0. The [Homebrew cask](Guide.md#homebrew) links `macres` with the app. For a manual install, use the executable inside the app or link it to a directory already on your `PATH`. Adjust `/Applications` to `"$HOME/Applications"` if you installed there. Skip this step for Homebrew.
+The CLI requires MacRes 0.4.0 or later. Agent jobs, workload profiles, `resolve`, `apps`, `explain`, `anomalies` and `efficiency` require 0.5.0. Fleet commands, `--command-hint` and `--ssh-link` require 0.6.0.
+
+The [Homebrew cask](Guide.md#homebrew) links `macres` with the app. For a manual install, use the executable inside the app or link it to a directory already on your `PATH`. Adjust `/Applications` to `"$HOME/Applications"` if you installed there. Skip this step for Homebrew.
 
 ```sh
 mkdir -p "$HOME/.local/bin"
