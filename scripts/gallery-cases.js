@@ -13,17 +13,27 @@ async function checkGallery() {
     }
   }
   const instruments = ['cpu', 'gpu', 'memory', 'power', 'network', 'disk'];
-  const screens = ['dashboard', 'edit', 'layout', 'compact', ...instruments, 'settings'];
+  const reports = ['report', 'report-tasks', 'agents'];
+  const screens = ['dashboard', 'edit', 'layout', 'compact', ...instruments, ...reports, 'settings'];
   const tiles = [...get('themes').children];
   check(tiles.length === 5 && get('right-name').length === tiles.length, 'theme count');
   for (const [i, tile] of tiles.entries()) {
     key(String(i + 1));
     const theme = tile.dataset.theme;
+    const name = tile.querySelector('small').textContent;
+    const mark = get('guide-mark');
+    check(mark.getAttribute('aria-label') === name &&
+      getComputedStyle(mark).backgroundImage === getComputedStyle(tile.querySelector('.art')).backgroundImage,
+      'selected guide in header');
     check(tile.getAttribute('aria-pressed') === 'true', 'theme shortcut');
     for (const page of screens) {
       if (instruments.includes(page)) {
         click('#views [data-view=details]');
         click('[data-panel=' + page + ']');
+      } else if (reports.includes(page)) {
+        click('#views [data-view=report]');
+        check(!get('reports').hidden, 'missing report controls');
+        click('[data-report=' + page + ']');
       } else if (page === 'edit' || page === 'layout') {
         check(!get('layouts').hidden, 'missing layout controls');
         click('[data-layout=' + page + ']');
@@ -46,12 +56,12 @@ async function checkGallery() {
     check(getComputedStyle(get('secondary')).clipPath.includes('23%'), 'divider position');
     click('#views [data-view=companions]');
     check(get('desks').children.length === 2, 'two companions');
-    const name = tile.querySelector('small').textContent;
     for (const [pose, sample] of ['47.3%', name, '80%', '4.6×', 'At pause'].entries()) {
       click('[data-pose="' + pose + '"]');
       const desk = get('desks').firstChild;
       const art = desk.querySelector('.art');
-      check(art.style.backgroundPositionY === pose * 25 + '%', 'expression');
+      check(art.style.backgroundPositionY === pose * 25 + '%' &&
+        mark.style.backgroundPositionY === art.style.backgroundPositionY, 'expression');
       check(desk.querySelector('blockquote').textContent.includes(sample), 'example response');
       if (!pose) {
         const sprite = new Image();
@@ -70,12 +80,18 @@ async function checkGallery() {
       location.hash = hash;
     });
   }
-  await navigate('#terminal/layout/winamp');
+  await navigate('#studio/layout/winamp');
   await Promise.all([get('primary').decode(), get('secondary').decode()]);
-  check(get('primary').src.endsWith('/terminal-layout.webp') &&
+  check(get('primary').src.endsWith('/studio-layout.webp') &&
     get('secondary').src.endsWith('/winamp-layout.webp') && !get('layouts').hidden, 'layout link');
   get('swap').click();
-  check(location.hash === '#winamp/layout/terminal', 'swap');
+  check(location.hash === '#winamp/layout/studio', 'swap');
+  await navigate('#macos/report/studio');
+  await Promise.all([get('primary').decode(), get('secondary').decode()]);
+  check(get('primary').src.endsWith('/macos-report.webp') &&
+    get('secondary').src.endsWith('/studio-report.webp') && !get('reports').hidden, 'report link');
+  click('[data-report=report-tasks]');
+  check(location.hash === '#macos/report-tasks/studio', 'report comparison');
   await navigate('#constructor/__proto__/bad');
   check(get('primary').src.endsWith('/night.webp') && get('divider').hidden, 'unknown IDs');
   return 'pass';

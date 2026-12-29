@@ -52,7 +52,7 @@ For the portable ZIP, use `shasum -a 256 MacRes-apple-silicon.zip`. Compare the 
 
 ## Arrange tiles on This Mac
 
-Click **Layout** beside uptime, press `⌘L` or choose **Settings → Edit Layout**. You can also right-click a tile to start with a size change or hide that tile.
+Click **Layout** beside uptime, press `⌘L` or choose **View → Edit Layout**. You can also open the editor in Settings or right-click a tile to start with a size change or hide that tile.
 
 - **Move** a chart by dragging it. The other charts make room before you drop it. Release outside the tiles or press `Esc` during a drag to abandon that move. Use the arrow buttons to move one place at a time.
 - **Resize** with **S**, **M** or **L**, or drag the handle on the tile’s edge. When a single tile fills the row, drag its bottom handle to change its height.
@@ -65,9 +65,9 @@ With the keyboard, use `←` and `→` to select a tile, hold `Shift` to move it
 
 The `1`–`6` shortcuts still open CPU, GPU, Memory, Power, Network and Disk I/O in that order, even for hidden tiles. Swarm and exported snapshots keep their own layouts. The browser’s Explore view adapts to its screen. Mirror shows your window.
 
-| [Edit Layout](themes/index.html#terminal/edit) | [Rearranged dashboard](themes/index.html#terminal/layout) |
+| [Edit Layout](themes/index.html#studio/edit) | [Rearranged dashboard](themes/index.html#studio/layout) |
 | --- | --- |
-| [![Drag handles, size selectors and remove buttons in Terminal](themes/terminal-edit.webp)](themes/terminal-edit.webp) | [![Network moved first and enlarged, with Power hidden](themes/terminal-layout.webp)](themes/terminal-layout.webp) |
+| [![Drag handles, size selectors and remove buttons in Studio](themes/studio-edit.webp)](themes/studio-edit.webp) | [![Network moved first and enlarged, with Power hidden](themes/studio-layout.webp)](themes/studio-layout.webp) |
 
 ## Read a chart
 
@@ -75,7 +75,7 @@ Hover over a graph to see the value at the pointer. The readout stays in one pla
 
 Choose **30s**, **1m**, **5m**, **15m**, **30m** or **1h** below the dashboard, inside a panel or in Settings. Until the range fills up, the footer shows how much history is available. The graph range and Byte’s lookback period are independent.
 
-When sampling pauses, the graph holds its position until a fresh reading arrives. Curves connect the measurements on either side. [Winamp Classic](Themes.md#read-winamp-classic-charts) and [Terminal](Themes.md#terminal-and-dash) leave unmeasured columns dark. Hover over an interval with no data to see **No sample**. Paused time stays out of the averages.
+When sampling pauses, the graph holds its position until a fresh reading arrives. Curves connect the measurements on either side. [Winamp Classic](Themes.md#read-winamp-classic-charts) leaves unmeasured columns dark. Hover over an interval with no data to see **No sample**. Paused time stays out of the averages.
 
 In Winamp Classic, the lit segments in each dashboard column show the time-weighted average. A bright tick marks the highest reading. Point at the tick to inspect a short burst. Detail panels keep curves when several readings overlap.
 
@@ -299,7 +299,7 @@ Destinations and labels are in `~/Library/Application Support/MacRes/swarm.json`
 
 ## Ask Byte
 
-Byte is the default guide. The [other themes](Themes.md) pair Expanse with Vega, Winamp Classic with Riff, macOS with Mica and Terminal with Dash. The examples below work with every guide. The overview button reads **Recap**, **Briefing**, **Replay**, **Summary** or **Status** depending on the guide.
+Byte is the default guide. The [other themes](Themes.md) pair Expanse with Vega, Winamp Classic with Riff, macOS with Mica and Studio with Quill. The examples below work with every guide. The overview button reads **Recap**, **Briefing**, **Replay**, **Summary** or **Overview** depending on the guide.
 
 Press `⌘B` to ask a question. Try “What happened in the last 30 minutes?”, “Who was writing to disk?”, “RAM change”, “Energy 1h” or “GPU temperature”. Click **Recap**, **I/O bursts**, **Top apps**, a highlighted event or a summary reading for more detail. Type `help` for examples.
 
@@ -339,6 +339,7 @@ Byte checks about every ten seconds. Some findings can appear after 15–30 seco
 | Space or Command-P | Pause or resume sampling |
 | 1–6 or Command-1–6 | CPU, GPU, memory, power, network or disk |
 | Command-0 / Command-7 | Dashboard / full process list |
+| Command-L | Open or resume the [layout editor](#arrange-tiles-on-this-mac) |
 | C / Command-8 | Toggle Containers / open Containers |
 | M / Command-K | Toggle Swarm / open Swarm |
 | Command-R | Open the Swarm report |
@@ -387,7 +388,7 @@ app=/Applications/MacRes.app/Contents/MacOS/MacRes
 Adjust the path if you installed the app in your own Applications folder. For a local build, set `app=dist/MacRes.app/Contents/MacOS/MacRes`.
 
 - `--view` accepts `dashboard`, `byte`, `patterns`, `processes`, `groups`, `tree`, `tasks`, `usage`, `containers`, `swarm`, `swarm-overview`, `swarm-tree`, `swarm-groups`, `swarm-tasks`, `swarm-usage`, `swarm-byte`, `swarm-settings`, `history`, `report`, `agents`, `fleets`, `fleet-tree`, `fleet-launchers`, `fleet-tasks`, `cpu`, `gpu`, `memory`, `power`, `network`, `disk`, `settings` and `licenses`.
-- `--theme` accepts `night`, `expanse`, `winamp`, `macos` and `terminal`. It previews the theme for this launch. To save one, use Settings in a normal session or [`macres theme set`](CLI.md#choose-a-theme). Snapshots ignore saved preferences and default to Night Pixel.
+- `--theme` accepts `night`, `expanse`, `winamp`, `macos` and `studio`. It previews the theme for this launch. To save one, use Settings in a normal session or [`macres theme set`](CLI.md#choose-a-theme). Snapshots ignore saved preferences and default to Night Pixel.
 - `--view groups` opens the dashboard with application grouping on for this launch.
 - `--size WIDTHxHEIGHT` uses logical points. PNGs use the display’s backing resolution.
 - `--still` starts with chart motion and guide reactions off. `--counters-only` skips optional Apple silicon sensors for that session.

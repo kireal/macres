@@ -11,11 +11,12 @@
 </head>
 <body>
   <header>
-    <h1><img width="36" height="36" src="icon.webp" alt="">MacRes <span>Themes</span></h1>
+    <h1><span id="guide-mark" role="img" aria-label="Byte"></span>MacRes <span>Themes</span></h1>
     <div class="switch" id="views" role="group" aria-label="Preview">
       <button data-view="dashboard" aria-controls="layouts">Dashboard</button>
       <button data-view="compact">Compact</button>
       <button data-view="details" aria-controls="instruments">Details</button>
+      <button data-view="report" aria-controls="reports">Reports</button>
       <button data-view="settings">Settings</button>
       <button data-view="companions">Companions</button>
     </div>
@@ -47,6 +48,11 @@
           <button data-panel="power">Power</button>
           <button data-panel="network">Network</button>
           <button data-panel="disk">Disk I/O</button>
+        </div>
+        <div class="switch" id="reports" role="group" aria-label="Report" hidden>
+          <button data-report="report">Swarm History</button>
+          <button data-report="report-tasks">Tasks now</button>
+          <button data-report="agents">Agent Board</button>
         </div>
         <div id="screen">
           <img id="primary" src="night.webp" alt="Night Pixel dashboard with Byte" draggable="false">
@@ -84,7 +90,7 @@
   <noscript>Open a dashboard directly.
     <a href="night.webp">Night Pixel</a> / <a href="expanse.webp">Expanse</a> /
     <a href="winamp.webp">Winamp Classic</a> / <a href="macos.webp">macOS</a> /
-    <a href="terminal.webp">Terminal</a>
+    <a href="studio.webp">Studio</a>
   </noscript>
 </body>
 </html>

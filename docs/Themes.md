@@ -1,6 +1,6 @@
 # Themes and companions
 
-In **MacRes 0.6.2** or later, press `⌘,` or `F1` to open [Settings](themes/terminal-settings.webp). Choose a portrait under **Theme**. MacRes saves the choice and changes the dashboard, detail panels, charts and companion immediately, even while paused. **Night Pixel** is the default.
+In **MacRes 0.6.2** or later, press `⌘,` or `F1` to open [Settings](themes/studio-settings.webp). Choose a portrait under **Theme**. MacRes saves the choice and changes the dashboard, detail panels, charts and companion immediately, even while paused. **Night Pixel** is the default.
 
 You can also [choose a theme from the CLI](CLI.md#choose-a-theme) or [install the local theme skill](#install-the-local-theme-skill). The skill works with the app open or closed.
 
@@ -8,10 +8,10 @@ You can also [choose a theme from the CLI](CLI.md#choose-a-theme) or [install th
 
 Open [the gallery](themes/index.html) from a local copy of the repository. On macOS, run `open docs/themes/index.html` from the repository root. The entire gallery travels with the `docs/themes` folder.
 
-Start with [Terminal and Winamp Classic](themes/index.html#terminal/dashboard/winamp). Drag the divider or focus it and use the arrow keys. Both sides show the same simulated workload. The **Full size** links open the original captures.
+Start with [Studio and Winamp Classic](themes/index.html#studio/dashboard/winamp). Drag the divider or focus it and use the arrow keys. Both sides show the same simulated workload. The **Full size** links open the original captures.
 
 - Press `1`–`5` to change the first theme and `C` to toggle **Compare**. Use the menu for the second theme or the arrows between the names to swap sides.
-- Under **Dashboard**, switch between **Default**, [Edit Layout](themes/index.html#terminal/edit) and [Rearranged](themes/index.html#terminal/layout). These are previews. To move your own tiles, [edit the layout in MacRes](Guide.md#arrange-tiles-on-this-mac).
+- Under **Dashboard**, switch between **Default**, [Edit Layout](themes/index.html#studio/edit) and [Rearranged](themes/index.html#studio/layout). These are previews. To move your own tiles, [edit the layout in MacRes](Guide.md#arrange-tiles-on-this-mac).
 - Try **Compact** at 740 × 480, or choose **Details** and switch between all six instruments. The address keeps your theme, view and comparison partner so you can bookmark a pairing.
 - Open **Companions** and select **Busy CPU** to see how two guides explain the same four minutes of activity.
 
@@ -23,15 +23,23 @@ Start with [Terminal and Winamp Classic](themes/index.html#terminal/dashboard/wi
 | [![Riff at the turntables beside six segmented LED history charts](themes/winamp.webp)](themes/winamp.webp) | [![Mica by a sunny window, with rounded white panels and blue controls](themes/macos.webp)](themes/macos.webp) |
 | Inset displays, silver controls and six equalizer-style charts recall a classic player. Riff calls out who topped the chart. | A light workspace with continuous meters and a coastal sunrise. Mica, a cat at a sunny desk, describes busy stretches in everyday language. |
 
-## Terminal and Dash
+## Studio and Quill
 
-[![Terminal dashboard with a shell prompt, numbered panels, block histories and Dash the fox](themes/terminal.webp)](themes/terminal.webp)
+[![Studio dashboard with an indigo sidebar selection, white instrument cards and Quill at a reading desk](themes/studio.webp)](themes/studio.webp)
 
-Terminal takes its cues from macmon in Ghostty. A small prompt, JetBrains Mono text and numbered borders frame the readings. The numbers match the `1`–`6` instrument shortcuts, even after you move the tiles. Dash, the fox at the keyboard, gives short status reports. Try “status 15m” or “top apps”.
+Studio has a light gray sidebar, white cards and indigo controls. Open any instrument from the sidebar, even if you’ve hidden its tile. **Overview** returns to this Mac. **Swarm** shows the combined readings. **Report**, **History** and **Settings** open the same panels as their keyboard shortcuts.
 
-Read each solid block as the time-weighted average for that slice of history. A thin mark preserves a brief peak above the block. Empty space means no sample, while a hairline at the baseline records zero. CPU and GPU load use mint for the lower third, amber for the middle and coral for the upper third of 0–100%. The colors follow actual utilization even when the chart zooms in on a quiet period.
+When the window gets narrower, the sidebar shows just the icons. Hover to see their names. If the charts need more space, MacRes moves the controls back into the top bar. Your tile sizes, hidden tiles, time window and sort order stay the same.
 
-Network and disk mirror the two directions about zero. When readings overlap on the same side, MacRes keeps curves so you can follow each one. Switching themes preserves your tile positions, sizes, hidden tiles, time window and sort order.
+Quill is an owl who keeps track of busy periods and the apps that led them. Ask “Quill, top apps” or choose **Overview** in the guide for a summary. [Compare Studio with macOS](themes/index.html#studio/dashboard/macos) to see how Quill’s desk and Mica’s window differ.
+
+## Compare reports
+
+The small portrait follows the selected guide, even when the main guide panel is hidden. **Reports** in the gallery lets you compare [Swarm History](themes/index.html#macos/report/studio), [Tasks now](themes/index.html#night/report-tasks/expanse) and the [Agent Board](themes/index.html#winamp/agents/macos). All names and values in these examples are simulated.
+
+| [macOS · Mica](themes/macos-report.webp) | [Studio · Quill](themes/studio-report.webp) |
+| --- | --- |
+| [![Mica in the selected minute of a Swarm report](themes/macos-report.webp)](themes/macos-report.webp) | [![Quill in the same report with an indigo time series](themes/studio-report.webp)](themes/studio-report.webp) |
 
 ## Read Winamp Classic charts
 
@@ -51,7 +59,7 @@ In the app, press `1`–`6` to open a panel and `Esc` to return. The table repor
 
 ## Meet the guides
 
-Press `B` to show or hide the current guide. Press `⌘B` and ask “Who are you?” or address a question to the guide, such as “Vega, CPU peak”. **Recap**, **Briefing**, **Replay**, **Summary** and **Status** all ask for the same overview.
+Press `B` to show or hide the current guide. Press `⌘B` and ask “Who are you?” or address a question to the guide, such as “Vega, CPU peak”. **Recap**, **Briefing**, **Replay**, **Summary** and **Overview** all ask for the same overview.
 
 - Click the portrait during automatic updates for an introduction. Click the speech bubble to resume updates. If you selected a reading or asked a question, the portrait can react while your answer stays visible.
 - Switch themes with a draft or an answer open. MacRes keeps the text you typed, the topic and the time window. The new companion uses the same local observations and calculations.
@@ -70,14 +78,14 @@ cp -R "/Applications/MacRes.app/Contents/Resources/skills/macres-theme" "$HOME/.
 From a source checkout, the same folder is at `.agents/skills/macres-theme`. Other clients that support local skills can use a copy of this folder in their skills directory. Start a session with the skill available and try one of these requests.
 
 - “Use $macres-theme to list my choices and tell me which one is active.”
-- “Switch MacRes to Terminal with Dash.”
+- “Switch MacRes to Studio with Quill.”
 - “Bring back Byte.”
 
 The helper asks MacRes for its catalog and checks the saved setting after a switch. It works without a source checkout or a running viewer. To target a specific installation, set `MACRES_BIN` to the full path of its executable. If an older app is running, quit it and open 0.6.2 or later before switching.
 
 ## Preview or save
 
-Run `macres theme set terminal --dry-run` to check what would change. Run `macres theme set terminal` to save it. With MacRes open, you see the change immediately. With MacRes closed, it takes effect at the next launch. Use `macres theme status` to check the current and saved selections.
+Run `macres theme set studio --dry-run` to check what would change. Run `macres theme set studio` to save it. With MacRes open, you see the change immediately. With MacRes closed, it takes effect at the next launch. Use `macres theme status` to check the current and saved selections.
 
 For a temporary preview from a debug build, run one of these from the repository root.
 
@@ -86,7 +94,7 @@ target/debug/macres --theme expanse
 target/debug/macres --theme winamp --view byte
 target/debug/macres --theme macos --view settings
 target/debug/macres --theme night --view cpu
-target/debug/macres --theme terminal
+target/debug/macres --theme studio
 ```
 
 The launch flag alone leaves your saved theme intact. A snapshot starts with Night Pixel unless you pass a theme. For a running app, [settings commands](CLI.md#configure-the-running-app) can preview or save a selection. The existing `--byte` switch controls whichever companion is active.
@@ -94,7 +102,7 @@ The launch flag alone leaves your saved theme intact. A snapshot starts with Nig
 ## Extend the collection
 
 1. Add the stable key, display name and semantic colors in [theme.rs](../src/ui/theme.rs). The picker, [CLI catalog](../src/control/theme.rs) and skill all use `Skin::ALL`. Update settings help and [the install check](../scripts/check-themes.py). Cache the meaning of a message or series so a paused view can change color immediately.
-2. Define typography, panels and controls in [style.rs](../src/ui/style.rs). Register the header and mark in [appearance.rs](../src/ui/appearance.rs). Set `Skin::graph_style` to `Curve`, `Levels` or `Blocks`. [Charts](../src/ui/chart.rs) share [column boundaries](../src/ui/analyzer.rs) with pointer inspection. Keep the time axis, statistics and [tile identities](../src/ui/tiles.rs) common to all themes.
-3. Map the theme to a [persona](../src/ui/byte/persona.rs). Give it five expressions in the order idle, greeting, focused, surprised and resting. [build.rs](../build.rs) packs the drawings for the [native scene](../src/ui/byte/scene.rs) and viewer. Write sample-based phrasing in [voice.rs](../src/ui/byte/voice.rs).
+2. Define typography, panels and controls in [style.rs](../src/ui/style.rs). Register the header and mark in [appearance.rs](../src/ui/appearance.rs). Set `Skin::graph_style` to `Curve` or `Levels`. [Charts](../src/ui/chart.rs) share [column boundaries](../src/ui/analyzer.rs) with pointer inspection. Keep the time axis, statistics and [tile identities](../src/ui/tiles.rs) common to all themes.
+3. Map the theme to a [persona](../src/ui/byte/persona.rs). Give it five expressions in the order idle, greeting, focused, surprised and resting. [build.rs](../build.rs) packs the drawings for the [native scene](../src/ui/byte/scene.rs) and viewer. Use `Byte::avatar` for the compact portrait in reports and boards so it follows the active theme. Write sample-based phrasing in [voice.rs](../src/ui/byte/voice.rs).
 4. Add the viewer’s fixed artwork routes, [palette](../src/viewer/inspect.css) and [guide](../src/viewer/inspect.js). Check contrast, pause, reduced motion, compact layouts and mid-conversation switches.
-5. Add a [gallery entry](themes/gallery.js), a five-expression portrait and simulated screenshots for the dashboard, compact view, editor, rearranged layout, Settings and six detail panels. Update the [gallery checks](../scripts/gallery-cases.js) and run the [WebKit and skill tests](../CONTRIBUTING.md#browser-checks).
+5. Add a [gallery entry](themes/gallery.js), a five-expression portrait and simulated screenshots for the dashboard, compact view, editor, rearranged layout, Settings, six detail panels and the three report views. Update the [gallery checks](../scripts/gallery-cases.js) and run the [WebKit and skill tests](../CONTRIBUTING.md#browser-checks).

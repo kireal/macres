@@ -6,6 +6,8 @@ Open **Swarm → Report** or press **⌘R**. Choose [**Tasks now**](#report-on-t
 
 *These examples use simulated machines, readings and agent declarations.*
 
+[Compare report themes](themes/index.html#macos/report/studio) to see how the same readings look with different guides. The portrait follows your selected [theme](Themes.md) in **History**, **Tasks now** and the **Agent Board**, including when a report is frozen.
+
 ## Read the report
 
 1. Choose **1h**, **24h** or **7d**. Each bar covers one, five or sixty minutes respectively. The right edge is the last closed minute. The dates above the chart use the Mac’s local clock. **Refresh** takes a new snapshot.
@@ -13,7 +15,7 @@ Open **Swarm → Report** or press **⌘R**. Choose [**Tasks now**](#report-on-t
 3. Switch metrics without moving the cursor. **CPU** shows utilization weighted by measured logical CPU time. **Free RAM** shows the lowest available memory. **Disk I/O** combines reads and writes. **Network** combines downloads and uploads. These rates are bytes per second.
 4. Try **Job fit** to compare a Rust build, a Python workload or a local model on the same interval. Each fraction counts matching minutes over minutes with sufficient measurements. See [profile values and sustained fit](CLI.md#resolve-a-destination) before choosing a live host.
 5. Choose **Apps** and select an executable. **CPU %** averages the name’s share of host CPU across its saved appearances. **RAM** shows its highest sampled memory. The percentage beside a host is the share of minutes in which the name appeared. A dash means there was no reading. Switch to **Seen** for the count of minutes with that name over minutes with any saved leaders. For example, `3/5` means the name appeared in three of five sampled minutes. A zero here means it was absent from those samples. It could still have been running.
-6. Select **CPU jump** or **Peak I/O** to jump to the strongest event and read Byte’s explanation. Even on a weekly chart, the note describes the specific minute inside the selected bar. A CPU leader at the same time is a clue. The archive cannot attribute disk traffic to that process.
+6. Select **CPU jump** or **Peak I/O** to jump to the strongest event and read the guide’s explanation. Even on a weekly chart, the note describes the specific minute inside the selected bar. A CPU leader at the same time is a clue. The archive cannot attribute disk traffic to that process.
 
 Coverage beside each host follows the selected metric. Dim bars have partial coverage. A hatched gap carries no reading. Missing time contributes neither busy nor spare capacity. A fully observed eight-core machine at 25% CPU for one hour contributes two busy and six spare core-hours. Reported CPU coverage is the fraction of host-minutes measured across machines with observations in the range. Hosts that never reported in this period have no row. Known nested guests are excluded.
 
@@ -21,7 +23,7 @@ The first time you open an empty report, check **Settings → History**. **Load 
 
 ## Report on tasks
 
-Choose **Swarm → Report → Tasks now** or click **Task report** in Byte. Select **Personal Swarm** for the combined cost or a machine for its contribution alone. From **This Mac**, press **⌘R** and choose **Tasks now** for a local report.
+Choose **Swarm → Report → Tasks now** or click **Task report** in the guide. Select **Personal Swarm** for the combined cost or a machine for its contribution alone. From **This Mac**, press **⌘R** and choose **Tasks now** for a local report.
 
 ![A task report showing how two machines share one Claude task](TaskReport.png)
 

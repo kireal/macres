@@ -160,14 +160,14 @@ MacRes 0.6.2 and later can [change the theme and companion](Themes.md) whether o
 ```sh
 macres theme list --json
 macres theme status
-macres theme set terminal --dry-run
-macres theme set terminal
+macres theme set studio --dry-run
+macres theme set studio
 macres theme status --json
 ```
 
-Use a key (`night`, `expanse`, `winamp`, `macos`, `terminal`), a quoted display name (`"Winamp Classic"`) or a guide name (`Byte`, `Vega`, `Riff`, `Mica`, `Dash`). Matching ignores case. `list` uses the executable’s built-in catalog. It reads no preferences.
+Use a key (`night`, `expanse`, `winamp`, `macos`, `studio`), a quoted display name (`"Winamp Classic"`) or a guide name (`Byte`, `Vega`, `Riff`, `Mica`, `Quill`). Matching ignores case. `list` uses the executable’s built-in catalog. It reads no preferences.
 
-`set` applies the theme in the running window and saves it for future launches. If MacRes is closed, the command saves the choice without opening a window. Tile arrangement, guide visibility, recording and sharing stay unchanged. `--dry-run` reports the proposed switch without applying it. For a temporary window, launch `macres --theme terminal`.
+`set` applies the theme in the running window and saves it for future launches. If MacRes is closed, the command saves the choice without opening a window. Tile arrangement, guide visibility, recording and sharing stay unchanged. `--dry-run` reports the proposed switch without applying it. For a temporary window, launch `macres --theme studio`.
 
 All three commands accept `--private` and `--json`. Status returns the live `theme`, its `guide`, the next launch’s `saved_theme` and whether MacRes is `running`. A temporary launch override can make the two theme fields differ. A dry run returns the proposed `theme`, `would_change` and `changed: false`. A repeated switch to the current saved theme makes no change.
 
@@ -189,7 +189,7 @@ macres settings configure --view this-mac --json
 | --- | --- |
 | `--interval-ms 500\|1000\|2000\|5000` | Set a single sampling interval for the local and remote resource graphs. |
 | `--view this-mac\|swarm` | Switch the live dashboard for this session. Pause stays in effect. Close any open dialog first. |
-| `--theme night\|expanse\|winamp\|macos\|terminal` | Apply and save a [theme and companion](Themes.md). Keeps the current view and visibility of the guide. |
+| `--theme night\|expanse\|winamp\|macos\|studio` | Apply and save a [theme and companion](Themes.md). Keeps the current view and visibility of the guide. |
 | `--monitor swarm\|always` | Monitor saved SSH hosts in Swarm only or continuously while the app runs. Opening Swarm or selecting `always` may trigger SSH approval. |
 | `--recording off\|load\|processes` | Stop new writes, record load only or also retain sampled leaders for seven days. Existing history remains. |
 | `--byte on\|off` | Show or hide the current guide. Close dialogs first. |

@@ -39,13 +39,13 @@ const themes = {
       'I spotted a jump in Download just now. At 24.6 MiB/s, it was 4.6× the earlier average.'
     ]
   },
-  terminal: {
-    title: 'Terminal', guide: 'Dash', role: 'Shell guide',
+  studio: {
+    title: 'Studio', guide: 'Quill', role: 'Librarian',
     lines: [
-      '15m 00s average · CPU 47.3% · main GPU 41.1%.',
-      'Dash here, your shell guide. Try “status 15m” for a recap or “top apps” for the leaders.',
-      'CPU busy · 80%+ for 4m 00s (through my last check). Prism led for 4m 00s of it.',
-      'Download burst · 24.6 MiB/s just now · 4.6× the prior average.'
+      'In the 15m 00s overview, CPU averaged 47.3% and the main GPU averaged 41.1%.',
+      'I’m Quill, your librarian. Pick a reading or ask “top apps” and I’ll find the highlights.',
+      'I marked 4m 00s of CPU at 80% or higher (through my last check). Prism led for 4m 00s of it.',
+      'I found a Download burst just now. 24.6 MiB/s was 4.6× the prior average.'
     ]
   }
 };
@@ -54,12 +54,16 @@ const views = {
   edit: ['Edit Layout', '1370 × 840', '-edit'],
   layout: ['Rearranged dashboard', '1370 × 840', '-layout'],
   compact: ['Compact dashboard', '740 × 480', '-compact'],
+  report: ['Swarm History', '1240 × 820', '-report'],
+  'report-tasks': ['Tasks now', '1240 × 820', '-report-tasks'],
+  agents: ['Agent Board', '1240 × 820', '-agents'],
   settings: ['Settings', '1240 × 820', '-settings']
 };
 const id = name => document.getElementById(name);
 const keys = Object.keys(themes);
 const rightMenu = id('right-name');
 const layouts = Array.from(id('layouts').children);
+const reports = Array.from(id('reports').children);
 const panels = Array.from(id('instruments').children);
 const instruments = new Map(panels.map(b => [b.dataset.panel, b.textContent]));
 let left, right, view, compare;
@@ -100,11 +104,15 @@ function label(tag, name) {
   return el;
 }
 
+function portrait(sheet, theme, expression) {
+  sheet.style.backgroundImage = 'url(' + themes[theme].guide.toLowerCase() + '.webp)';
+  if (expression !== undefined) sheet.style.backgroundPositionY = expression * 25 + '%';
+}
+
 function art(theme, expression) {
   const sheet = document.createElement('span');
   sheet.className = 'art';
-  sheet.style.backgroundImage = 'url(' + themes[theme].guide.toLowerCase() + '.webp)';
-  if (expression !== undefined) sheet.style.backgroundPositionY = expression * 25 + '%';
+  portrait(sheet, theme, expression);
   return sheet;
 }
 
@@ -143,6 +151,10 @@ for (const b of layouts) b.onclick = () => {
   view = b.dataset.layout;
   render();
 };
+for (const b of reports) b.onclick = () => {
+  view = b.dataset.report;
+  render();
+};
 for (const b of panels) b.onclick = () => {
   panel = b.dataset.panel;
   render();
@@ -175,11 +187,19 @@ function render(save = true) {
   if (save) saveSelection();
   const people = view === 'companions';
   const name = themes[left].title;
+  const mark = id('guide-mark');
+  mark.dataset.theme = left;
+  mark.setAttribute('aria-label', themes[left].guide);
+  portrait(mark, left, people ? pose : 0);
   const dashboard = layouts.some(b => b.dataset.layout === view);
+  const reporting = reports.some(b => b.dataset.report === view);
+  const section = dashboard ? 'dashboard' : reporting ? 'report' : view;
   id('layouts').hidden = !dashboard;
+  id('reports').hidden = !reporting;
+  for (const b of reports) b.setAttribute('aria-pressed', b.dataset.report === view);
   for (const b of layouts) b.setAttribute('aria-pressed', b.dataset.layout === view);
   for (const tile of id('themes').children) tile.setAttribute('aria-pressed', tile.dataset.theme === left);
-  for (const b of id('views').children) b.setAttribute('aria-pressed', b.dataset.view === (dashboard ? 'dashboard' : view));
+  for (const b of id('views').children) b.setAttribute('aria-pressed', b.dataset.view === section);
   for (const b of panels) b.setAttribute('aria-pressed', b.dataset.panel === panel);
   for (const b of id('situations').children) b.setAttribute('aria-pressed', Number(b.dataset.pose) === pose);
   id('compare').setAttribute('aria-pressed', compare);
