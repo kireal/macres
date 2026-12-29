@@ -77,36 +77,60 @@ impl Table {
     }
 
     fn filters(&mut self, ui: &Ui, r: Rect, f: &Snapshot, s: &Summary) -> f32 {
-        if match self.filter {
-            Filter::All => false,
-            Filter::State(key) => !s.states.contains_key(&key),
-            Filter::Stale => s.stale == 0,
-        } {
-            self.filter = Filter::All;
-        }
+        // Two digits cover all 32 worker slots. Keep every state at the
+        // same x coordinate when a host expires or a count returns to zero.
+        use State::*;
+        let states = [
+            Running,
+            Pending,
+            Interrupted,
+            Failed,
+            Unknown,
+            Done,
+            Terminated,
+        ];
+        let entries = std::iter::once((Filter::All, "All", f.workers.len()))
+            .chain(states.into_iter().map(|key| {
+                (
+                    Filter::State(key),
+                    key.label(),
+                    s.states.get(&key).copied().unwrap_or(0),
+                )
+            }))
+            .chain([(Filter::Stale, "Stale", s.stale)]);
+        let total: usize = entries.clone().map(|(_, title, _)| title.len() + 4).sum();
+        let step = r.width() / total as f32;
         let mut x = r.left();
-        let mut y = r.top();
-        for (filter, title, count) in std::iter::once((Filter::All, "All", f.workers.len()))
-            .chain(
-                s.states
-                    .iter()
-                    .map(|(&k, &v)| (Filter::State(k), k.label(), v)),
-            )
-            .chain((s.stale > 0).then_some((Filter::Stale, "Stale", s.stale)))
-        {
-            let label = format!("{title} {count}");
-            let w = label.len() as f32 * 8. + 20.;
-            if x + w > r.right() {
-                x = r.left();
-                y += 32.;
-            }
-            let area = rect(x, y, w, 27.);
-            if choice(ui, area, "fleet-state", &label, self.filter == filter) {
+        for (filter, title, count) in entries {
+            let w = (title.len() + 4) as f32 * step;
+            let area = rect(x, r.top(), w - 2., 27.);
+            let response = click(ui, area, ("fleet-state", filter));
+            let p = ui.painter();
+            let tint = if self.filter == filter {
+                field(p, area, rgb(0x317869), rgb(0x163a3a));
+                MINT
+            } else if response.hovered() || response.has_focus() {
+                field(p, area, EDGE, RAISED);
+                BRIGHT
+            } else if count == 0 {
+                DIM
+            } else {
+                INK
+            };
+            center(
+                p,
+                area.center().x,
+                area.center().y,
+                format!("{title} {count}"),
+                sans(if r.width() < 780. { 11.5 } else { 13. }),
+                tint,
+            );
+            if response.clicked() {
                 self.filter = filter;
             }
-            x += w + 4.;
+            x += w;
         }
-        y + 37.
+        r.top() + 37.
     }
 
     pub(super) fn show(
@@ -118,17 +142,6 @@ impl Table {
         s: &Summary,
         now: u64,
     ) {
-        if f.workers.is_empty() {
-            center(
-                ui.painter(),
-                r.center().x,
-                r.center().y,
-                "No workers in this report.",
-                sans(15.),
-                MUTED,
-            );
-            return;
-        }
         let y = self.filters(ui, r, f, s);
         let p = ui.painter();
         let head = rect(r.left(), y, r.width(), 32.);
@@ -172,7 +185,21 @@ impl Table {
         }
         let workers = self.order(f, now);
         let body = r.with_min_y(head.bottom());
-        // Fit whole rows even when the state filters wrap on compact screens.
+        if workers.is_empty() {
+            center(
+                p,
+                body.center().x,
+                body.center().y,
+                if f.workers.is_empty() {
+                    "No workers in this report."
+                } else {
+                    "No workers match this filter."
+                },
+                sans(15.),
+                MUTED,
+            );
+            return;
+        }
         let height = body.height() / (body.height() / 53.).round().max(1.);
         let mut child = ui.new_child(
             UiBuilder::new()

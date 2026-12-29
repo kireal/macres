@@ -216,6 +216,19 @@ fn settings_add_by_enter_open_a_row_and_remove_only_after_confirmation() {
     assert_eq!(app.dialog, Some(Dialog::Mac(1)));
     click_label(&ctx, &mut app, size, "Edit");
     assert_eq!(app.dialog, Some(Dialog::Swarm));
+    render(&ctx, &mut app, size, vec![]);
+    let out = render(&ctx, &mut app, size, vec![]);
+    let pos = labels(&out)
+        .find(|(s, _)| *s == "Remove")
+        .unwrap()
+        .1
+        .center();
+    click_at(&ctx, &mut app, size, pos);
+    let out = render(&ctx, &mut app, size, vec![]);
+    assert!(labels(&out).any(|(s, r)| s == "Cancel" && r.contains(pos)));
+    click_at(&ctx, &mut app, size, pos);
+    assert_eq!(app.swarm.peers.len(), 1);
+    assert!(labels(&render(&ctx, &mut app, size, vec![])).any(|(s, _)| s == "Remove"));
     click_label(&ctx, &mut app, size, "Remove");
     assert_eq!(app.swarm.peers.len(), 1);
     click_label(&ctx, &mut app, size, "Remove Host");
@@ -1017,6 +1030,12 @@ fn personal_dashboard_toggles_in_place_and_requests_only_visible_tree_sources() 
     click_label(&ctx, &mut app, size, "Trees");
     assert_eq!(app.dialog, Some(Dialog::Tree));
     assert!(send(0) && send(1) && !send(2));
+    for tab in ["Usage", "Tasks"] {
+        click_label(&ctx, &mut app, size, tab);
+        assert!(send(0) && !send(1) && !send(2));
+    }
+    click_label(&ctx, &mut app, size, "Tree");
+    assert!(send(0) && send(1) && !send(2));
     let source = app.swarm.tree_id(1).unwrap();
     app.tree = Some(crate::ui::tree::Panel::focused(source, None));
     render(&ctx, &mut app, size, vec![]);
@@ -1203,7 +1222,7 @@ fn a_task_opens_host_costs_before_showing_any_processes() {
     click_label(&ctx, &mut app, size, "Prepare images");
     assert_eq!(app.dialog, Some(Dialog::Tree));
     let out = draw(&mut app);
-    for text in ["Runs on", "12.00", "2.00", "Tree", "prep-42"] {
+    for text in ["Runs on", "12.00", "2.00", "Run tree", "prep-42"] {
         assert!(has(&out, text), "missing {text}");
     }
     assert!(!has(&out, "python3") && has(&out, "14.00 cores"));
@@ -1215,10 +1234,10 @@ fn a_task_opens_host_costs_before_showing_any_processes() {
     assert!(has(&draw(&mut app), "2.00 cores"));
     click_label(&ctx, &mut app, size, "2.00");
     assert!(has(&draw(&mut app), "14.00 cores"));
-    click_label(&ctx, &mut app, size, "Tree");
+    click_label(&ctx, &mut app, size, "Run tree");
     let out = draw(&mut app);
     for text in [
-        "Back to tasks",
+        "Back",
         "Full run including the launcher and its other tasks",
         "Linked",
         "claude",
@@ -1228,16 +1247,15 @@ fn a_task_opens_host_costs_before_showing_any_processes() {
     ] {
         assert!(has(&out, text), "missing {text}");
     }
-    // Only the fixed tab behind the sheet remains. The run itself
-    // has one way back to its task breakdown.
-    assert_eq!(labels(&out).filter(|(s, _)| *s == "Tasks").count(), 1);
+    // Both the original card and the sheet retain their Tasks tab.
+    assert_eq!(labels(&out).filter(|(s, _)| *s == "Tasks").count(), 2);
     assert!(!has(&out, "By launcher"));
     click_label(&ctx, &mut app, size, "python3");
     let out = draw(&mut app);
-    assert!(has(&out, "Back to run  ·  PID 402"));
+    assert!(has(&out, "PID 402"));
     render(&ctx, &mut app, size, vec![key(Key::Escape)]);
-    assert!(has(&draw(&mut app), "Back to tasks"));
-    click_label(&ctx, &mut app, size, "Back to tasks");
+    assert!(has(&draw(&mut app), "Back"));
+    click_label(&ctx, &mut app, size, "Back");
     let out = draw(&mut app);
     assert!(has(&out, "12.00") && !has(&out, "python3"));
     click_label(&ctx, &mut app, size, "Prepare images");
@@ -1334,7 +1352,7 @@ fn usage_follows_the_dashboard_scope_and_opens_per_host_costs() {
         assert!(app.card_tree.is_none() && app.local_tree.as_ref().unwrap().is_usage());
         assert!(!labels(&out).any(|(s, _)| s == "Claude"));
         assert!(!send(&app.swarm.peers[0], 4.));
-        click_label(&ctx, &mut app, size, "List");
+        click_label(&ctx, &mut app, size, "Process");
         assert!(app.can_mirror());
         app.set_dashboard(true);
         click_label(&ctx, &mut app, size, "Usage");
@@ -1520,5 +1538,63 @@ fn compact_card_actions_and_usage_costs_keep_the_same_alignment() {
         click_label(&ctx, &mut app, size, "Top processes");
         assert_eq!(controls(&draw(&mut app)), buttons);
         assert!(app.card_tree.is_none());
+    }
+}
+
+#[test]
+fn compact_swarm_search_keeps_room_for_a_query() {
+    for size in [vec2(960., 630.), vec2(960., 830.), vec2(1300., 850.)] {
+        let (ctx, mut app) = fixture();
+        app.byte.enabled = true;
+        app.table.pane = Pane::Swarm;
+        render(&ctx, &mut app, size, vec![]);
+        let out = render(&ctx, &mut app, size, vec![]);
+        let field = ctx.read_response(search_id()).unwrap().rect;
+        let trees = labels(&out).find(|(s, _)| *s == "Trees").unwrap().1;
+        assert!(
+            field.width() >= 55. && field.right() < trees.left(),
+            "{size:?} {field:?}"
+        );
+    }
+}
+
+#[test]
+fn the_dashboard_switch_carries_the_view_but_no_machine_readings() {
+    use crate::ui::tree::{VIEWS, View as Mode};
+    let (ctx, mut app) = fixture();
+    app.private = true;
+    let size = vec2(1360., 850.);
+    for mode in VIEWS {
+        mode.select(&mut app.local_tree);
+        app.set_dashboard(true);
+        render(&ctx, &mut app, size, vec![]);
+        assert_eq!(Mode::current(app.card_tree.as_ref()), mode);
+        assert!(app.local_tree.is_none());
+        app.set_dashboard(false);
+        render(&ctx, &mut app, size, vec![]);
+        assert_eq!(Mode::current(app.local_tree.as_ref()), mode);
+        assert!(app.card_tree.is_none());
+    }
+}
+
+#[test]
+fn connecting_cannot_turn_the_same_click_into_disconnect() {
+    let (ctx, mut app) = fixture();
+    let size = vec2(960., 630.);
+    app.table.pane = Pane::Swarm;
+    app.swarm.peers = vec![host("studio", "Demo")];
+    app.swarm.peers[0].held = true;
+    app.dialog = Some(Dialog::Mac(1));
+    let buttons = |app: &mut App| {
+        let out = render(&ctx, app, size, vec![]);
+        ["Connect", "Disconnect", "Edit"]
+            .map(|title| labels(&out).filter(|(s, _)| *s == title).last().unwrap().1)
+    };
+    render(&ctx, &mut app, size, vec![]);
+    let fixed = buttons(&mut app);
+    for i in [0, 0, 1, 1] {
+        click_at(&ctx, &mut app, size, fixed[i].center());
+        assert_eq!(buttons(&mut app), fixed);
+        assert_eq!(app.swarm.peers[0].held, i == 1);
     }
 }

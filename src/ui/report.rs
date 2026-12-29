@@ -61,6 +61,13 @@ impl State {
         self.tasks.as_ref().is_some_and(|v| v.frozen.is_none())
     }
 
+    pub(super) fn tracked_task(&self) -> Option<Id> {
+        self.tasks
+            .as_ref()
+            .filter(|v| v.frozen.is_none())
+            .and_then(|v| v.open)
+    }
+
     pub(super) fn open_tasks(&mut self) {
         self.tasks = Some(Default::default());
         self.replay.next = None;

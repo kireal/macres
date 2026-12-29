@@ -15,47 +15,68 @@ pub(super) struct View {
     pub frozen: Option<Arc<Snapshot>>,
     selected: Option<Source>,
     ram: bool,
-    open: Option<Id>,
+    pub(super) open: Option<Id>,
+    scope: Option<Scope>,
     copied: Option<f64>,
     show_all: bool,
+    reveal: bool,
 }
 
-struct Scope<'a> {
-    data: &'a Snapshot,
+const TOP: usize = 5;
+
+struct Scope {
+    data: Arc<Snapshot>,
     host: Option<usize>,
-    jobs: Vec<(&'a Job, Cost)>,
+    ram: bool,
+    jobs: Vec<(usize, Cost)>,
+    other: Cost,
+    other_partial: bool,
     total: Cost,
     support: Cost,
     partial: bool,
 }
 
-impl<'a> Scope<'a> {
-    fn new(data: &'a Snapshot, host: Option<usize>, ram: bool) -> Self {
+impl Scope {
+    fn new(data: &Arc<Snapshot>, host: Option<usize>, ram: bool) -> Self {
         let mut jobs = Vec::new();
         let mut total = Cost::default();
         let mut support = Cost::default();
         let (live, expected) = data.coverage();
         let mut partial = host.map_or(data.partial || live < expected, |i| data.hosts[i].partial);
-        for job in &data.jobs {
+        for (i, job) in data.jobs.iter().enumerate() {
             if let Some(cost) = job.cost(host) {
                 if job.support {
                     support.add(cost);
                 } else {
                     total.add(cost);
                     partial |= data.partial_for(job, host);
-                    jobs.push((job, cost));
+                    jobs.push((i, cost));
                 }
             }
         }
         jobs.sort_by(|a, b| brief::compare(b.1, a.1, ram));
+        let mut other = Cost::default();
+        let mut other_partial = false;
+        for &(i, cost) in jobs.iter().skip(TOP) {
+            other.add(cost);
+            other_partial |= data.partial_for(&data.jobs[i], host);
+        }
         Self {
-            data,
+            data: data.clone(),
             host,
+            ram,
             jobs,
+            other,
+            other_partial,
             total,
             support,
             partial,
         }
+    }
+
+    fn job(&self, rank: usize) -> (&Job, Cost) {
+        let (i, cost) = self.jobs[rank];
+        (&self.data.jobs[i], cost)
     }
 
     fn coverage(&self) -> String {
@@ -85,7 +106,8 @@ impl<'a> Scope<'a> {
             self.jobs.len(),
             brief::amounts(self.total, self.partial)
         );
-        for &(job, cost) in &self.jobs {
+        for &(i, cost) in &self.jobs {
+            let job = &self.data.jobs[i];
             let _ = write!(text, "\n{} · {}", job.name, job.agent);
             let commands = job.commands_on(self.host);
             if commands > 1 {
@@ -152,7 +174,13 @@ impl View {
             );
             return;
         }
-        let scope = Scope::new(&data, host, self.ram);
+        // Snapshots are immutable. Hovering and scrolling can reuse the
+        // same ranking and totals until a new reading or a change of scope.
+        let scope = self
+            .scope
+            .take()
+            .filter(|s| s.host == host && s.ram == self.ram && Arc::ptr_eq(&s.data, &data))
+            .unwrap_or_else(|| Scope::new(&data, host, self.ram));
         let now = ui.input(|i| i.time);
         let copied = self.copied.is_some_and(|t| t > now);
         if action(
@@ -220,10 +248,18 @@ impl View {
             .with_max_y(note.top() - 10.);
         // Retain the task as the scope changes, even if it drops below
         // the first five rows. Never substitute a different machine's cost.
-        let selected = scope.jobs.iter().position(|(j, _)| Some(j.id) == self.open);
+        let footer = (n > TOP + 1).then(|| list.with_min_y(list.bottom() - 35.));
+        if let Some(r) = footer {
+            list.set_bottom(r.top());
+        }
+        let selected = self
+            .open
+            .and_then(|id| scope.jobs.iter().position(|(i, _)| data.jobs[*i].id == id));
         if let Some(i) = selected {
-            self.show_all |= n > 6 && i >= 5;
-            let (job, cost) = scope.jobs[i];
+            // User navigation can reveal a task, live changes in rank
+            // must never switch the footer action or move the scrollbar.
+            self.show_all |= self.reveal && footer.is_some() && i >= TOP;
+            let (job, cost) = scope.job(i);
             let key = host.map_or(job.id, |i| job.id.with(&data.hosts[i].id));
             list = data.history.show(
                 ui,
@@ -237,7 +273,7 @@ impl View {
             self.open = None;
         }
         let header = list.with_max_y(list.top() + 34.);
-        self.rows(ui, header, note.top() - 10., &scope);
+        self.rows(ui, header, list.bottom(), footer, &scope, selected);
         field(&p, note, EDGE, INSET);
         let x = note.left() + 62.;
         p.image(
@@ -246,9 +282,8 @@ impl View {
             Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
             Color32::WHITE,
         );
-        let picked = scope.jobs.get(selected.unwrap_or(0));
-        let tip = if let Some((job, _)) = picked {
-            data.describe(job, host, self.ram)
+        let tip = if n > 0 {
+            data.describe(scope.job(selected.unwrap_or(0)).0, host, self.ram)
         } else if host.is_some_and(|i| !data.hosts[i].measured) || data.coverage().0 == 0 {
             "No live task readings. Missing machines are excluded.".into()
         } else {
@@ -272,6 +307,7 @@ impl View {
             MUTED,
             false,
         );
+        self.scope = Some(scope);
         ui.interact(note,ui.scope_id().with("task-explanation"),Sense::hover()).on_hover_text(format!("{tip}\n{help}\nTotals cover measured tasks. Shared memory may count more than once."));
     }
 
@@ -344,6 +380,7 @@ impl View {
                     );
                     if res.on_hover_text(label).clicked() {
                         self.selected = id.cloned();
+                        self.reveal = true;
                         self.copied = None;
                         self.show_all = false;
                     }
@@ -366,7 +403,16 @@ fn columns(r: Rect) -> [Rect; 4] {
 }
 
 impl View {
-    fn rows(&mut self, ui: &mut Ui, header: Rect, bottom: f32, scope: &Scope<'_>) {
+    fn rows(
+        &mut self,
+        ui: &mut Ui,
+        header: Rect,
+        bottom: f32,
+        footer: Option<Rect>,
+        scope: &Scope,
+        selected: Option<usize>,
+    ) {
+        let reveal = std::mem::take(&mut self.reveal);
         let p = ui.painter();
         fill(p, header, INSET);
         for (i, label) in ["Task", "Agent", "CPU cores", "RAM"]
@@ -377,7 +423,7 @@ impl View {
             let selected = i >= 2 && self.ram == (i == 3);
             if i >= 2 && click(ui, cell, ("order-report", i)).clicked() {
                 self.ram = i == 3;
-                self.open = None;
+                self.reveal = true;
                 ui.ctx().request_repaint();
             }
             if selected {
@@ -398,7 +444,7 @@ impl View {
                 i >= 2,
             );
         }
-        let mut body = header.with_min_y(header.bottom()).with_max_y(bottom);
+        let body = header.with_min_y(header.bottom()).with_max_y(bottom);
         if scope.jobs.is_empty() {
             center(
                 p,
@@ -411,24 +457,14 @@ impl View {
             return;
         }
         let mut lines = Vec::new();
-        let limit = 5;
-        if scope.jobs.len() > limit + 1 {
-            let footer = body.with_min_y(body.bottom() - 35.);
-            body.set_bottom(footer.top());
-            let tail = &scope.jobs[limit..];
-            let mut rest = Cost::default();
-            let mut partial = false;
-            for &(job, t) in tail {
-                rest.add(t);
-                partial |= scope.data.partial_for(job, scope.host);
-            }
+        if let Some(footer) = footer {
             let cells = columns(footer.with_max_x(footer.right() - 8.));
             field(p, footer, LINE, INSET);
-            let res = click(ui, footer, "all-report-tasks");
+            let res = click(ui, footer, ("all-report-tasks", self.show_all));
             let label = if self.show_all {
                 "Show top 5".into()
             } else {
-                format!("Other ({})  ·  Show all", tail.len())
+                format!("Other ({})  ·  Show all", scope.jobs.len() - TOP)
             };
             fit(
                 p,
@@ -443,7 +479,7 @@ impl View {
                     fit(
                         p,
                         cells[i],
-                        &brief::value(rest, partial, cpu),
+                        &brief::value(scope.other, scope.other_partial, cpu),
                         mono(13.),
                         tint,
                         true,
@@ -452,16 +488,21 @@ impl View {
             }
             if res.clicked() {
                 self.show_all = !self.show_all;
-                self.open = None;
+                if self.show_all {
+                    self.reveal = true;
+                } else if selected.is_some_and(|i| i >= TOP) {
+                    self.open = None;
+                }
                 ui.ctx().request_repaint();
             }
         }
-        let n = if self.show_all || scope.jobs.len() <= limit + 1 {
+        let n = if self.show_all || footer.is_none() {
             scope.jobs.len()
         } else {
-            limit
+            TOP
         };
-        for &(job, t) in &scope.jobs[..n] {
+        for i in 0..n {
+            let (job, t) = scope.job(i);
             lines.push((job, scope.host, t, false));
             if scope.host.is_none() && self.open == Some(job.id) {
                 for (&i, &cost) in &job.hosts {
@@ -478,143 +519,147 @@ impl View {
         child.set_clip_rect(body);
         child.spacing_mut().item_spacing.y = 0.;
         let height = 44.;
-        ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show_rows(&mut child, height, lines.len(), |ui, range| {
-                let top = ui.cursor().top();
-                for i in range.clone() {
-                    let (job, host, cost, sub) = lines[i];
-                    let row = rect(
-                        body.left(),
-                        top + (i - range.start) as f32 * height,
-                        body.width() - 8.,
-                        height,
-                    );
-                    let p = ui.painter();
-                    let cells = columns(row);
-                    let open = self.open == Some(job.id);
-                    if sub {
-                        let source = &scope.data.hosts[host.unwrap()].id;
-                        let res = click(ui, row, ("report-host", job.id, source));
-                        fill(p, row, if res.hovered() { RAISED } else { INSET });
-                        if res
-                            .on_hover_text("Show this task on this machine")
-                            .clicked()
-                        {
-                            self.selected = Some(source.clone());
-                            self.copied = None;
-                            self.show_all = false;
-                            ui.ctx().request_repaint();
-                        }
-                        let cell = cells[0].with_max_x(cells[1].right());
-                        Glyph::Computer.paint(
-                            p,
-                            pos2(cell.left() + 26., cell.center().y),
-                            15.,
-                            VIOLET,
-                        );
-                        fit(
-                            p,
-                            cell.with_min_x(cell.left() + 42.),
-                            scope.data.scope(host),
-                            sans(13.),
-                            INK,
-                            false,
-                        );
-                    } else {
-                        let res = click(ui, row, ("report-task", job.id));
-                        if res.hovered() || open {
-                            fill(p, row, blend(PANEL, CYAN, 0.08));
-                        }
-                        let mut name = cells[0];
-                        let icon = if open { Glyph::Down } else { Glyph::ArrowRight };
-                        icon.paint(p, pos2(name.left() + 5., name.center().y), 11., CYAN);
-                        name.set_left(name.left() + 18.);
-                        let mut location = if scope.host.is_some() {
-                            String::new()
-                        } else if job.hosts.len() == 1 {
-                            scope.data.hosts[*job.hosts.keys().next().unwrap()]
-                                .name
-                                .clone()
-                        } else {
-                            format!("{} hosts", job.hosts.len())
-                        };
-                        let commands = job.commands_on(scope.host);
-                        if commands > 1 {
-                            location = if location.is_empty() {
-                                format!("{commands} commands")
-                            } else {
-                                format!("{commands} commands  ·  {location}")
-                            };
-                        }
-                        for (cell, title, subtitle, tint) in [
-                            (name, &job.name, &location, BRIGHT),
-                            (cells[1], &job.agent, &job.session, VIOLET),
-                        ] {
-                            let dy = if subtitle.is_empty() { 0. } else { -8. };
-                            fit(
-                                p,
-                                cell.translate(vec2(0., dy)),
-                                title,
-                                sans(14.),
-                                tint,
-                                false,
-                            );
-                            fit(
-                                p,
-                                cell.translate(vec2(0., 10.)),
-                                subtitle,
-                                sans(11.5),
-                                MUTED,
-                                false,
-                            );
-                        }
-                        if res
-                            .on_hover_text(format!(
-                                "{}\n{}",
-                                if job.reported {
-                                    "Reported task"
-                                } else if commands > 1 {
-                                    "Similar commands grouped by agent and activity"
-                                } else {
-                                    "Estimated from this process family"
-                                },
-                                scope.data.describe(job, host, self.ram)
-                            ))
-                            .clicked()
-                        {
-                            self.open = (!open).then_some(job.id);
-                            ui.ctx().request_repaint();
-                        }
+        let mut scroll = ScrollArea::vertical().auto_shrink([false, false]);
+        if reveal && let Some(i) = selected {
+            // Scroll only enough to fit the selected task and its machines.
+            let end = i + 1 + lines.len() - n;
+            let first = (end as f32 - body.height() / height)
+                .ceil()
+                .clamp(0., i as f32);
+            scroll = scroll.vertical_scroll_offset(first * height);
+        }
+        scroll.show_rows(&mut child, height, lines.len(), |ui, range| {
+            let top = ui.cursor().top();
+            for i in range.clone() {
+                let (job, host, cost, sub) = lines[i];
+                let row = rect(
+                    body.left(),
+                    top + (i - range.start) as f32 * height,
+                    body.width() - 8.,
+                    height,
+                );
+                let p = ui.painter();
+                let cells = columns(row);
+                let open = self.open == Some(job.id);
+                if sub {
+                    let source = &scope.data.hosts[host.unwrap()].id;
+                    let res = click(ui, row, ("report-host", job.id, source));
+                    fill(p, row, if res.hovered() { RAISED } else { INSET });
+                    if res
+                        .on_hover_text("Show this task on this machine")
+                        .clicked()
+                    {
+                        self.selected = Some(source.clone());
+                        self.reveal = true;
+                        self.copied = None;
+                        self.show_all = false;
+                        ui.ctx().request_repaint();
                     }
-                    let partial = scope.data.partial_for(job, host);
-                    for (j, metric, tint) in [(2, true, MINT), (3, false, BLUE)] {
-                        let cell = cells[j];
-                        let resource = if metric { cost.cpu } else { cost.memory as f32 };
-                        let all = if sub { job.total } else { scope.total };
-                        let divisor = if metric { all.cpu } else { all.memory as f32 };
-                        let dy = if divisor > 0. { -4. } else { 0. };
+                    let cell = cells[0].with_max_x(cells[1].right());
+                    Glyph::Computer.paint(p, pos2(cell.left() + 26., cell.center().y), 15., VIOLET);
+                    fit(
+                        p,
+                        cell.with_min_x(cell.left() + 42.),
+                        scope.data.scope(host),
+                        sans(13.),
+                        INK,
+                        false,
+                    );
+                } else {
+                    let res = click(ui, row, ("report-task", job.id));
+                    if res.hovered() || open {
+                        fill(p, row, blend(PANEL, CYAN, 0.08));
+                    }
+                    let mut name = cells[0];
+                    let icon = if open { Glyph::Down } else { Glyph::ArrowRight };
+                    icon.paint(p, pos2(name.left() + 5., name.center().y), 11., CYAN);
+                    name.set_left(name.left() + 18.);
+                    let mut location = if scope.host.is_some() {
+                        String::new()
+                    } else if job.hosts.len() == 1 {
+                        scope.data.hosts[*job.hosts.keys().next().unwrap()]
+                            .name
+                            .clone()
+                    } else {
+                        format!("{} hosts", job.hosts.len())
+                    };
+                    let commands = job.commands_on(scope.host);
+                    if commands > 1 {
+                        location = if location.is_empty() {
+                            format!("{commands} commands")
+                        } else {
+                            format!("{commands} commands  ·  {location}")
+                        };
+                    }
+                    for (cell, title, subtitle, tint) in [
+                        (name, &job.name, &location, BRIGHT),
+                        (cells[1], &job.agent, &job.session, VIOLET),
+                    ] {
+                        let dy = if subtitle.is_empty() { 0. } else { -8. };
                         fit(
                             p,
                             cell.translate(vec2(0., dy)),
-                            &brief::value(cost, partial, metric),
-                            mono(13.),
-                            if sub { INK } else { tint },
-                            true,
+                            title,
+                            sans(14.),
+                            tint,
+                            false,
                         );
-                        if divisor > 0. && brief::known(cost, !metric) {
-                            segmented(
-                                p,
-                                rect(cell.right() - 80., cell.center().y + 9., 80., 3.),
-                                100. * resource / divisor,
-                                tint,
-                                5.,
-                            );
-                        }
+                        fit(
+                            p,
+                            cell.translate(vec2(0., 10.)),
+                            subtitle,
+                            sans(11.5),
+                            MUTED,
+                            false,
+                        );
                     }
-                    hline(p, row.left(), row.bottom() - 1., row.width(), LINE);
+                    if res
+                        .on_hover_text(format!(
+                            "{}\n{}",
+                            if job.reported {
+                                "Reported task"
+                            } else if commands > 1 {
+                                "Similar commands grouped by agent and activity"
+                            } else {
+                                "Estimated from this process family"
+                            },
+                            scope.data.describe(job, host, self.ram)
+                        ))
+                        .clicked()
+                    {
+                        self.open = (!open).then_some(job.id);
+                        self.reveal = !open;
+                        ui.ctx().request_repaint();
+                    }
                 }
-            });
+                let partial = scope.data.partial_for(job, host);
+                for (j, metric, tint) in [(2, true, MINT), (3, false, BLUE)] {
+                    let cell = cells[j];
+                    let resource = if metric { cost.cpu } else { cost.memory as f32 };
+                    let all = if sub { job.total } else { scope.total };
+                    let divisor = if metric { all.cpu } else { all.memory as f32 };
+                    let dy = if divisor > 0. { -4. } else { 0. };
+                    fit(
+                        p,
+                        cell.translate(vec2(0., dy)),
+                        &brief::value(cost, partial, metric),
+                        mono(13.),
+                        if sub { INK } else { tint },
+                        true,
+                    );
+                    if divisor > 0. && brief::known(cost, !metric) {
+                        segmented(
+                            p,
+                            rect(cell.right() - 80., cell.center().y + 9., 80., 3.),
+                            100. * resource / divisor,
+                            tint,
+                            5.,
+                        );
+                    }
+                }
+                hline(p, row.left(), row.bottom() - 1., row.width(), LINE);
+            }
+        });
     }
 }
 
@@ -623,9 +668,9 @@ mod tests {
     use super::*;
     #[test]
     fn task_report_text_projects_one_machine_and_separates_support() {
-        let data = brief::fixture();
+        let data = Arc::new(brief::fixture());
         let all = Scope::new(&data, None, false);
-        assert_eq!(all.jobs[0].0.name, "Load files");
+        assert_eq!(all.job(0).0.name, "Load files");
         assert_eq!((all.total.cpu, all.total.memory), (10., 14 << 30));
         assert_eq!(all.support.cpu, 15.);
         let text = all.text();
@@ -633,7 +678,7 @@ mod tests {
         assert!(text.contains("GPU worker · 6.00 cores · 3.00 GiB"));
         assert!(text.contains("Agent overhead (excluded)") && !text.contains("Background"));
         let local = Scope::new(&data, Some(0), true);
-        assert_eq!(local.jobs[0].0.name, "Compile");
+        assert_eq!(local.job(0).0.name, "Compile");
         assert!(!local.partial);
         let text = local.text();
         assert!(text.contains("This Mac") && text.contains("3.00 cores · 10.00 GiB"));
@@ -663,19 +708,63 @@ mod tests {
             job.name = format!("Compile {i}");
             data.jobs.push(job);
         }
+        let data = Arc::new(data);
         assert!(
             Scope::new(&data, Some(0), false)
                 .text()
                 .contains("Compile 11")
         );
         app.report.open_tasks();
-        app.report.tasks.as_mut().unwrap().frozen = Some(Arc::new(data));
+        app.report.tasks.as_mut().unwrap().frozen = Some(data);
         let frame = |app: &mut crate::ui::App| render(&ctx, app, size, vec![]);
         let has = |out: &FullOutput, label: &str| labels(out).any(|(s, _)| s == label);
         frame(&mut app);
         let out = frame(&mut app);
         assert!(has(&out, "15 tasks") && !has(&out, "Compile 11"));
-        click_label(&ctx, &mut app, size, "Other (10)  ·  Show all");
+        let position = |out: &FullOutput, name: &str| {
+            labels(out)
+                .filter(|(s, _)| *s == name)
+                .last()
+                .unwrap_or_else(|| panic!("missing {name}"))
+                .1
+        };
+        let rest = "Other (10)  ·  Show all";
+        let fixed = [position(&out, "CPU cores"), position(&out, "RAM")];
+        let footer = position(&out, rest).left_top();
+        click_label(&ctx, &mut app, size, "Compile 1");
+        let expanded = frame(&mut app);
+        let fifth = position(&expanded, "Compile 1");
+        assert!(fifth.top() > fixed[0].bottom() && fifth.bottom() < footer.y);
+        let view = app.report.tasks.as_mut().unwrap();
+        let mut snapshot = view.frozen.take().unwrap();
+        view.scope = None;
+        // Demote the selected row one position, as a new sample might.
+        let data = Arc::get_mut(&mut snapshot).unwrap();
+        data.jobs.swap(5, 6);
+        view.frozen = Some(snapshot);
+        let tick = frame(&mut app);
+        assert!(has(&tick, rest) && !has(&tick, "Show top 5"));
+        click_label(&ctx, &mut app, size, rest);
+        assert!(has(&frame(&mut app), "Compile 1"));
+        click_label(&ctx, &mut app, size, "Show top 5");
+        click_label(&ctx, &mut app, size, "Load files");
+        for metric in ["RAM", "CPU cores"] {
+            crate::ui::tests::click_at(&ctx, &mut app, size, position(&out, metric).center());
+            let next = frame(&mut app);
+            assert_eq!(
+                fixed,
+                [position(&next, "CPU cores"), position(&next, "RAM")]
+            );
+            // RAM puts this task below the first five. Keep it and the footer visible.
+            assert_eq!(position(&next, "Show top 5").left_top(), footer);
+            let task = position(&next, "Load files");
+            assert!(task.top() >= fixed[0].bottom() && task.bottom() < footer.y);
+            let view = app.report.tasks.as_ref().unwrap();
+            assert!(view.open.is_some());
+            assert_eq!(view.scope.as_ref().unwrap().ram, metric == "RAM");
+        }
+        click_label(&ctx, &mut app, size, "Show top 5");
+        click_label(&ctx, &mut app, size, rest);
         assert!(has(&frame(&mut app), "Show top 5"));
         // The same host appears under single-machine jobs. Click the sidebar.
         let out = frame(&mut app);

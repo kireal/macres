@@ -465,13 +465,16 @@ impl Byte {
         {
             self.cycle();
         }
-        // Leave five live readings in reach, then give longer Swarm answers more room.
-        let bubble_h = if self.swarm.is_some() || self.wants_tasks() {
-            (r.height() * 0.18).round().clamp(92., 148.)
+        // Keep input, send and prompts fixed when an answer changes topic.
+        // Keep at least one complete highlight below the summary in a
+        // wide, short window, including a dock with the wider portrait.
+        let short = r.height() < 555.;
+        let bubble_h = if short {
+            54.
         } else if tight {
             70.
         } else {
-            85.
+            (r.height() * 0.16).round().min(136.)
         };
         let bubble = rect(x, scene.bottom() + 10., w, bubble_h);
         let next = click(ui, bubble, "next-tip");
@@ -575,54 +578,42 @@ impl Byte {
         self.question(ui, &p, input);
 
         let mut y = input.bottom() + if tight { 5. } else { 8. };
+        let h = if tight { 23. } else { 27. };
+        let cell = (w + 5.) / 3.;
+        let prompts = if self.swarm.is_some() {
+            use swarm::Question;
+            [
+                ("Recap", Conversation::Swarm(Question::Recap)),
+                ("Changes", Conversation::Swarm(Question::Change)),
+                ("Hosts", Conversation::Swarm(Question::Coverage)),
+            ]
+        } else {
+            [
+                ("Recap", Conversation::Question(Ask::Recap)),
+                ("I/O bursts", Conversation::Question(Ask::Spikes)),
+                ("Top apps", Conversation::Question(Ask::Apps)),
+            ]
+        };
+        for (i, (label, topic)) in prompts.into_iter().enumerate() {
+            let r = rect(x + i as f32 * cell, y, cell - 5., h);
+            if prompt(ui, &p, r, label, self.talk == topic) {
+                self.show_patterns = false;
+                self.reset_scroll = true;
+                self.speak(topic);
+            }
+        }
+        y += h + 5.;
+        self.task_prompts(ui, &p, rect(x, y, w, h));
+        y += h + 5.;
+        let details = Rect::from_min_max(pos2(x, y), pos2(right_edge, r.bottom() - 12.));
         if self.wants_tasks() {
-            self.task_details(
-                ui,
-                &p,
-                Rect::from_min_max(pos2(x, y), pos2(right_edge, r.bottom() - 12.)),
-                tight,
-            );
+            self.task_details(ui, &p, details, tight);
             return hide;
         }
         if self.swarm.is_some() {
-            self.swarm_details(
-                ui,
-                &p,
-                Rect::from_min_max(pos2(x, y), pos2(right_edge, r.bottom() - 12.)),
-                tight,
-                paused,
-            );
+            self.swarm_details(ui, &p, details, tight, paused);
             return hide;
         }
-        if self.tasks.context || self.wants_tasks() {
-            self.task_prompts(ui, &p, rect(x, y, w, 23.));
-            y += 30.;
-        } else {
-            let cell_width = (w + 5.) / 3.;
-            for (i, (ask, label)) in [
-                (Ask::Recap, "Recap"),
-                (Ask::Spikes, "I/O bursts"),
-                (Ask::Apps, "Top apps"),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let cell = rect(x + i as f32 * cell_width, y, cell_width - 5., 23.);
-                if prompt(
-                    ui,
-                    &p,
-                    cell,
-                    label,
-                    self.talk == Conversation::Question(ask),
-                ) {
-                    self.show_patterns = false;
-                    self.reset_scroll = true;
-                    self.speak(Conversation::Question(ask));
-                }
-            }
-            y += 30.;
-        }
-        y += if tight { 2. } else { 4. };
         let part = (w + 5.) / 3.;
         for (i, seconds) in WINDOWS.into_iter().enumerate() {
             let cell = rect(
@@ -743,7 +734,14 @@ impl Byte {
             );
             top + 25.
         } else {
-            let totals = rect(x, top, w, if tight { 84. } else { 108. });
+            let h = if short {
+                76.
+            } else if tight {
+                84.
+            } else {
+                108.
+            };
+            let totals = rect(x, top, w, h);
             self.totals(ui, &p, totals);
             totals.bottom() + if tight { 3. } else { 7. }
         };

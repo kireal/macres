@@ -20,8 +20,6 @@ pub struct Table {
     pub filter: String,
     pub rows: Vec<Row>,
     pub revision: u64,
-    pub open_tree: bool,
-    pub open_usage: bool,
     groups: Vec<Row>,
     group_history: super::tree::trend::History,
     capacity: Option<f32>,
@@ -103,14 +101,16 @@ impl Table {
     }
 
     pub(super) fn group_charts(&self, ui: &Ui, r: Rect, key: &Identity, row: &Row) -> Rect {
-        self.group_history.show(
+        let graph = r.with_max_y(r.top() + (r.height() * 0.31).clamp(82., 168.));
+        self.group_history.draw(
             ui,
-            r,
+            graph,
             Id::unique(key),
             "Application group  ·  This Mac",
             self.group_cost(row),
             false,
-        )
+        );
+        r.with_min_y(graph.bottom() + 7.)
     }
     pub fn focus(&mut self) {
         self.focus = true;
@@ -243,165 +243,40 @@ impl Table {
         self.selected.clone()
     }
 
-    fn toolbar(&mut self, ui: &mut Ui, r: Rect) {
-        let p = ui.painter().clone();
-        let y = r.center().y;
-        let count = if self.filter.is_empty() {
-            format!("{}", self.active().len())
+    pub(super) fn count(&self) -> String {
+        if self.filter.is_empty() {
+            self.active().len().to_string()
         } else {
             format!("{} / {}", self.order.len(), self.active().len())
-        };
-        let unit = if self.grouped { "groups" } else { "processes" };
-        let (pane, tabs_end) = super::tabs::show(ui, r, super::Pane::Processes, &count, unit);
-        self.pane = pane;
-        if self.stale && !self.rows.is_empty() && r.width() > 1140. {
-            left(&p, tabs_end + 10.0, y, "Last reading", sans(12.5), GOLD);
         }
+    }
 
-        let end = r.right() - 15.0;
-        let toggle = rect(end - 32.0, y - 15.0, 32.0, 30.0);
-        let icon = if self.expanded {
-            Glyph::Shrink
-        } else {
-            Glyph::Expand
+    pub(super) fn search_bar(&mut self, ui: &mut Ui, r: Rect) {
+        let search = super::tabs::Search {
+            id: search_id(),
+            hint: "Filter name or PID",
+            limit: usize::MAX,
+            preset: false,
         };
-        if button(
-            ui,
-            toggle,
-            "expand-processes",
-            icon,
-            self.expanded,
-            "Toggle full process view  [F]",
-        ) {
-            self.expanded = !self.expanded;
-        }
-        let group = rect(toggle.left() - 106.0, y - 15.0, 98.0, 30.0);
-        let res = click(ui, group, "group");
-        let hot = res.hovered() || res.has_focus();
-        let (edge, bg, fg) = if self.grouped {
-            (rgb(0x317869), rgb(0x163a3a), MINT)
-        } else if hot {
-            (DIM, EDGE, BRIGHT)
-        } else {
-            (EDGE, RAISED, INK)
-        };
-        field(&p, group, edge, bg);
-        let (glyph, label) = if self.grouped {
-            (Glyph::List, "Ungroup")
-        } else {
-            (Glyph::Group, "Group")
-        };
-        glyph.paint(&p, pos2(group.left() + 18.0, y), 15.0, fg);
-        left(&p, group.left() + 34.0, y, label, sans(13.0), fg);
-        if res
-            .on_hover_text(if self.grouped {
-                "Show individual processes  [G]"
-            } else {
-                "Group applications with their helpers and Codex commands  [G]"
-            })
-            .clicked()
+        if search
+            .show(ui, r, &mut self.filter, &mut self.focus)
+            .on_hover_text("Search by app, executable or PID. Try app:Codex or cpu>2 ram>1g.")
+            .changed()
         {
-            self.toggle_grouping();
-        }
-
-        let tree = rect(group.left() - 88., y - 15., 80., 30.);
-        self.open_tree = super::swarm::pill(
-            ui,
-            tree,
-            "Tree",
-            Glyph::Tree,
-            MINT,
-            "Follow process parents and compare whole branches  [T]",
-        );
-        let mut edge = tree.left();
-        if edge - tabs_end > 174. {
-            let usage = rect(edge - 97., y - 15., 89., 30.);
-            self.open_usage = super::swarm::pill(
-                ui,
-                usage,
-                "Usage",
-                Glyph::App,
-                VIOLET,
-                "See the biggest CPU and memory users",
-            );
-            edge = usage.left();
-        }
-        let w = (r.width() * 0.24)
-            .clamp(220.0, 355.0)
-            .min(edge - tabs_end - 20.);
-        let search = rect(edge - w - 9.0, y - 15.0, w, 30.0);
-        let focused = ui.memory(|m| m.has_focus(search_id()));
-        field(
-            &p,
-            search,
-            if focused || self.focus { MINT } else { EDGE },
-            INSET,
-        );
-        Glyph::Search.paint(
-            &p,
-            pos2(search.left() + 16.0, y),
-            14.0,
-            if focused { MINT } else { MUTED },
-        );
-        let text_r = search.shrink2(vec2(29.0, 4.0));
-        let input = TextEdit::singleline(&mut self.filter)
-            .id(search_id())
-            .hint_text(RichText::new("Filter name or PID").color(MUTED))
-            .desired_width(text_r.width())
-            .font(sans(13.5))
-            .text_color(BRIGHT)
-            .frame(Frame::NONE)
-            .margin(0.0);
-        let response = ui.place(text_r, input);
-        if std::mem::take(&mut self.focus) {
-            response.request_focus();
-        }
-        if response.changed() {
             self.reset_scroll = true;
             self.selected = None;
             self.refresh();
         }
-        if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
-            self.search(String::new());
-        }
-        response.on_hover_text("Search by app, executable or PID. Try app:Codex or cpu>2 ram>1g.");
-        let clear = rect(search.right() - 27.0, y - 12.0, 24.0, 24.0);
-        if self.filter.is_empty() {
-            if !focused {
-                center(&p, clear.center().x, y, "/", mono(14.0), DIM);
-            }
-        } else {
-            let res = click(ui, clear, "clear-filter");
-            Glyph::Close.paint(
-                &p,
-                clear.center(),
-                10.0,
-                if res.hovered() { BRIGHT } else { MUTED },
-            );
-            if res.clicked() {
-                self.search(String::new());
-            }
-        }
-        for (i, area) in [
-            search.with_max_x(text_r.left()),
-            search.with_min_x(clear.right()),
-        ]
-        .iter()
-        .enumerate()
-        {
-            if click(ui, *area, ("focus", i)).clicked() {
-                ui.memory_mut(|m| m.request_focus(search_id()));
-            }
-        }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, r: Rect, icons: &mut IconCache) -> Option<Identity> {
+    pub(super) fn show(
+        &mut self,
+        ui: &mut Ui,
+        inside: Rect,
+        icons: &mut IconCache,
+    ) -> Option<Identity> {
         let p = ui.painter().clone();
-        panel(&p, r, EDGE, PANEL);
-        let inside = r.shrink(2.0);
-        let bar_h = if inside.height() < 245.0 { 42.0 } else { 52.0 };
-        self.toolbar(ui, inside.with_max_y(inside.top() + bar_h));
-        let header = rect(inside.left(), inside.top() + bar_h, inside.width(), 30.0);
+        let header = inside.with_max_y(inside.top() + 30.);
         fill(&p, header, RAISED);
         hline(&p, header.left(), header.bottom(), header.width(), EDGE);
         let columns = columns(header.shrink2(vec2(10.0, 0.0)), self.power_column());

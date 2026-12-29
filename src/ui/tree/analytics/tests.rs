@@ -150,3 +150,47 @@ fn repeated_commands_share_a_caption_without_combining_launchers_or_reported_wor
     assert!(panel.groups.items.iter().all(|g| g.run.hosts == 1));
     assert!(panel.back() && panel.is_tasks());
 }
+
+#[test]
+fn report_chart_follows_a_low_ranked_task_without_opening_the_dashboard() {
+    let tasks: Vec<Task> = serde_json::from_value(serde_json::Value::Array(
+        (1..=52)
+            .map(|pid| {
+                serde_json::json!({
+                    "name": "python3", "pid": pid, "ppid": 0, "start_ticks": pid,
+                    "cpu_pct": 1, "memory_bytes": 10,
+                    "launcher": {"agent": "Claude", "session": "long"},
+                    "task": format!("job-{pid}")
+                })
+            })
+            .collect(),
+    ))
+    .unwrap();
+    let mut m = Machine::new(Source::Local);
+    m.capacity = Some(4.);
+    m.contributes = true;
+    m.forest = Some(Arc::new(Forest::new(tasks, false)));
+    let mut panel = Panel::tasks();
+    panel.machines.push(m);
+    let ctx = Context::default();
+    let start = std::time::Instant::now();
+    let refresh = |panel: &mut Panel, n| {
+        panel.machines[0].observed = Some(start + std::time::Duration::from_secs(n));
+        panel.machines[0].dirty = true;
+        panel
+            .groups
+            .refresh(&ctx, &mut panel.machines, &panel.filter, None, false, None);
+    };
+    refresh(&mut panel, 0);
+    let data = panel.task_snapshot();
+    assert_eq!(data.jobs.len(), 52);
+    let id = data.jobs.last().unwrap().id;
+    assert_eq!(data.history.samples(id), 0);
+    panel.groups.tasks.report = Some(id);
+    refresh(&mut panel, 1);
+    refresh(&mut panel, 2);
+    let data = panel.task_snapshot();
+    assert!(panel.groups.tasks.open.is_none());
+    assert_eq!(data.history.samples(id), 2);
+    assert_eq!(data.history.samples(id.with(&Source::Local)), 2);
+}

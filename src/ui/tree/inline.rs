@@ -3,27 +3,11 @@
 use super::*;
 use crate::ui::{tabs, tree::rows::headers};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum CardView {
-    Usage,
-    Tasks,
-    Tree,
-    List,
-}
+use super::toolbar::{Tool, menu_item, more, more_button};
 
-impl CardView {
-    fn current(tree: Option<&Panel>) -> Self {
-        match tree {
-            None => Self::List,
-            Some(t) if t.is_usage() => Self::Usage,
-            Some(t) if t.is_tasks() => Self::Tasks,
-            Some(_) => Self::Tree,
-        }
-    }
-
+impl View {
     // Keep every target stationary, including when no tree sampler is active.
     fn header(self, ui: &Ui, r: Rect) -> (Self, bool) {
-        let mut next = self;
         let p = ui.painter();
         let y = r.top() + 14.;
         let (title, icon, hint) = match self {
@@ -47,67 +31,20 @@ impl CardView {
             pixel(if compact { 20. } else { 22. }),
             BRIGHT,
         );
-        field(p, tabs, LINE, INSET);
-        for (i, view, label, hint) in [
-            (
-                0.,
-                Self::Usage,
-                "Usage",
-                "Compare apps and agents by CPU and RAM",
-            ),
-            (1., Self::Tasks, "Tasks", "Compare tasks across machines"),
-        ] {
-            let cell = rect(tabs.left() + i * width, tabs.top(), width, tabs.height());
-            let res = click(ui, cell, ("swarm-view", view));
-            let fg = if view == self {
-                field(p, cell, rgb(0x63528e), rgb(0x272342));
-                VIOLET
-            } else if res.hovered() || res.has_focus() {
-                fill(p, cell.shrink(1.), RAISED);
-                BRIGHT
-            } else {
-                MUTED
-            };
-            center(p, cell.center().x, y, label, sans(13.), fg);
-            if res.on_hover_text(hint).clicked() {
-                next = view;
-            }
-        }
-        let res = click(ui, more, "swarm-more");
-        let popup = Popup::menu(&res).gap(4.).width(164.);
-        let hot = res.hovered() || res.has_focus() || popup.is_open();
-        let fg = if hot {
-            BRIGHT
-        } else if matches!(self, Self::Tree | Self::List) {
+        let mut next = self.tabs(ui, tabs, &VIEWS[2..], false);
+        let tint = if matches!(self, Self::Tree | Self::List) {
             VIOLET
         } else {
             MUTED
         };
-        if hot {
-            field(p, more, EDGE, RAISED);
-        }
-        center(p, more.center().x - 6., y, "More", sans(13.), fg);
-        Glyph::GearDown.paint(p, pos2(more.right() - 8., y), 9., fg);
-        popup.show(|ui| {
+        more_button(ui, more, tint).show(|ui| {
             ui.spacing_mut().item_spacing.y = 2.;
             for (view, name, icon) in [
                 (Self::Tree, "Process trees", Glyph::Tree),
                 (Self::List, "Top processes", Glyph::List),
             ] {
-                let (row, _) = ui.allocate_exact_size(vec2(158., 31.), Sense::hover());
-                let res = click(ui, row, ("process-view", view));
-                let p = ui.painter();
-                if res.hovered() || res.has_focus() {
-                    fill(p, row, EDGE);
-                }
-                icon.paint(p, pos2(row.left() + 15., row.center().y), 16., VIOLET);
-                left(p, row.left() + 30., row.center().y, name, sans(13.), BRIGHT);
-                if view == self {
-                    Glyph::Check.paint(p, pos2(row.right() - 13., row.center().y), 13., MINT);
-                }
-                if res.clicked() {
+                if menu_item(ui, name, icon, self == view, name) {
                     next = view;
-                    ui.close();
                 }
             }
         });
@@ -125,8 +62,10 @@ impl App {
     pub(in crate::ui) fn toggle_tree(&mut self) {
         match self.table.pane {
             Pane::Processes => {
-                if self.local_tree.take().is_none() {
-                    self.local_tree = Some(Panel::default());
+                if View::current(self.local_tree.as_ref()) == View::Tree {
+                    self.local_tree = None;
+                } else {
+                    View::Tree.select(&mut self.local_tree);
                 }
             }
             Pane::Swarm if self.swarm.combined() && !self.table.expanded => {
@@ -139,74 +78,85 @@ impl App {
         }
     }
 
-    pub(in crate::ui) fn inline_tree(&mut self, ui: &mut Ui, area: Rect) {
-        let mut tree = self.local_tree.take().unwrap_or_default();
-        tree.groups.read_board = !self.private && self.capture.is_none();
-        let before = tree.filter.clone();
-        if !tree.frozen && (tree.machines.is_empty() || !ui.input(|i| i.pointer.primary_down())) {
-            tree.observe(vec![self.local_input(ui.ctx())]);
-        }
+    pub(in crate::ui) fn processes(&mut self, ui: &mut Ui, area: Rect) {
         panel(ui.painter(), area, EDGE, PANEL);
         let inner = area.shrink(2.);
         let h = if inner.height() < 245. { 42. } else { 52. };
         let bar = inner.with_max_y(inner.top() + h);
         let y = bar.center().y;
-        let count = tree.machines.first().map_or(0, Machine::count);
-        let unit = if bar.width() < 1120. {
-            ""
-        } else if tree.frozen {
+        let current = self.local_tree.as_ref();
+        let covered = self.dialog == Some(Dialog::Tree);
+        let count = match current {
+            None => self.table.count(),
+            Some(t) if !t.frozen && !covered => self.table.rows.len().to_string(),
+            Some(t) => t
+                .machines
+                .first()
+                .map_or(self.table.rows.len(), Machine::count)
+                .to_string(),
+        };
+        let unit = if current.is_some_and(|t| t.frozen) {
             "frozen"
         } else if self.table.stale {
             "last reading"
+        } else if current.is_none() && self.table.grouped {
+            "groups"
         } else {
             "processes"
         };
-        let (pane, x) = tabs::show(ui, bar, Pane::Processes, &count.to_string(), unit);
-        let full = rect(inner.right() - 47., y - 15., 32., 30.);
-        let list = rect(full.left() - 88., y - 15., 80., 30.);
-        if button(
-            ui,
-            full,
-            "expand-processes",
-            if self.table.expanded {
-                Glyph::Shrink
-            } else {
-                Glyph::Expand
-            },
-            self.table.expanded,
-            "Toggle full process view  [F]",
-        ) {
-            self.table.expanded = !self.table.expanded;
+        let (pane, x) = tabs::show(ui, bar, Pane::Processes, &count, unit);
+        self.table.pane = pane;
+        let full = tabs::expand(ui, bar, &mut self.table.expanded);
+        let menu = rect(full.left() - 70., y - 15., 62., 30.);
+        let width = if bar.width() < 1100. { 244. } else { 292. };
+        let modes = rect(menu.left() - width - 7., y - 15., width, 30.);
+        let search = rect(x + 9., y - 15., modes.left() - x - 19., 30.);
+        let active = View::current(current);
+        let next = active.tabs(ui, modes, &VIEWS, false);
+        let tool = more(ui, menu, current, Some(self.table.grouped));
+        if active != next {
+            next.select(&mut self.local_tree);
+            ui.ctx().request_repaint();
         }
-        let back = swarm::pill(
-            ui,
-            list,
-            "List",
-            Glyph::List,
-            MINT,
-            "Return to the process list  [T]",
-        );
-        tree.toolbar(
-            ui,
-            bar.with_min_x(x + 9.).with_max_x(list.left() - 8.),
-            true,
-        );
-        let header = rect(inner.left(), bar.bottom(), inner.width(), 30.);
-        let header = if tree.filter.tasks {
-            header.with_max_y(header.top())
-        } else {
-            headers(ui, header, &mut tree.filter.order, tree.filter.grouped);
-            header
+        match tool {
+            Some(Tool::Apps) => {
+                if self.local_tree.take().is_none() || !self.table.grouped {
+                    self.table.toggle_grouping();
+                }
+            }
+            Some(tool) => self.local_tree.get_or_insert_default().tool(tool),
+            None => {}
+        }
+
+        let body = inner.with_min_y(bar.bottom());
+        let Some(mut tree) = self.local_tree.take() else {
+            self.table.search_bar(ui, search);
+            if let Some(row) = self.table.show(ui, body, &mut self.icons) {
+                self.dialog = Some(Dialog::Process(row));
+            }
+            return;
         };
+        tree.groups.read_board = !covered && !self.private && self.capture.is_none();
+        let before = tree.filter.clone();
+        if !covered
+            && !tree.frozen
+            && (tree.machines.is_empty() || !ui.input(|i| i.pointer.primary_down()))
+        {
+            tree.observe(vec![self.local_input(ui.ctx())]);
+        }
+        tree.search_bar(ui, search, true);
+        let mut list = body;
+        if !tree.is_tasks() {
+            let header = body.with_max_y(body.top() + 30.);
+            headers(ui, header, &mut tree.filter.order, tree.filter.grouped);
+            list.set_top(header.bottom());
+        }
         if before != tree.filter {
             tree.invalidate();
         }
-        tree.list(ui, inner.with_min_y(header.bottom()), LayoutKind::Local);
+        tree.list(ui, list, LayoutKind::Local);
         self.open_group_detail(&mut tree);
-        self.table.pane = pane;
-        if !back {
-            self.local_tree = Some(tree);
-        }
+        self.local_tree = Some(tree);
     }
 
     pub(in crate::ui) fn swarm_processes(&mut self, ui: &mut Ui, area: Rect) {
@@ -214,19 +164,19 @@ impl App {
         let r = area.shrink2(vec2(14., 9.));
         let y = r.top() + 14.;
         panel(&p, area, EDGE, PANEL);
-        let mode = CardView::current(self.card_tree.as_ref());
+        let mode = View::current(self.card_tree.as_ref());
         let (next, expand) = mode.header(ui, r);
         if mode != next {
             match next {
-                CardView::List => self.card_tree = None,
-                CardView::Tree => match &mut self.card_tree {
+                View::List => self.card_tree = None,
+                View::Tree => match &mut self.card_tree {
                     Some(tree) => tree.set_tasks(false),
                     None => self.card_tree = Some(Panel::top()),
                 },
-                CardView::Usage | CardView::Tasks => {
+                View::Usage | View::Tasks => {
                     let tree = self.card_tree.get_or_insert_with(Panel::tasks);
                     tree.set_tasks(true);
-                    tree.filter.usage = next == CardView::Usage;
+                    tree.filter.usage = next == View::Usage;
                 }
             }
             ui.ctx().request_repaint();
@@ -256,7 +206,8 @@ impl App {
             }
             return;
         };
-        tree.groups.read_board = !self.private && self.capture.is_none();
+        let covered = self.dialog == Some(Dialog::Tree);
+        tree.groups.read_board = !covered && !self.private && self.capture.is_none();
         tree.groups.all_hosts = true;
         tree.groups.usage.expected_hosts = Some(self.swarm.coverage().1);
         let before = tree.filter.clone();
@@ -289,19 +240,21 @@ impl App {
             .on_hover_text("Each branch includes all its children as a share of total Swarm CPU capacity. ~ indicates partial coverage.");
         }
         let (totals, ranked) = self.swarm.tree_ranking();
-        if tree.machines.is_empty() || !ui.input(|i| i.pointer.primary_down()) {
+        if !covered && (tree.machines.is_empty() || !ui.input(|i| i.pointer.primary_down())) {
             let mut inputs = vec![self.local_input(ui.ctx())];
             self.swarm.tree_inputs(&mut inputs);
             tree.observe(inputs);
-            for (host, m) in tree.machines.iter_mut().enumerate() {
-                let mut leaders = ranked.iter().filter(|r| r.host == host).map(|r| &r.process);
-                if !leaders
-                    .clone()
-                    .map(|p| (p.pid, &p.name))
-                    .eq(m.leaders.iter().map(|(id, s)| (*id, s)))
-                {
-                    m.leaders = leaders.by_ref().map(|p| (p.pid, p.name.clone())).collect();
-                    m.dirty = true;
+            if tree.filter.top {
+                for (host, m) in tree.machines.iter_mut().enumerate() {
+                    let mut leaders = ranked.iter().filter(|r| r.host == host).map(|r| &r.process);
+                    if !leaders
+                        .clone()
+                        .map(|p| (p.pid, &p.name))
+                        .eq(m.leaders.iter().map(|(id, s)| (*id, s)))
+                    {
+                        m.leaders = leaders.by_ref().map(|p| (p.pid, p.name.clone())).collect();
+                        m.dirty = true;
+                    }
                 }
             }
         }
@@ -324,6 +277,17 @@ impl App {
         self.card_tree = Some(tree);
     }
 
+    pub(in crate::ui) fn close_tree(&mut self) {
+        // The covered panel skipped these samples. Bring the history back
+        // without inheriting the detail sheet's selection or scroll position.
+        if let Some(sheet) = self.tree.take()
+            && let Some(panel) = self.local_tree.as_mut().or(self.card_tree.as_mut())
+            && !panel.frozen
+        {
+            panel.groups.resume(sheet.groups);
+        }
+    }
+
     // Small local panes and the Swarm card open the same detail window.
     fn open_group_detail(&mut self, tree: &mut Panel) {
         let usage = std::mem::take(&mut tree.groups.usage.inspect);
@@ -339,6 +303,8 @@ impl App {
         expanded.filter.order = tree.filter.order;
         if usage {
             tree.groups.usage.back();
+        } else {
+            tree.groups.tasks.close_detail();
         }
         if tree.frozen {
             expanded.frozen = true;

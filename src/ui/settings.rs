@@ -8,22 +8,10 @@ use eframe::egui::Context;
 
 impl App {
     pub(super) fn set_dashboard(&mut self, combined: bool) {
-        // Keep the chosen level of detail when changing scope. Rebuild from
-        // that scope's own live observations; never carry a selected host.
-        if combined
-            && self
-                .local_tree
-                .as_ref()
-                .is_some_and(super::tree::Panel::is_usage)
-        {
-            self.card_tree = Some(super::tree::Panel::usage());
-        } else if !combined
-            && self
-                .card_tree
-                .as_ref()
-                .is_some_and(super::tree::Panel::is_usage)
-        {
-            self.local_tree = Some(super::tree::Panel::usage());
+        if combined && let Some(panel) = &self.local_tree {
+            self.card_tree = Some(panel.for_scope(true));
+        } else if !combined && let Some(panel) = &self.card_tree {
+            self.local_tree = Some(panel.for_scope(false));
         }
         if combined {
             self.swarm.enter_combined(self.table.pane);

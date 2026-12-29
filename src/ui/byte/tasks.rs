@@ -360,8 +360,6 @@ impl Byte {
     }
 
     pub(super) fn task_details(&mut self, ui: &mut Ui, p: &Painter, r: Rect, tight: bool) {
-        let height = if tight { 24. } else { 29. };
-        self.task_prompts(ui, p, r.with_max_y(r.top() + height));
         let footer = r.with_min_y(r.bottom() - 30.);
         let report = footer.with_min_x(footer.right() - 111.);
         self.tasks.report = crate::ui::swarm::pill(
@@ -389,9 +387,7 @@ impl Byte {
             mono(12.),
             if n < expected { GOLD } else { MUTED },
         );
-        let header = r
-            .with_min_y(r.top() + height + 5.)
-            .with_max_y(r.top() + height + 37.);
+        let header = r.with_max_y(r.top() + 32.);
         left(
             p,
             header.left(),

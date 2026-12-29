@@ -33,6 +33,7 @@ pub(super) struct Group {
 pub(super) struct Groups {
     pub read_board: bool,
     pub all_hosts: bool,
+    from_dashboard: bool,
     reader: Reader<Vec<TreeJob>>,
     jobs: Vec<TreeJob>,
     // Pin each declaration to the first matching process birth. In
@@ -53,12 +54,31 @@ impl Groups {
         // Opening the sheet must keep both sides of the handoff visible
         // while the first board read is in flight. Keep the birth pins too.
         Self {
+            from_dashboard: true,
             jobs: self.jobs.clone(),
             bound: self.bound.clone(),
             tasks: self.tasks.expanded(),
             usage: self.usage.expanded(),
             ..Default::default()
         }
+    }
+
+    pub fn resume(&mut self, sheet: Self) {
+        if !sheet.from_dashboard || self.all_hosts != sheet.all_hosts {
+            return;
+        }
+        // Keep the claims and process births observed while the sheet
+        // owned the sampler. A later process can reuse the same PID.
+        if self.bound != sheet.bound || self.jobs != sheet.jobs {
+            self.hosts.clear();
+        }
+        if sheet.reader.ready() {
+            self.reader = sheet.reader;
+            self.jobs = sheet.jobs;
+        }
+        self.bound = sheet.bound;
+        self.tasks.resume_history(sheet.tasks);
+        self.usage.history = sheet.usage.history;
     }
 
     pub fn closed(&self, i: usize) -> bool {
@@ -90,16 +110,27 @@ impl Groups {
         if !self.read_board {
             return false;
         }
+        let failed = self.failed();
         self.reader
             .poll(ctx, Duration::from_secs(3), jobs::tree_jobs);
+        let availability_changed = self.failed() != failed;
         let Some(result) = self.reader.latest() else {
             return false;
         };
-        let jobs = result.as_deref().unwrap_or_default();
-        if jobs == self.jobs {
-            return false;
+        let Ok(jobs) = result else {
+            // An unreadable board withdraws its claims, not the recorded
+            // process births. A retry must never adopt a recycled PID.
+            let changed = availability_changed || !self.jobs.is_empty();
+            self.jobs.clear();
+            return changed;
+        };
+        if jobs.is_empty() {
+            self.bound.clear();
         }
-        self.jobs = jobs.to_vec();
+        if *jobs == self.jobs {
+            return availability_changed;
+        }
+        self.jobs.clone_from(jobs);
         self.bound
             .retain(|id, _| jobs.iter().any(|job| &job.id == id));
         true
@@ -160,21 +191,26 @@ impl Groups {
         board: Option<&Totals>,
     ) {
         let changed = !frozen && self.poll(ctx);
-        let hosts = machines
-            .iter()
-            .enumerate()
-            .map(|(i, m)| {
-                let factor = match board {
-                    Some(totals) if !filter.tasks => totals.share(i, 1.),
-                    _ => m.capacity.map(|c| c / 100.),
-                };
-                (m.id.clone(), factor, m.contributes)
-            })
-            .collect::<Vec<_>>();
-        if !changed && !machines.iter().any(|m| m.dirty) && self.hosts == hosts {
+        let hosts = machines.iter().enumerate().map(|(i, m)| {
+            let factor = match board {
+                Some(totals) if !filter.tasks => totals.share(i, 1.),
+                _ => m.capacity.map(|c| c / 100.),
+            };
+            (&m.id, factor, m.contributes)
+        });
+        if !changed
+            && !machines.iter().any(|m| m.dirty)
+            && self.hosts.len() == hosts.len()
+            && hosts
+                .clone()
+                .zip(&self.hosts)
+                .all(|((id, c, live), old)| id == &old.0 && c == old.1 && live == old.2)
+        {
             return;
         }
-        self.hosts = hosts;
+        self.hosts.clear();
+        self.hosts
+            .extend(hosts.map(|(id, c, live)| (id.clone(), c, live)));
         let mut groups = BTreeMap::<Id, Branches>::new();
         let mut missing = Vec::new();
         let needle = filter.query.trim().to_lowercase();
@@ -494,6 +530,66 @@ mod tests {
             data: Data::Remote(Some(Arc::new(Forest::new(tasks, false)))),
         });
         m
+    }
+
+    #[test]
+    fn a_failed_board_read_cannot_rebind_a_reused_pid() {
+        let ctx = Context::default();
+        let mut groups = Groups {
+            read_board: true,
+            reader: Reader::fixture(vec![job(1)]),
+            ..Default::default()
+        };
+        let links = |groups: &mut Groups, start| {
+            let m = machine(1, start);
+            groups.bindings(&m, m.forest.as_deref().unwrap()).len()
+        };
+        assert!(groups.poll(&ctx));
+        assert_eq!(links(&mut groups, 30), 1);
+        for _ in 0..2 {
+            let (tx, rx) = std::sync::mpsc::channel();
+            tx.send(Err("temporarily unavailable")).unwrap();
+            groups.reader = Reader::pending(rx);
+            assert!(groups.poll(&ctx));
+            assert_eq!(links(&mut groups, 30), 0);
+            groups.reader = Reader::fixture(vec![job(1)]);
+            assert!(groups.poll(&ctx));
+            assert_eq!(links(&mut groups, 35), 0);
+            assert_eq!(links(&mut groups, 30), 1);
+        }
+        groups.reader = Reader::fixture(vec![]);
+        assert!(groups.poll(&ctx));
+        assert!(groups.bound.is_empty());
+    }
+
+    #[test]
+    fn a_new_lease_while_expanded_cannot_attach_to_a_recycled_pid_on_return() {
+        let ctx = Context::default();
+        let mut dashboard = Groups::default();
+        let mut sheet = dashboard.expanded();
+        sheet.read_board = true;
+        sheet.reader = Reader::fixture(vec![job(1)]);
+        assert!(sheet.poll(&ctx));
+        let original = machine(1, 30);
+        assert_eq!(
+            sheet
+                .bindings(&original, original.forest.as_deref().unwrap())
+                .len(),
+            1
+        );
+        dashboard.resume(sheet);
+        let reused = machine(1, 35);
+        assert!(
+            dashboard
+                .bindings(&reused, reused.forest.as_deref().unwrap())
+                .is_empty()
+        );
+        assert_eq!(
+            dashboard
+                .bindings(&original, original.forest.as_deref().unwrap())
+                .len(),
+            1
+        );
     }
 
     #[test]

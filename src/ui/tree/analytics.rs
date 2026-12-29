@@ -30,6 +30,7 @@ struct TaskRow {
 pub(super) struct View {
     snapshot: std::sync::OnceLock<Arc<brief::Snapshot>>,
     history: trend::History,
+    pub(super) report: Option<Id>,
     rows: Vec<TaskRow>,
     open: Option<Key>,
     chart_host: Option<Source>,
@@ -108,6 +109,17 @@ impl View {
             unreported: self.unreported.clone(),
             ..Default::default()
         }
+    }
+
+    pub(super) fn resume_history(&mut self, sheet: Self) {
+        self.history = sheet.history;
+        self.snapshot.take();
+    }
+
+    pub fn close_detail(&mut self) {
+        self.open = None;
+        self.chart_host = None;
+        self.reveal = false;
     }
 
     fn count(&self) -> usize {
@@ -330,15 +342,26 @@ impl View {
         }
         self.history.record(machines, |frame| {
             let open = self.rows.iter().find(|r| self.open.as_ref() == Some(&r.id));
-            // Reserve room for whole tasks before recording host breakdowns.
-            for row in open.into_iter().chain(self.rows.iter().take(48)) {
+            // A machine or RAM sort in Reports can surface a task far down
+            // the dashboard. Keep its trace within the same bounded history.
+            let report = self
+                .report
+                .and_then(|id| self.rows.iter().find(|r| r.chart_key() == id));
+            let tracked = report
+                .into_iter()
+                .chain(open)
+                .chain(self.rows.iter().take(48));
+            for row in tracked.clone() {
                 frame.add(row.chart_key(), row.cost.totals, row.partial);
             }
-            for row in open.into_iter().chain(self.rows.iter().take(48)) {
+            for row in tracked {
                 let key = row.chart_key();
                 for (i, (&host, &t)) in row.cost.hosts.iter().enumerate() {
                     let m = &machines[host];
-                    if i >= 16 && self.chart_host.as_ref() != Some(&m.id) {
+                    if i >= 16
+                        && self.report != Some(key)
+                        && self.chart_host.as_ref() != Some(&m.id)
+                    {
                         continue;
                     }
                     frame.add(

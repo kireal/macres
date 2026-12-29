@@ -410,6 +410,9 @@ impl App {
         }) {
             return;
         }
+        if Popup::is_any_open(ctx) {
+            return;
+        }
         let key = |k| ctx.input_mut(|i| i.consume_key(Modifiers::NONE, k));
         let search = || {
             let hit = key(Key::Slash)
@@ -478,14 +481,15 @@ impl App {
             self.toggle_tree();
             return;
         }
-        if self.table.pane == Pane::Processes && key(Key::W) {
+        if self.table.pane == Pane::Processes && self.local_tree.is_none() && key(Key::W) {
             self.table.cycle_power();
         }
         for (k, reverse) in [(Key::S, false), (Key::R, true)] {
             if key(k) {
                 match self.table.pane {
                     Pane::Containers => self.containers.cycle_sort(reverse),
-                    Pane::Processes => self.table.cycle_sort(reverse),
+                    Pane::Processes if self.local_tree.is_none() => self.table.cycle_sort(reverse),
+                    Pane::Processes => (),
                     Pane::Swarm => self.swarm.cycle_sort(reverse),
                 }
             }
@@ -526,8 +530,7 @@ impl App {
                 self.dialog = Some(Dialog::Process(id));
             }
         }
-        // Let the open menu handle Escape before the panel behind it.
-        if !Popup::is_any_open(ctx) && key(Key::Escape) {
+        if key(Key::Escape) {
             let active = match self.table.pane {
                 Pane::Swarm => self.card_tree.as_mut(),
                 Pane::Processes => self.local_tree.as_mut(),
@@ -618,8 +621,10 @@ impl App {
             && self.table.pane == Pane::Swarm
             && self.capture.is_none()
             && ctx.input(|i| i.viewport().visible() != Some(false));
+        // An expanded aggregate excludes nested guests just like its card.
+        let aggregate = card || self.tree.as_ref().is_some_and(tree::Panel::is_tasks);
         self.swarm
-            .sync_trees(reading_trees, card, self.tree.as_ref());
+            .sync_trees(reading_trees, aggregate, self.tree.as_ref());
         let inspecting = match self.dialog {
             Some(Dialog::Mac(index)) if visible => Some(index),
             _ => None,
@@ -986,7 +991,13 @@ impl App {
                 let keybox = rect(x, y - 10.0, if key.len() > 1 { 49.0 } else { 21.0 }, 20.0);
                 field(p, keybox, EDGE, RAISED);
                 center(p, keybox.center().x, y, key, mono(11.5), INK);
-                let end = left(p, keybox.right() + 6.0, y, label, sans(12.5), MUTED).right();
+                left(p, keybox.right() + 6., y, label, sans(12.5), MUTED);
+                let end = keybox.right()
+                    + match key {
+                        "Space" => 57.,
+                        "/" => 39.,
+                        _ => 51.,
+                    };
                 if click(ui, rect(x, y - 13.0, end - x, 26.0), ("shortcut", key)).clicked() {
                     match key {
                         "Space" => self.toggle_pause(),
@@ -1300,18 +1311,7 @@ impl eframe::App for App {
                     self.container_feed.loading(),
                 )
             }
-            Pane::Processes if self.local_tree.is_some() => self.inline_tree(ui, body),
-            Pane::Processes => {
-                if let Some(row) = self.table.show(ui, body, &mut self.icons) {
-                    self.dialog = Some(Dialog::Process(row));
-                }
-                if std::mem::take(&mut self.table.open_usage) {
-                    self.local_tree = Some(tree::Panel::usage());
-                }
-                if std::mem::take(&mut self.table.open_tree) {
-                    self.toggle_tree();
-                }
-            }
+            Pane::Processes => self.processes(ui, body),
             Pane::Swarm => {
                 let (color, status) = self.status(&ctx);
                 let local = (status, color);
@@ -1320,10 +1320,9 @@ impl eframe::App for App {
                     .show(ui, body, &mut self.table.expanded, local, &self.history)
                 {
                     swarm::Action::Pane(pane) => {
-                        if pane == Pane::Processes
-                            && self.card_tree.as_ref().is_some_and(tree::Panel::is_usage)
-                        {
-                            self.local_tree = Some(tree::Panel::usage());
+                        if pane == Pane::Processes {
+                            self.local_tree =
+                                self.card_tree.as_ref().map(|panel| panel.for_scope(false));
                         }
                         self.table.pane = pane;
                     }
@@ -1356,6 +1355,7 @@ impl eframe::App for App {
         if self.dialog != Some(Dialog::Report) {
             self.report.dismiss();
         }
+        self.track_report_task(self.report.tracked_task());
         if self.dialog != Some(Dialog::Fleets) {
             self.fleets = None;
         }
@@ -1366,7 +1366,7 @@ impl eframe::App for App {
             self.card_tree = None;
         }
         if self.dialog != Some(Dialog::Tree) {
-            self.tree = None;
+            self.close_tree();
         }
         if self.dialog != Some(Dialog::Agents) {
             self.agents = None;

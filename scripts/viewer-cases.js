@@ -39,6 +39,33 @@
 
   check(innerWidth === window.expectedWidth, "unexpected viewport");
   show(data(host(7, 21, "Zeta"), host(9, 39, "alpha")));
+  const ranked=find("#ranking button");
+  const peer=find('#rows button[data-host="1"]');
+  const changed=data(host(8,23,"alpha"), host(7,21,"Zeta"));
+  changed.swarm.tasks[0].host=2;
+  show(changed);
+  check(!peer.isConnected || peer.dataset.host==="2", "same host after reorder");
+  changed.swarm.tasks[0].host=1;
+  show(changed);
+  check(!ranked.isConnected, "changed rank releases a pressed row");
+  ranked.click();
+  check(find("#back").hidden, "removed rank cannot open a replacement host");
+  const replacement=find('#rows button[data-host="1"]');
+  show(data(host(6,23,"alpha"),host(7,21,"Zeta")));
+  check(!replacement.isConnected, "same name and slot with a different identity");
+  replacement.click();
+  check(find("#back").hidden, "removed host cannot open a replacement host");
+  const promptTop=find("#prompts").getBoundingClientRect().top;
+  const tabsTop=find("#tabs").getBoundingClientRect().top;
+  const long=data(host(7,21,"Zeta"),host(9,39,"alpha"));
+  long.swarm.tasks[0].name="Long task ".repeat(24);
+  show(long);
+  click('[data-answer="apps"]');
+  check(find("#speech").textContent.includes("Long task"),"long reply");
+  check(find("#prompts").getBoundingClientRect().top===promptTop &&
+    find("#tabs").getBoundingClientRect().top===tabsTop, "long replies preserve action targets");
+  click('[data-answer="recap"]');
+  show(data(host(7, 21, "Zeta"), host(9, 39, "alpha")));
   const order = [...document.querySelectorAll("#rows button")].map(b=>b.dataset.host);
   check(order.join() === "0,2,1", "sort by name with This Mac first");
   click('#rows button[data-host="2"]');

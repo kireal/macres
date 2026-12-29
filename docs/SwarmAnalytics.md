@@ -29,7 +29,7 @@ In this example, Claude’s **Load training data** uses **16.93 CPU cores** and 
 
 The **Python job** row combines ten similar commands under Claude on the Build Mac. Their combined cost is 6.12 cores. These inferred groups can include independent commands. Reported sessions stay separate.
 
-- Click **CPU cores** or **RAM** to rank tasks. Long lists show the top five and combine the rest under **Other**. Click **Show all** to see them.
+- Click **CPU cores** or **RAM** to rank tasks. Sorting keeps the selected task and its graph open. Long lists show the top five and combine the rest under **Other**. Click **Show all** to see them.
 - Choose **Freeze** to hold the same readings while switching between machines. **Resume** returns to live readings.
 - **Copy text** includes the local timestamp and every task in the selected scope, including collapsed rows. The combined report includes each machine’s share. Exports include task, agent and session labels and omit process IDs and command lines.
 

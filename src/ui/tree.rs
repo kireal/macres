@@ -6,6 +6,8 @@ mod draw;
 mod groups;
 mod inline;
 mod rows;
+mod toolbar;
+pub(super) use toolbar::{VIEWS, View};
 pub(super) mod trend;
 mod usage;
 use super::{Dialog, swarm};
@@ -113,6 +115,7 @@ pub(super) struct Panel {
     offset: f32,
     restore: Option<f32>,
     previous: Option<Previous>,
+    saved_tree: Option<Previous>,
     focus_search: bool,
 }
 
@@ -221,6 +224,20 @@ impl Machine {
 }
 
 impl Panel {
+    // Carry only the selected view across the scope switch. Hosts, search
+    // filters and chart history belong to the original set of machines.
+    pub(super) fn for_scope(&self, swarm: bool) -> Self {
+        if self.is_usage() {
+            Self::usage()
+        } else if self.is_tasks() {
+            Self::tasks()
+        } else if swarm {
+            Self::top()
+        } else {
+            Self::default()
+        }
+    }
+
     pub(super) fn usage() -> Self {
         let mut panel = Self::tasks();
         panel.filter.usage = true;
@@ -384,6 +401,19 @@ impl Panel {
     }
 
     fn observe(&mut self, inputs: Vec<Input<'_>>) {
+        // A stable host list is the common case. Reuse its storage and
+        // avoid re-matching each machine on every egui repaint.
+        if self
+            .machines
+            .iter()
+            .map(|m| &m.id)
+            .eq(inputs.iter().map(|i| &i.id))
+        {
+            for (machine, input) in self.machines.iter_mut().zip(inputs) {
+                machine.update(input);
+            }
+            return;
+        }
         let mut previous = std::mem::take(&mut self.machines);
         self.reset_scroll |= previous.is_empty();
         self.machines = inputs

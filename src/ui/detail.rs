@@ -569,7 +569,7 @@ impl App {
             );
             if action(
                 ui,
-                rect(r.right() - 246., bottom - 15., 102., 30.),
+                rect(r.right() - 161., bottom - 15., 161., 30.),
                 "Cancel",
                 Glyph::Close,
             ) {
@@ -577,7 +577,7 @@ impl App {
             }
             if action(
                 ui,
-                rect(r.right() - 134., bottom - 15., 134., 30.),
+                rect(r.right() - 305., bottom - 15., 134., 30.),
                 "Delete all",
                 Glyph::Check,
             ) {

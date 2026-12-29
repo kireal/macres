@@ -71,6 +71,16 @@ fn filters_sort_and_selection_stay_inside_the_private_sheet() {
         click_label(&ctx, &mut app, size, "Stale 1");
         let frame = render(&ctx, &mut app, size, vec![]);
         assert!(has(&frame, "i-beta") && !has(&frame, "i-alpha"));
+        let pos =
+            |out: &FullOutput, s: &str| labels(out).find(|(t, _)| *t == s).unwrap().1.center();
+        let mut fresh = samples();
+        fresh.get_mut("spot").unwrap().workers[1].observed_ms = None;
+        app.fleets.as_mut().unwrap().reader = Reader::fixture(fresh);
+        let empty = render(&ctx, &mut app, size, vec![]);
+        assert!(has(&empty, "No workers match this filter."));
+        assert_eq!(pos(&frame, "Age"), pos(&empty, "Age"));
+        assert_eq!(pos(&frame, "Stale 1"), pos(&empty, "Stale 0"));
+        app.fleets.as_mut().unwrap().reader = Reader::fixture(samples());
         click_label(&ctx, &mut app, size, "Running 2");
         click_label(&ctx, &mut app, size, "Age");
         let frame = render(&ctx, &mut app, size, vec![]);
@@ -190,9 +200,9 @@ fn launcher_sheet_keeps_host_identity_and_redacts_process_and_session_fields() {
         assert!(labels(&frame).any(|(s, _)| s == label), "missing {label}");
     }
     assert!(!app.can_mirror());
-    click_label(&ctx, &mut app, size, "Back to fleet");
+    click_label(&ctx, &mut app, size, "Workers");
     assert!(app.fleets.as_ref().unwrap().trees.is_none());
-    click_label(&ctx, &mut app, size, "Process trees");
+    click_label(&ctx, &mut app, size, "Tree");
     assert!(app.fleets.as_ref().unwrap().trees.is_some());
 }
 
@@ -226,7 +236,29 @@ fn task_headers_reorder_live_work_without_closing_the_machine_breakdown() {
         reader: Reader::fixture(data),
         ..Panel::tasks()
     });
+    let positions = |app: &mut crate::ui::App| {
+        let out = render(&ctx, app, size, vec![]);
+        [
+            "Task",
+            "CPU cores",
+            "RAM",
+            "Workers",
+            "Usage",
+            "Tasks",
+            "More",
+        ]
+        .map(|s| {
+            labels(&out)
+                .filter(|(t, _)| *t == s)
+                .last()
+                .unwrap_or_else(|| panic!("missing {s}"))
+                .1
+        })
+    };
+    render(&ctx, &mut app, size, vec![]);
+    let fixed = positions(&mut app);
     click_label(&ctx, &mut app, size, "Validate");
+    assert_eq!(positions(&mut app), fixed);
     for (column, order) in [
         ("RAM", ["Load", "Compile", "Validate"]),
         ("Task", ["Compile", "Load", "Validate"]),
@@ -239,7 +271,8 @@ fn task_headers_reorder_live_work_without_closing_the_machine_breakdown() {
             pos(order[0]) < pos(order[1]) && pos(order[1]) < pos(order[2]),
             "{column}"
         );
-        assert!(labels(&out).any(|(s, _)| s == "Tree"));
+        assert!(labels(&out).any(|(s, _)| s == "Run tree"));
+        assert_eq!(positions(&mut app), fixed);
     }
 }
 
@@ -284,6 +317,7 @@ fn compare_runs_then_follow_a_gpu_task_and_return_to_the_same_search() {
     let has = |f: &FullOutput, expected: &str| labels(f).any(|(s, _)| s == expected);
     let run = "Claude  ·  run-47";
     let unlinked = "claude  ·  Shard C  ·  PID 20";
+    click_label(&ctx, &mut app, size, "More");
     click_label(&ctx, &mut app, size, "Collapse all");
     let out = render(&ctx, &mut app, size, vec![]);
     let pos = |text: &str| labels(&out).find(|(s, _)| *s == text).unwrap().1.top();
@@ -292,6 +326,7 @@ fn compare_runs_then_follow_a_gpu_task_and_return_to_the_same_search() {
     click_label(&ctx, &mut app, size, run);
     let out = render(&ctx, &mut app, size, vec![]);
     assert!(has(&out, "python3"));
+    click_label(&ctx, &mut app, size, "More");
     click_label(&ctx, &mut app, size, "Collapse all");
     render(&ctx, &mut app, size, vec![key(Key::Slash)]);
     let out = render(&ctx, &mut app, size, vec![Event::Text("Data load".into())]);
@@ -301,8 +336,8 @@ fn compare_runs_then_follow_a_gpu_task_and_return_to_the_same_search() {
     assert!(!has(&out, unlinked));
     click_label(&ctx, &mut app, size, "python3");
     let out = render(&ctx, &mut app, size, vec![]);
-    let back = "Back to groups  ·  PID 44";
-    assert!(has(&out, back) && has(&out, run));
+    let back = "Back";
+    assert!(has(&out, back) && has(&out, "PID 44") && has(&out, run));
     for name in [
         "Coordinator",
         "GPU worker",

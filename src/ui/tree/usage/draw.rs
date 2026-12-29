@@ -86,7 +86,7 @@ impl View {
     pub fn show(&mut self, ui: &mut Ui, area: Rect, card: bool, machines: &[Machine], reset: bool) {
         let p = ui.painter().clone();
         let multiple = machines.len() > 1;
-        let selected = self
+        let mut selected = self
             .open
             .as_ref()
             .and_then(|id| self.rows.iter().position(|r| &r.id == id));
@@ -95,6 +95,7 @@ impl View {
             self.activity = None;
             self.details_expanded = false;
         }
+        let compact = area.height() < 216.;
         let mut area = area;
         if !card && let Some(i) = selected {
             let row = &self.rows[i];
@@ -140,10 +141,21 @@ impl View {
         if !card {
             fill(&p, header, INSET);
         }
+        // Keep the sort buttons usable in a breakdown. Back gets its own
+        // target in the spare part of the name column.
+        let mut first = cols[0].with_max_x((cols[0].left() + 95.).min(cols[0].right()));
         if back {
             let button = cols[0]
-                .with_max_x(cols[0].left() + 58.)
+                .with_min_x(cols[0].right() - 58.)
                 .shrink2(vec2(0., 2.));
+            first.set_right(first.right().min(button.left() - 6.));
+            if button.left() - first.right() > 95. {
+                let caption = header
+                    .with_min_x(first.right() + 8.)
+                    .with_max_x(button.left() - 8.);
+                let name = selected.map_or("All groups", |i| self.rows[i].title.as_str());
+                fit(&p, caption, name, sans(13.), BRIGHT, false);
+            }
             if swarm::pill(
                 ui,
                 button,
@@ -153,17 +165,8 @@ impl View {
                 "Return to usage  [Esc]",
             ) {
                 self.back();
-                return;
+                ui.ctx().request_repaint();
             }
-            let title = if detail { "Activity" } else { "All groups" };
-            fit(
-                &p,
-                cols[0].with_min_x(button.right() + 10.),
-                title,
-                sans(14.),
-                BRIGHT,
-                false,
-            );
         }
         if cols[1].width() > 0. {
             fit(
@@ -195,10 +198,8 @@ impl View {
                 "Sort by summed process memory. Shared pages can count more than once.",
             ),
         ] {
-            if i == 0 && back {
-                continue;
-            }
-            let res = click(ui, cols[i], ("usage-order", i));
+            let mut cell = if i == 0 { first } else { cols[i] };
+            let res = click(ui, cell, ("usage-order", i));
             let active = self.sort == order;
             let color = if active {
                 MINT
@@ -207,7 +208,6 @@ impl View {
             } else {
                 MUTED
             };
-            let mut cell = cols[i];
             if active {
                 let x = if i == 0 {
                     cell.left() + if card { 67. } else { 76. }
@@ -234,8 +234,12 @@ impl View {
             if res.on_hover_text(hint).clicked() {
                 self.sort = order;
                 self.sort_rows();
+                selected = self
+                    .open
+                    .as_ref()
+                    .and_then(|id| self.rows.iter().position(|r| &r.id == id));
                 self.reset = true;
-                return;
+                ui.ctx().request_repaint();
             }
         }
         let mut body = area.with_min_y(header.bottom());
@@ -452,7 +456,7 @@ impl View {
                             self.all = true;
                         }
                         self.reset = true;
-                        self.inspect = card || (line.owner.is_some() && area.height() < 216.);
+                        self.inspect = card || (line.owner.is_some() && compact);
                     }
                     res
                 };

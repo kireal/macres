@@ -156,6 +156,19 @@ impl Panel {
 }
 
 impl App {
+    pub(in crate::ui) fn track_report_task(&mut self, task: Option<Id>) {
+        for panel in [
+            &mut self.local_tree,
+            &mut self.card_tree,
+            &mut self.task_feed,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            panel.groups.tasks.report = task;
+        }
+    }
+
     // Prefer the visible, unfiltered table. Otherwise use an on-demand task
     // view backed by the same watches, without changing the user's filters.
     pub(in crate::ui) fn task_snapshot(&mut self, ctx: &Context, swarm: bool) -> Arc<Snapshot> {

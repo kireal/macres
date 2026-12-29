@@ -421,30 +421,7 @@ impl Byte {
         let width = (r.width() + 5.) / 3.;
         let cell = |i: usize, y| rect(r.left() + i as f32 * width, y, width - 5., h);
         let mut y = r.top();
-        if self.tasks.context || self.wants_tasks() {
-            self.task_prompts(ui, p, rect(r.left(), y, r.width(), h));
-        } else {
-            for (i, (label, q)) in [
-                ("Recap", Question::Recap),
-                ("Changes", Question::Change),
-                ("Hosts", Question::Coverage),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                if prompt(
-                    ui,
-                    p,
-                    cell(i, y),
-                    label,
-                    self.talk == Conversation::Swarm(q),
-                ) {
-                    self.speak(Conversation::Swarm(q));
-                }
-            }
-        }
         if self.archive_enabled {
-            y += h + 5.;
             for (i, label) in SHORTCUTS.into_iter().enumerate() {
                 let selected = self.talk == Conversation::Swarm(Question::History)
                     && self.swarm.as_ref().unwrap().lookup.shortcut == Some(label);
@@ -454,17 +431,13 @@ impl Byte {
                     ui.ctx().request_repaint();
                 }
             }
+            y += h + 5.;
         }
         let state = self.swarm.as_ref().unwrap();
         let s = &state.snapshot;
         let n = s.totals.coverage.active.count_ones();
         let partial = n < s.expected as u32;
-        let header = rect(
-            r.left(),
-            y + h + 5.,
-            r.width(),
-            if tight { 31. } else { 44. },
-        );
+        let header = rect(r.left(), y, r.width(), if tight { 31. } else { 44. });
         let title = if paused { "AT PAUSE" } else { "LIVE READINGS" };
         left(p, r.left(), header.center().y, title, pixel(20.), BRIGHT);
         let unit = if s.expected == 1 { "host" } else { "hosts" };

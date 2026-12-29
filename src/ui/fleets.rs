@@ -4,7 +4,7 @@ mod table;
 #[cfg(test)]
 mod tests;
 
-use super::{detail::action, format as fmt, glyph::Glyph, reader::Reader, style::*, tree};
+use super::{format as fmt, glyph::Glyph, reader::Reader, style::*, tree};
 use crate::swarm::fleets::{self, Fleets, Snapshot, State, Summary};
 use eframe::egui::*;
 use std::time::Duration;
@@ -110,34 +110,32 @@ impl Panel {
                 self.trees = Some(tree::Panel::default());
             }
         }
-        let switch = rect(r.right() - 303., y - 14., 145., 28.);
+        let modes = rect(r.right() - 450., y - 15., 292., 30.);
+        if !fleets.is_empty() {
+            let current = tree::View::current(self.trees.as_ref());
+            let next = current.tabs(ui, modes, &tree::VIEWS, true);
+            if next != current {
+                next.select(&mut self.trees);
+                ui.ctx().request_repaint();
+            }
+        }
+        let caption = rect(
+            r.left() + 138.,
+            y - 13.,
+            modes.left() - r.left() - 150.,
+            26.,
+        );
         if let Some(fleet) = fleets.get(&self.selected)
             && let Some(panel) = &mut self.trees
         {
             fit(
                 p,
-                rect(
-                    r.left() + 138.,
-                    y - 13.,
-                    switch.left() - r.left() - 150.,
-                    26.,
-                ),
-                &format!(
-                    "{}  ·  {}  ·  Private",
-                    if panel.is_usage() {
-                        "Usage"
-                    } else if panel.is_tasks() {
-                        "Tasks"
-                    } else {
-                        "Process trees"
-                    },
-                    self.selected
-                ),
+                caption,
+                &format!("{}  ·  Private", self.selected),
                 sans(14.),
                 INK,
                 false,
             );
-            let back = action(ui, switch, "Back to fleet", Glyph::List);
             let inputs = fleet
                 .workers
                 .iter()
@@ -164,22 +162,19 @@ impl Panel {
                 })
                 .collect();
             panel.show(ui, r, inputs, true);
-            if back {
-                self.trees = None;
-            }
             return false;
         }
-        left(
+        fit(
             p,
-            r.left() + 138.,
-            y,
-            if r.width() < 810. {
+            caption,
+            if caption.width() < 234. {
                 "Private"
             } else {
                 "Agent reports  ·  Private to this Mac"
             },
             sans(13.),
             MUTED,
+            false,
         );
         if selector(ui, side, fleets, now, &mut self.selected) {
             return true;
@@ -188,17 +183,6 @@ impl Panel {
             self.table = table::Table::default();
         }
         if let Some(fleet) = fleets.get(&self.selected) {
-            let tasks = rect(switch.left() - 105., switch.top(), 96., switch.height());
-            let usage = tasks.translate(vec2(-105., 0.));
-            if action(ui, usage, "Usage", Glyph::App) {
-                self.trees = Some(tree::Panel::usage());
-            }
-            if action(ui, tasks, "Tasks", Glyph::Group) {
-                self.trees = Some(tree::Panel::tasks());
-            }
-            if action(ui, switch, "Process trees", Glyph::Tree) {
-                self.trees = Some(tree::Panel::default());
-            }
             let summary = fleet.summary(now);
             let body = overview(ui, main, &self.selected, fleet, &summary, now);
             self.table

@@ -204,7 +204,7 @@ impl TaskRow {
                 && swarm::pill(
                     ui,
                     cells[5].shrink2(vec2(0., 11.)),
-                    if run.len() > 1 { "Trees" } else { "Tree" },
+                    "Run tree",
                     Glyph::Tree,
                     CYAN,
                     "Open the contributing launchers’ process trees",
@@ -271,6 +271,7 @@ impl View {
         reset: Option<f32>,
     ) -> (Option<groups::Runs>, f32) {
         let p = ui.painter().clone();
+        let compact = area.height() < 216.;
         let mut area = area;
         if !card
             && let Some(row) = self
@@ -425,7 +426,7 @@ impl View {
                             self.open = (!open).then(|| item.id.clone());
                             self.chart_host = None;
                             self.reveal = !open && !card;
-                            self.inspect = card || (!open && area.height() < 216.);
+                            self.inspect = card || (!open && compact);
                             ui.ctx().request_repaint();
                         }
                         Action::None => {}

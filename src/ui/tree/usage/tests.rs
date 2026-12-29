@@ -148,6 +148,11 @@ fn usage_shows_the_system_group_only_in_the_summary_and_keeps_a_way_back() {
     panel.frozen = true;
     let out = render(&ctx, &mut app, size, vec![]);
     let has = |out: &FullOutput, text: &str| labels(out).any(|(s, _)| s == text);
+    let header = |out: &FullOutput| {
+        ["Top usage", "CPU cores", "RAM"]
+            .map(|title| labels(out).filter(|(s, _)| *s == title).last().unwrap().1)
+    };
+    let fixed = header(&out);
     assert!(has(&out, "macOS services") && has(&out, "Other (6)"));
     assert!(!has(&out, "Worker-1"));
     click_label(&ctx, &mut app, size, "Other (6)");
@@ -155,6 +160,7 @@ fn usage_shows_the_system_group_only_in_the_summary_and_keeps_a_way_back() {
     click_label(&ctx, &mut app, size, "Back");
     click_label(&ctx, &mut app, size, "macOS services");
     let out = render(&ctx, &mut app, size, vec![]);
+    assert_eq!(header(&out), fixed);
     assert!(has(&out, "Worker-1") && has(&out, "Other (35)"));
     click_label(&ctx, &mut app, size, "Other (35)");
     assert!(!has(&render(&ctx, &mut app, size, vec![]), "Other (35)"));

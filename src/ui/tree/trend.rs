@@ -47,6 +47,14 @@ pub(in crate::ui) struct History {
 }
 
 impl History {
+    #[cfg(test)]
+    pub(super) fn samples(&self, key: Id) -> usize {
+        self.frames
+            .iter()
+            .filter(|f| f.points.contains_key(&key))
+            .count()
+    }
+
     pub(super) fn record(&mut self, machines: &[Machine], add: impl FnOnce(&mut Frame)) {
         let Some(at) = machines.iter().filter_map(|m| m.observed).max() else {
             return;
@@ -99,7 +107,23 @@ impl History {
         if height < 62. {
             return area;
         }
-        let head = area.with_max_y(area.top() + height);
+        // Grow inward from the bottom, keeping the column controls and the
+        // start of the list stationary when the selected task changes.
+        let head = area.with_min_y(area.bottom() - height);
+        self.draw(ui, head, key, label, cost, partial);
+        area.with_max_y(head.top() - 7.)
+    }
+
+    pub(in crate::ui) fn draw(
+        &self,
+        ui: &Ui,
+        head: Rect,
+        key: Id,
+        label: &str,
+        cost: Cost,
+        partial: bool,
+    ) {
+        let height = head.height();
         let p = ui.painter().with_clip_rect(head);
         let now = self.frames.back().map(|f| f.at);
         let mut samples = Vec::new();
@@ -124,7 +148,7 @@ impl History {
             .filter(|&i| i < 2 || samples.iter().any(|(_, r)| r.values[i].is_some()))
             .collect();
         let gap = 10.;
-        let width = (area.width() + gap) / metrics.len() as f32 - gap;
+        let width = (head.width() + gap) / metrics.len() as f32 - gap;
         let panel = |i: usize| {
             rect(
                 head.left() + i as f32 * (width + gap),
@@ -299,7 +323,6 @@ impl History {
                 "{tip}\nPeak {peak}  ·  ~ partial or estimated  ·  — unavailable"
             ));
         }
-        area.with_min_y(head.bottom() + 7.)
     }
 }
 
@@ -392,7 +415,7 @@ mod tests {
             let mut out = ctx.run_ui(
                 RawInput {
                     screen_rect: Some(rect(0., 0., 960., 630.)),
-                    events: vec![Event::PointerMoved(pos2(x, 128.))],
+                    events: vec![Event::PointerMoved(pos2(x, 393.))],
                     ..Default::default()
                 },
                 |ui| {

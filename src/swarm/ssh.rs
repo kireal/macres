@@ -258,9 +258,6 @@ impl Session {
     // quickly without polling every idle connection at the same rate.
     pub fn wake_in(&self, now: Instant) -> Duration {
         match (self.anchor, self.outstanding) {
-            (_, Some((_, query))) if query.tree.is_some() && !self.line.is_empty() => {
-                Duration::from_millis(10)
-            }
             (None, _) if now.saturating_duration_since(self.started) >= Duration::from_secs(2) => {
                 Duration::from_millis(250)
             }
@@ -269,6 +266,9 @@ impl Session {
                 if now.saturating_duration_since(sent) >= Duration::from_millis(200) =>
             {
                 Duration::from_millis(100)
+            }
+            (_, Some((_, query))) if query.tree.is_some() && !self.line.is_empty() => {
+                Duration::from_millis(10)
             }
             (_, Some(_)) => Duration::from_millis(20),
             (Some(at), None) => (at + self.query.period).saturating_duration_since(now),
@@ -806,6 +806,22 @@ mod requests {
         cmd.args(["-c", "while read line; do :; done"]);
         Session::start(cmd).unwrap()
     }
+    #[test]
+    fn an_incomplete_tree_backs_off_instead_of_waking_every_host_at_100_hz() {
+        let mut session = fixture();
+        let now = Instant::now();
+        session.anchor = Some(now);
+        let mut query = session.query;
+        query.tree = Some(1);
+        session.outstanding = Some((now, query));
+        session.line.extend_from_slice(b"LR1 1");
+        assert_eq!(session.wake_in(now), Duration::from_millis(10));
+        assert_eq!(
+            session.wake_in(now + Duration::from_secs(1)),
+            Duration::from_millis(100)
+        );
+    }
+
     #[test]
     fn tree_payloads_are_optional_and_isolated_from_other_counters() {
         let mut s = fixture();

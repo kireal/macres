@@ -71,7 +71,7 @@ enum Sort {
 
 #[derive(Default)]
 pub(super) struct View {
-    history: trend::History,
+    pub(super) history: trend::History,
     activity: Option<(Source, String)>,
     rows: Vec<Row>,
     total: Cost,

@@ -32,7 +32,7 @@ To try the agent workflow yourself, copy the commands printed by the demo into a
 
 Use `python3 scripts/demo-fleets.py --snapshot /tmp/fleets.png` for a still image. Add `--private` to mask identities or `--size 740x480` to check a compact layout. Run `python3 scripts/check-fleets.py target/debug/macres` to test the CLI without a window.
 
-Use `python3 scripts/demo-fleets.py --tasks` for the task summary or `--trees` for the global tree. Expand **Load training data** to compare the coordinator with the GPU worker. Choose **Tree** to see the SSH handoff. All names, assignments and measurements come from the synthetic feed. Use `pwsh -NoProfile -File scripts/check-tree-windows.ps1` to test the Windows process function with synthetic counters. No Windows connection is needed for the fixture.
+Use `python3 scripts/demo-fleets.py --tasks` for the task summary or `--trees` for the global tree. Expand **Load training data** to compare the coordinator with the GPU worker. Choose **Run tree** to see the SSH handoff. All names, assignments and measurements come from the synthetic feed. Use `pwsh -NoProfile -File scripts/check-tree-windows.ps1` to test the Windows process function with synthetic counters. No Windows connection is needed for the fixture.
 
 ## Send a change
 

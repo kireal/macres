@@ -1479,3 +1479,52 @@ fn isolated_peak_speaks_in_dock_and_in_compact_card_without_changing_conversatio
         }
     }
 }
+
+#[test]
+fn a_second_click_in_the_clear_history_slot_is_safe() {
+    let (ctx, mut app) = fixture();
+    let size = vec2(960., 630.);
+    app.dialog = Some(Dialog::Recording);
+    render(&ctx, &mut app, size, vec![]);
+    let out = render(&ctx, &mut app, size, vec![]);
+    let pos = labels(&out)
+        .find(|(s, _)| *s == "Clear history")
+        .unwrap()
+        .1
+        .center();
+    click_at(&ctx, &mut app, size, pos);
+    let out = render(&ctx, &mut app, size, vec![]);
+    assert!(app.confirm_clear);
+    assert!(labels(&out).any(|(s, r)| s == "Delete all" && r.right() < pos.x - 70.));
+    click_at(&ctx, &mut app, size, pos);
+    assert!(!app.confirm_clear && app.recorder.clear_status().is_none());
+}
+
+#[test]
+fn byte_input_and_quick_questions_stay_put_while_the_answer_changes() {
+    let (ctx, mut app) = fixture();
+    let size = vec2(1440., 900.);
+    app.private = true;
+    app.byte.enabled = true;
+    let positions = |app: &mut App| {
+        let out = render(&ctx, app, size, vec![]);
+        let input = ctx.read_response(byte::input_id()).unwrap().rect;
+        let prompts = ["Recap", "Task CPU", "Task RAM", "By agent", "Full list"].map(|name| {
+            labels(&out)
+                .find(|(s, _)| *s == name)
+                .unwrap_or_else(|| panic!("missing {name}"))
+                .1
+        });
+        (input, prompts)
+    };
+    render(&ctx, &mut app, size, vec![]);
+    let fixed = positions(&mut app);
+    for i in [1, 2, 3, 0] {
+        click_at(&ctx, &mut app, size, fixed.1[i].center());
+        assert_eq!(positions(&mut app), fixed);
+        assert_eq!(app.byte.wants_tasks(), i != 0);
+    }
+    render(&ctx, &mut app, size, vec![key(Key::Space)]);
+    assert!(app.schedule.paused);
+    assert_eq!(positions(&mut app), fixed);
+}
