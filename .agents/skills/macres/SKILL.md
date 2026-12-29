@@ -21,7 +21,7 @@ macres swarm start --host '#2' --process cargo --pid 4178 \
   --why "Verify the macOS build" --json
 ```
 
-A direct start holds no capacity and stays active for two hours without a check-in. Save the returned `job_id` privately as `JOB` and finish it when the work ends. Renew it only if the job runs longer.
+A direct start holds no capacity. From 0.6.1 it stays active for two hours without a check-in; earlier versions show it as `unconfirmed` after 120 seconds. Save the returned `job_id` privately as `JOB` and finish it when the work ends. Renew it only if the job runs longer.
 
 For **Tasks**, use one unique `--session` for this launch and a distinct `--task` for each assignment. Reuse the same agent, session and task on every participating host. Give the PID and exact executable name on that host. Check `macres swarm --help` for optional hints first. For a known SSH handoff, put the same short `--ssh-link` on the outgoing `ssh` client and the supervised worker. Use a different link for each dispatch. A recognized `--command-hint` like `train.py` for `python3` can describe the operation. Omit uncertain hints. Never invent an SSH connection from matching process names or pass a full command line.
 

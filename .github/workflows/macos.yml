@@ -117,21 +117,21 @@ jobs:
 
           **New in this release**
 
-          - Switch between **Process**, **Tree**, **Usage** and **Tasks** on This Mac. The controls stay in place as the process count changes.
-          - Open [Usage](https://github.com/kireal/macres/blob/v0.6.0/docs/Guide.md#graph-a-group) on your Mac or personal Swarm. Select an app or agent to graph up to five minutes of CPU and RAM, then select an activity to isolate one machine. Local readings can also show disk I/O and estimated power.
-          - Open [Tasks](https://github.com/kireal/macres/blob/v0.6.0/docs/Guide.md#tasks-across-machines) to see what an agent launched and how much it uses on each host. Follow a reported SSH handoff in **Run tree**. Grouping runs locally and needs no AI account.
-          - Ask Byte “Which task uses the most RAM?” or open [Report → Tasks now](https://github.com/kireal/macres/blob/v0.6.0/docs/SwarmAnalytics.md#report-on-tasks) to compare the personal Swarm with one machine and copy a summary.
-          - Monitor [Fleets](https://github.com/kireal/macres/blob/v0.6.0/docs/CLI.md#monitor-a-fleet) such as AWS Spot workers separately from saved SSH hosts. A launcher reports its workers with `macres swarm sync`.
+          - Closing the window or pressing `⌘W` now [hides MacRes](https://github.com/kireal/macres/blob/v0.6.1/docs/Guide.md#settings) and keeps recording. Click its Dock icon to return, or press `⌘Q` to quit. Earlier versions quit and stopped recording.
+          - Click a chart and choose [Top processes](https://github.com/kireal/macres/blob/v0.6.1/docs/Guide.md#read-a-chart) to rank this Mac’s processes by that resource.
+          - Click the arrow beside one of [Byte’s findings](https://github.com/kireal/macres/blob/v0.6.1/docs/Guide.md#ask-byte) to open the process it names. Byte now says when it can’t look up a clock time or day.
+          - Swarm rows now say when a host is **Offline** or its readings are **Delayed**. The **Fleets** button appears after the first fleet report.
+          - An [agent job](https://github.com/kireal/macres/blob/v0.6.1/docs/CLI.md#agent-board) that reserves no capacity stays active for two hours after its last check-in. Reservations still expire after 120 seconds.
 
           **Upgrading**
 
-          Quit MacRes and run `brew update` followed by `brew upgrade --cask kireal/tap/macres` once the [tap](https://github.com/kireal/homebrew-tap) lists 0.6.0. Check `macres --version` before using the new fleet and task options.
+          Quit MacRes with `⌘Q` and run `brew update` followed by `brew upgrade --cask kireal/tap/macres` once the [tap](https://github.com/kireal/homebrew-tap) lists 0.6.1. Check `macres --version` afterwards. Version 0.6.0 can still read the board but shows jobs without a reservation as unconfirmed after 120 seconds.
 
           MacRes keeps existing history. It saves the latest reading about every five seconds and the current minute about every ten seconds. An unexpected shutdown can lose the last batch.
 
-          [Read the guide](https://github.com/kireal/macres/blob/v0.6.0/docs/Guide.md) for shortcuts, data sources and privacy. Sensor availability depends on your Mac. Per-process watts are estimates.
+          [Read the guide](https://github.com/kireal/macres/blob/v0.6.1/docs/Guide.md) for shortcuts, data sources and privacy. Sensor availability depends on your Mac. Per-process watts are estimates.
 
-          This build is ad hoc signed and has no Apple notarization. macOS may show a warning. [Check your download](https://github.com/kireal/macres/blob/v0.6.0/docs/Guide.md#check-your-download) and confirm you trust the source before opening it.
+          This build is ad hoc signed and has no Apple notarization. macOS may show a warning. [Check your download](https://github.com/kireal/macres/blob/v0.6.1/docs/Guide.md#check-your-download) and confirm you trust the source before opening it.
 
           **SHA256SUMS.txt** covers the disk image, portable ZIP and **MacRes-source.zip**.
           NOTES

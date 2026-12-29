@@ -337,7 +337,7 @@ Byte checks about every ten seconds. Some findings can appear after 15–30 seco
 
 Choose a sample interval of 0.5, 1, 2 or 5 seconds for all hosts. **Smooth updates** animates charts and meters. **Byte reactions** controls the portrait separately. Both follow the Mac’s Reduce Motion preference when set to **System**. Turn smooth updates off and leave reactions on to keep Byte responsive between readings, even at five-second intervals. MacRes keeps sampling in the background while the computer is awake. Pause to stop sampling, the network helper and any Swarm connections. On resume, a fresh pair of samples supplies the first rates.
 
-Closing the window hides MacRes. Sampling, recording and viewer sharing continue. Click its Dock icon to return, or press `⌘Q` to quit.
+From 0.6.1, closing the window hides MacRes. Sampling, recording and viewer sharing continue. Click its Dock icon to return, or press `⌘Q` to quit. In earlier versions, closing the window quits.
 
 MacRes saves preferences when you close the window or quit, in `~/Library/Application Support/MacRes/preferences.ini`. Recording, background SSH choices and the viewer’s port and hostname save immediately when applied. The [History controls](#connections-and-recording) apply independently of the visible graph window.
 
