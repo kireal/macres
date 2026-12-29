@@ -462,6 +462,8 @@ fn grouped_detail_opens_live_members_including_child_commands() {
         let (ctx, mut app) = fixture();
         let mut sample = Sample::default();
         sample.host.processes_valid = true;
+        sample.host.cores = vec![0.; 8];
+        sample.power.cpu_watts = Some(10.);
         for (pid, name, owned) in [
             (110, "codex", true),
             (111, "Codex (Aperitif Renderer)", true),
@@ -473,6 +475,10 @@ fn grouped_detail_opens_live_members_including_child_commands() {
                 name: name.into(),
                 application: owned.then(|| "Codex".into()),
                 memory: 1024,
+                cpu_pct: 10.,
+                rates_valid: true,
+                disk_specific: true,
+                read_bps: 1024,
                 ..Default::default()
             });
         }
@@ -484,7 +490,18 @@ fn grouped_detail_opens_live_members_including_child_commands() {
             let _ = render(&ctx, &mut app, size, vec![]);
         }
         let frame = render(&ctx, &mut app, size, vec![]);
-        assert!(labels(&frame).any(|(s, _)| s == "3 processes"));
+        for label in [
+            "3 processes",
+            "2.40 cores",
+            "3.0 KiB",
+            "3.0 KiB/s",
+            "3.00 W",
+        ] {
+            assert!(
+                labels(&frame).any(|(s, _)| s == label),
+                "missing {label} at {size:?}"
+            );
+        }
         let pos = labels(&frame)
             .find(|(s, _)| *s == "Show processes")
             .unwrap()

@@ -5,7 +5,7 @@ use crate::ui::activity;
 enum Action {
     None,
     Toggle,
-    Tree(groups::Id),
+    Tree(groups::Runs),
 }
 
 fn headings(ui: &Ui, area: Rect, card: bool, order: &mut Order) -> Rect {
@@ -85,7 +85,6 @@ impl TaskRow {
     ) -> Cost {
         let y = r.center().y;
         let cost = self.cost.hosts[&machine];
-        fill(p, r, blend(PANEL, VIOLET, 0.04));
         let x = cells[0].left() + 10.;
         vline(p, x, r.top(), r.height(), EDGE);
         hline(p, x, y, 11., EDGE);
@@ -144,7 +143,10 @@ impl TaskRow {
         let icon = if open { Glyph::Down } else { Glyph::ArrowRight };
         icon.paint(&p, pos2(x + 6., if card { y - 8. } else { y }), 11., CYAN);
         let mut name = cells[0].with_min_x(x + 20.);
-        let (evidence, tint) = if self.cost.label.is_some() {
+        let grouped = format!("{} commands", self.commands.len());
+        let (evidence, tint) = if self.commands.len() > 1 {
+            (grouped.as_str(), GOLD)
+        } else if self.cost.label.is_some() {
             ("Reported", CYAN)
         } else if self.cost.shared {
             ("Shared", MUTED)
@@ -202,10 +204,10 @@ impl TaskRow {
                 && swarm::pill(
                     ui,
                     cells[5].shrink2(vec2(0., 11.)),
-                    "Tree",
+                    if run.len() > 1 { "Trees" } else { "Tree" },
                     Glyph::Tree,
                     CYAN,
-                    "Open this launcher's full process tree",
+                    "Open the contributing launchers’ process trees",
                 )
             {
                 return Action::Tree(run.clone());
@@ -220,7 +222,9 @@ impl TaskRow {
             false,
         );
         let res = res.on_hover_ui(|ui| {
-            let evidence = if self.cost.label.is_some() {
+            let evidence = if self.commands.len() > 1 {
+                "Similar commands grouped by agent and activity. They can be independent."
+            } else if self.cost.label.is_some() {
                 "Reported task"
             } else if self.cost.background {
                 "Unassigned agent and helper costs"
@@ -265,8 +269,38 @@ impl View {
         machines: &[Machine],
         order: &mut Order,
         reset: Option<f32>,
-    ) -> (Option<groups::Id>, f32) {
+    ) -> (Option<groups::Runs>, f32) {
         let p = ui.painter().clone();
+        let mut area = area;
+        if !card
+            && let Some(row) = self
+                .rows
+                .iter()
+                .find(|row| Some(&row.id) == self.open.as_ref())
+        {
+            let mut label = format!("{}  ·  {}", row.agent, row.title);
+            let key = row.chart_key();
+            let (key, cost, partial) = if let Some(id) = &self.chart_host {
+                let host = machines.iter().position(|m| &m.id == id);
+                if let Some(i) = host
+                    && let Some(&t) = row.cost.hosts.get(&i)
+                {
+                    let m = &machines[i];
+                    label.push_str(&format!("  ·  {}", m.title));
+                    (
+                        key.with(id),
+                        t,
+                        m.forest.as_ref().is_some_and(|f| f.partial),
+                    )
+                } else {
+                    label.push_str("  ·  No reading for this machine");
+                    (key.with(id), Cost::default(), true)
+                }
+            } else {
+                (key, row.cost.totals, row.partial)
+            };
+            area = self.history.show(ui, area, key, &label, cost, partial);
+        }
         let header = headings(ui, area, card, order);
         let mut body = area.with_min_y(header.bottom());
         if self.rows.is_empty() {
@@ -362,14 +396,36 @@ impl View {
                 let y = r.center().y;
                 let p = ui.painter().clone();
                 let t = if let Some(machine) = host {
+                    let source = &machines[machine].id;
+                    let active = self.chart_host.as_ref() == Some(source);
+                    let res = click(ui, r, ("task-host", &item.id, source));
+                    let tint = if active || res.hovered() {
+                        blend(PANEL, CYAN, 0.13)
+                    } else {
+                        blend(PANEL, VIOLET, 0.04)
+                    };
+                    fill(&p, r, tint);
+                    if active {
+                        fill(&p, rect(r.left(), r.top() + 2., 3., r.height() - 4.), CYAN);
+                    }
+                    if res
+                        .on_hover_text(
+                            "Click to graph this machine. Click again for the whole task.",
+                        )
+                        .clicked()
+                    {
+                        self.chart_host = (!active).then(|| source.clone());
+                        ui.ctx().request_repaint();
+                    }
                     item.draw_host(&p, r, &cells, machine, machines)
                 } else {
                     match item.draw_task(ui, r, &cells, machines, card, open) {
                         Action::Tree(run) => drill = Some(run),
                         Action::Toggle => {
                             self.open = (!open).then(|| item.id.clone());
+                            self.chart_host = None;
                             self.reveal = !open && !card;
-                            self.inspect = card;
+                            self.inspect = card || (!open && area.height() < 216.);
                             ui.ctx().request_repaint();
                         }
                         Action::None => {}

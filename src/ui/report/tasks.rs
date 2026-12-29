@@ -87,7 +87,10 @@ impl<'a> Scope<'a> {
         );
         for &(job, cost) in &self.jobs {
             let _ = write!(text, "\n{} · {}", job.name, job.agent);
-            if !job.reported {
+            let commands = job.commands_on(self.host);
+            if commands > 1 {
+                let _ = write!(text, " ({commands} similar commands)");
+            } else if !job.reported {
                 text.push_str(" (estimated task)");
             }
             if !job.session.is_empty() {
@@ -212,9 +215,28 @@ impl View {
             );
         }
         let note = main.with_min_y(main.bottom() - 80.);
-        let header = main
+        let mut list = main
             .with_min_y(summary.bottom() + 10.)
-            .with_max_y(summary.bottom() + 44.);
+            .with_max_y(note.top() - 10.);
+        // Retain the task as the scope changes, even if it drops below
+        // the first five rows. Never substitute a different machine's cost.
+        let selected = scope.jobs.iter().position(|(j, _)| Some(j.id) == self.open);
+        if let Some(i) = selected {
+            self.show_all |= n > 6 && i >= 5;
+            let (job, cost) = scope.jobs[i];
+            let key = host.map_or(job.id, |i| job.id.with(&data.hosts[i].id));
+            list = data.history.show(
+                ui,
+                list,
+                key,
+                &format!("{}  ·  {}", job.agent, job.name),
+                cost,
+                data.partial_for(job, host),
+            );
+        } else {
+            self.open = None;
+        }
+        let header = list.with_max_y(list.top() + 34.);
         self.rows(ui, header, note.top() - 10., &scope);
         field(&p, note, EDGE, INSET);
         let x = note.left() + 62.;
@@ -224,12 +246,7 @@ impl View {
             Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
             Color32::WHITE,
         );
-        let picked = scope
-            .jobs
-            .iter()
-            .take(if self.show_all || n <= 6 { n } else { 5 })
-            .find(|(j, _)| Some(j.id) == self.open)
-            .or(scope.jobs.first());
+        let picked = scope.jobs.get(selected.unwrap_or(0));
         let tip = if let Some((job, _)) = picked {
             data.describe(job, host, self.ram)
         } else if host.is_some_and(|i| !data.hosts[i].measured) || data.coverage().0 == 0 {
@@ -329,7 +346,6 @@ impl View {
                         self.selected = id.cloned();
                         self.copied = None;
                         self.show_all = false;
-                        self.open = None;
                     }
                 }
             });
@@ -478,7 +494,18 @@ impl View {
                     let cells = columns(row);
                     let open = self.open == Some(job.id);
                     if sub {
-                        fill(p, row, INSET);
+                        let source = &scope.data.hosts[host.unwrap()].id;
+                        let res = click(ui, row, ("report-host", job.id, source));
+                        fill(p, row, if res.hovered() { RAISED } else { INSET });
+                        if res
+                            .on_hover_text("Show this task on this machine")
+                            .clicked()
+                        {
+                            self.selected = Some(source.clone());
+                            self.copied = None;
+                            self.show_all = false;
+                            ui.ctx().request_repaint();
+                        }
                         let cell = cells[0].with_max_x(cells[1].right());
                         Glyph::Computer.paint(
                             p,
@@ -500,12 +527,10 @@ impl View {
                             fill(p, row, blend(PANEL, CYAN, 0.08));
                         }
                         let mut name = cells[0];
-                        if scope.host.is_none() {
-                            let icon = if open { Glyph::Down } else { Glyph::ArrowRight };
-                            icon.paint(p, pos2(name.left() + 5., name.center().y), 11., CYAN);
-                            name.set_left(name.left() + 18.);
-                        }
-                        let location = if scope.host.is_some() {
+                        let icon = if open { Glyph::Down } else { Glyph::ArrowRight };
+                        icon.paint(p, pos2(name.left() + 5., name.center().y), 11., CYAN);
+                        name.set_left(name.left() + 18.);
+                        let mut location = if scope.host.is_some() {
                             String::new()
                         } else if job.hosts.len() == 1 {
                             scope.data.hosts[*job.hosts.keys().next().unwrap()]
@@ -514,6 +539,14 @@ impl View {
                         } else {
                             format!("{} hosts", job.hosts.len())
                         };
+                        let commands = job.commands_on(scope.host);
+                        if commands > 1 {
+                            location = if location.is_empty() {
+                                format!("{commands} commands")
+                            } else {
+                                format!("{commands} commands  ·  {location}")
+                            };
+                        }
                         for (cell, title, subtitle, tint) in [
                             (name, &job.name, &location, BRIGHT),
                             (cells[1], &job.agent, &job.session, VIOLET),
@@ -541,6 +574,8 @@ impl View {
                                 "{}\n{}",
                                 if job.reported {
                                     "Reported task"
+                                } else if commands > 1 {
+                                    "Similar commands grouped by agent and activity"
                                 } else {
                                     "Estimated from this process family"
                                 },

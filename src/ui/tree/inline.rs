@@ -84,6 +84,7 @@ impl App {
             tree.invalidate();
         }
         tree.list(ui, inner.with_min_y(header.bottom()), LayoutKind::Local);
+        self.open_group_detail(&mut tree);
         self.table.pane = pane;
         if !back {
             self.local_tree = Some(tree);
@@ -281,22 +282,45 @@ impl App {
             self.tree = Some(panel);
             self.dialog = Some(Dialog::Tree);
         }
-        if std::mem::take(&mut tree.groups.usage.inspect) {
-            let mut expanded = Panel::usage();
-            expanded.groups = tree.groups.expanded();
-            tree.groups.usage.back();
-            self.tree = Some(expanded);
-            self.dialog = Some(Dialog::Tree);
-        }
-        if std::mem::take(&mut tree.groups.tasks.inspect) {
-            let mut expanded = Panel::tasks();
-            expanded.groups = tree.groups.expanded();
-            expanded.filter.order = tree.filter.order;
-            self.tree = Some(expanded);
-            self.dialog = Some(Dialog::Tree);
-        }
+        self.open_group_detail(&mut tree);
         if !back {
             self.card_tree = Some(tree);
         }
+    }
+
+    // Small local panes and the Swarm card open the same detail window.
+    fn open_group_detail(&mut self, tree: &mut Panel) {
+        let usage = std::mem::take(&mut tree.groups.usage.inspect);
+        if !usage && !std::mem::take(&mut tree.groups.tasks.inspect) {
+            return;
+        }
+        let mut expanded = if usage {
+            Panel::usage()
+        } else {
+            Panel::tasks()
+        };
+        expanded.groups = tree.groups.expanded();
+        expanded.filter.order = tree.filter.order;
+        if usage {
+            tree.groups.usage.back();
+        }
+        if tree.frozen {
+            expanded.frozen = true;
+            for m in &tree.machines {
+                expanded.machines.push(Machine {
+                    title: m.title.clone(),
+                    host: m.host,
+                    capacity: m.capacity,
+                    eligible: m.eligible,
+                    contributes: m.contributes,
+                    forest: m.forest.clone(),
+                    apps: m.apps.clone(),
+                    observed: m.observed,
+                    ..Machine::new(m.id.clone())
+                });
+            }
+        }
+        self.tree = Some(expanded);
+        self.dialog = Some(Dialog::Tree);
     }
 }

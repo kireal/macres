@@ -39,6 +39,10 @@ MacRes reads process IDs, start times and short names from the kernel. It uses l
 
 **Grouping** uses the reported run and task when available. Otherwise MacRes follows each command launched by the agent through its shells. A command and its children normally form one task. For example, thirty loader children under a single Python command add one task. Recognized worker pools with a common parent can also collapse into one row. A sibling test beside a reported build stays separate. An inferred SSH connection in the tree cannot move usage from one task to another.
 
+**Similar commands** with the same agent and activity can share one row when the launcher supplies no session. The count is the number of inferred commands. They may be independent. MacRes adds their costs after assigning each process once. The underlying trees and declared sessions stay distinct.
+
+**[Group history](Guide.md#graph-a-group)** follows the measured members at each observation, including workers that have since exited. A rolling memory buffer keeps up to five minutes for leading groups and recent selections. Missing observations leave gaps. CPU and RAM use the same accounting as the rows. Disk rates and estimated power come from the local members with available counters. A partial reading carries a `~`. These graphs add no process data to saved history or to SSH and fleet messages.
+
 **Activity** describes work after grouping. Recognized hints and executable names on the main command take priority. When inspecting children, MacRes looks for one kind of work that accounts for at least 60% of measured CPU, including unidentified usage in the total. A bare Python or Node command can still have an unknown purpose. A hint can identify its operation without exposing the command line.
 
 See the [process filters and examples](Guide.md#find-a-process) to combine name, PID, memory, CPU time and throughput conditions.

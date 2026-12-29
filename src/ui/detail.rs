@@ -132,7 +132,12 @@ impl App {
             ),
             Dialog::Licenses => (vec2(830., 620.).min(dims), "LICENSES", Glyph::List, MINT),
             Dialog::Process(id) => (
-                vec2(710.0, 478.0).min(dims),
+                if matches!(id, Identity::Group(_)) {
+                    vec2(900., 650.)
+                } else {
+                    vec2(710., 478.)
+                }
+                .min(dims),
                 if matches!(id, Identity::Group(_)) {
                     "GROUP DETAILS"
                 } else {
@@ -819,6 +824,14 @@ impl App {
             MUTED,
             false,
         );
+        let y = if grouped {
+            let detail = self
+                .table
+                .group_charts(ui, r.with_min_y(r.top() + 73.), key, row);
+            detail.top() - 57.
+        } else {
+            y
+        };
         for (i, col) in [
             Column::Cpu,
             Column::Ram,
@@ -888,7 +901,11 @@ impl App {
             p,
             x,
             y + 255.0,
-            "Power estimates use CPU and GPU activity. The process has no individual wattmeter.",
+            if grouped {
+                "CPU shows the share of this Mac. The graph shows the equivalent number of cores."
+            } else {
+                "Power estimates use CPU and GPU activity. The process has no individual wattmeter."
+            },
             sans(13.0),
             MUTED,
         );
@@ -897,8 +914,11 @@ impl App {
         } else {
             "Network combines incoming and outgoing traffic on external links."
         };
-        left(p, x, y + 277.0, network, sans(13.0), MUTED);
-        if row.count == 1
+        if y + 287. < r.bottom() - 50. {
+            left(p, x, y + 277.0, network, sans(13.0), MUTED);
+        }
+        if y + 314. < r.bottom() - 50.
+            && row.count == 1
             && let Some(note) = self.byte.process_note(row.pid, row.started)
         {
             Glyph::Talk.paint(p, pos2(x + 8., y + 303.), 16., VIOLET);

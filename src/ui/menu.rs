@@ -49,7 +49,7 @@ impl App {
             self.dialog = None;
             ctx.memory_mut(|m| {
                 m.surrender_focus(table::search_id());
-                m.surrender_focus(super::tree::search_id());
+                super::tree::surrender(m);
                 m.surrender_focus(containers::search_id());
                 m.surrender_focus(byte::input_id());
                 swarm::surrender(m);

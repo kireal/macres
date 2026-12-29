@@ -7,6 +7,7 @@ struct Line<'a> {
     cost: Cost,
     partial: bool,
     owner: Option<&'a Owner>,
+    host: Option<usize>,
 }
 
 fn columns(r: Rect, card: bool, multiple: bool) -> [Rect; 4] {
@@ -85,17 +86,55 @@ impl View {
     pub fn show(&mut self, ui: &mut Ui, area: Rect, card: bool, machines: &[Machine], reset: bool) {
         let p = ui.painter().clone();
         let multiple = machines.len() > 1;
-        let inner = area.with_max_x(area.right() - 8.);
-        let header = inner.with_max_y(area.top() + if card { 25. } else { 34. });
-        let cols = columns(header, card, multiple);
         let selected = self
             .open
             .as_ref()
             .and_then(|id| self.rows.iter().position(|r| &r.id == id));
         if selected.is_none() {
             self.open = None;
+            self.activity = None;
             self.details_expanded = false;
         }
+        let mut area = area;
+        if !card && let Some(i) = selected {
+            let row = &self.rows[i];
+            let chosen = row.costs.details.iter().find(|((h, a), _)| {
+                self.activity
+                    .as_ref()
+                    .is_some_and(|(id, name)| *id == machines[*h].id && name == a)
+            });
+            let (key, label, t, partial) = if let Some(((h, a), &t)) = chosen {
+                let m = &machines[*h];
+                (
+                    row.detail_key(&m.id, a),
+                    format!("{}  ·  {a}  ·  {}", row.title, m.title),
+                    t,
+                    m.forest.as_ref().is_some_and(|f| f.partial),
+                )
+            } else if let Some((id, a)) = &self.activity {
+                let host = machines
+                    .iter()
+                    .find(|m| &m.id == id)
+                    .map_or("Missing machine", |m| &m.title);
+                (
+                    row.detail_key(id, a),
+                    format!("{}  ·  {a}  ·  {host}  ·  No reading", row.title),
+                    Cost::default(),
+                    true,
+                )
+            } else {
+                (
+                    row.key(),
+                    format!("{}  ·  {}", row.title, row.location),
+                    row.costs.total,
+                    row.costs.partial,
+                )
+            };
+            area = self.history.show(ui, area, key, &label, t, partial);
+        }
+        let inner = area.with_max_x(area.right() - 8.);
+        let header = inner.with_max_y(area.top() + if card { 25. } else { 34. });
+        let cols = columns(header, card, multiple);
         let detail = selected.is_some();
         let back = detail || self.all;
         if !card {
@@ -116,7 +155,7 @@ impl View {
                 self.back();
                 return;
             }
-            let title = selected.map_or("All groups", |i| self.rows[i].title.as_str());
+            let title = if detail { "Activity" } else { "All groups" };
             fit(
                 &p,
                 cols[0].with_min_x(button.right() + 10.),
@@ -244,6 +283,15 @@ impl View {
             } else {
                 "Measured total"
             };
+            if detail
+                && self.activity.is_some()
+                && click(ui, footer, "show-group-total")
+                    .on_hover_text("Show history for the whole group")
+                    .clicked()
+            {
+                self.activity = None;
+                ui.ctx().request_repaint();
+            }
             fit(
                 &p,
                 cells[0],
@@ -256,7 +304,12 @@ impl View {
         }
         let mut lines = Vec::new();
         let tail;
-        let limit = LIMIT.min(((body.height() / 24.) as usize).saturating_sub(1).max(2));
+        let min_height = if detail { 20. } else { 24. };
+        let limit = LIMIT.min(
+            ((body.height() / min_height) as usize)
+                .saturating_sub(1)
+                .max(2),
+        );
         if let Some(row) = selected {
             for ((host, label), cost) in &row.costs.details {
                 lines.push(Line {
@@ -265,6 +318,7 @@ impl View {
                     cost: *cost,
                     partial: machines[*host].forest.as_ref().is_some_and(|f| f.partial),
                     owner: None,
+                    host: Some(*host),
                 });
             }
             lines.sort_by(|a, b| match self.sort {
@@ -275,7 +329,14 @@ impl View {
                     score(b.cost).total_cmp(&score(a.cost))
                 }
             });
-            if !self.details_expanded && lines.len() > limit + 1 {
+            if !self.details_expanded
+                && lines.len() > limit + 1
+                && !lines[limit..].iter().any(|l| {
+                    self.activity
+                        .as_ref()
+                        .is_some_and(|(id, a)| *id == machines[l.host.unwrap()].id && a == l.label)
+                })
+            {
                 let mut rest = Cost::default();
                 let mut incomplete = false;
                 tail = format!("Other ({})", lines.len() - limit);
@@ -289,6 +350,7 @@ impl View {
                     cost: rest,
                     partial: incomplete,
                     owner: None,
+                    host: None,
                 });
             }
         } else {
@@ -304,6 +366,7 @@ impl View {
                     cost: row.costs.total,
                     partial: row.costs.partial,
                     owner: Some(&row.id),
+                    host: None,
                 });
             }
             if self.rows.len() > limit {
@@ -314,10 +377,11 @@ impl View {
                     cost: self.rest(limit),
                     partial: self.rows[limit..].iter().any(|r| r.costs.partial),
                     owner: None,
+                    host: None,
                 });
             }
         }
-        let height = (body.height() / 6.).floor().clamp(24., 44.);
+        let height = (body.height() / 6.).floor().clamp(min_height, 44.);
         let mut child = ui.new_child(
             UiBuilder::new()
                 .id_salt("usage")
@@ -347,8 +411,31 @@ impl View {
                 let stacked =
                     multiple && card && cells[1].width() <= 0. && !line.location.is_empty();
                 let tail = line.owner.is_none() && line.location.is_empty();
-                let res = if detail && !tail {
-                    ui.interact(r, ui.scope_id().with(("breakdown", i)), Sense::hover())
+                let res = if let Some(host) = line.host {
+                    let source = &machines[host].id;
+                    let active = self
+                        .activity
+                        .as_ref()
+                        .is_some_and(|(id, a)| id == source && a == line.label);
+                    let res = click(ui, r, ("breakdown", source, line.label));
+                    if active || res.hovered() {
+                        fill(&p, r, blend(PANEL, CYAN, if active { 0.14 } else { 0.08 }));
+                    }
+                    if active {
+                        fill(&p, rect(r.left(), r.top() + 2., 3., r.height() - 4.), CYAN);
+                    }
+                    Glyph::Time.paint(
+                        &p,
+                        pos2(name.left() + 7., y),
+                        14.,
+                        if active { CYAN } else { MUTED },
+                    );
+                    name.set_left(name.left() + 21.);
+                    if res.clicked() {
+                        self.activity = (!active).then(|| (source.clone(), line.label.to_owned()));
+                        ui.ctx().request_repaint();
+                    }
+                    res
                 } else {
                     let res = click(ui, r, ("usage", line.owner));
                     if res.hovered() {
@@ -365,7 +452,7 @@ impl View {
                             self.all = true;
                         }
                         self.reset = true;
-                        self.inspect = card;
+                        self.inspect = card || (line.owner.is_some() && area.height() < 216.);
                     }
                     res
                 };
@@ -408,7 +495,7 @@ impl View {
                         "Show all groups"
                     }
                 } else if detail {
-                    "Measured contribution"
+                    "Click to graph this activity on this machine. Click again for the whole group."
                 } else if matches!(line.owner, Some(Owner::Run(_))) {
                     "Reported run and its helpers"
                 } else {

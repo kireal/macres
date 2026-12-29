@@ -28,8 +28,7 @@ impl Owner {
 #[derive(Default)]
 struct Costs {
     total: Cost,
-    // The detail of a group is a breakdown by host and activity. Multiple
-    // commands with the same display label remain separate in Tasks.
+    // The detail of a group is a breakdown by host and activity.
     details: BTreeMap<(usize, String), Cost>,
     partial: bool,
 }
@@ -53,6 +52,15 @@ struct Row {
     score: f32,
 }
 
+impl Row {
+    fn key(&self) -> Id {
+        Id::unique(("usage-group", &self.id))
+    }
+    fn detail_key(&self, host: &Source, activity: &str) -> Id {
+        self.key().with((host, activity))
+    }
+}
+
 #[derive(Default, Clone, Copy, PartialEq)]
 enum Sort {
     #[default]
@@ -63,6 +71,8 @@ enum Sort {
 
 #[derive(Default)]
 pub(super) struct View {
+    history: trend::History,
+    activity: Option<(Source, String)>,
     rows: Vec<Row>,
     total: Cost,
     partial: bool,
@@ -160,6 +170,8 @@ impl Collector {
 impl View {
     pub fn expanded(&self) -> Self {
         Self {
+            history: self.history.clone(),
+            activity: self.activity.clone(),
             open: self.open.clone(),
             all: self.all,
             sort: self.sort,
@@ -172,6 +184,7 @@ impl View {
         if changed {
             self.query = query.to_owned();
             self.open = None;
+            self.activity = None;
             self.all = false;
             self.details_expanded = false;
         }
@@ -229,6 +242,31 @@ impl View {
             };
         }
         self.sort_rows();
+        // Only retain summaries of the leading groups and the open group.
+        // A large process list cannot make this history grow without bound.
+        self.history.record(machines, |frame| {
+            let open = self.rows.iter().find(|r| self.open.as_ref() == Some(&r.id));
+            for row in open.into_iter().chain(self.rows.iter().take(48)) {
+                frame.add(row.key(), row.costs.total, row.costs.partial);
+            }
+            for row in open.into_iter().chain(self.rows.iter().take(LIMIT)) {
+                for (index, ((i, activity), t)) in row.costs.details.iter().enumerate() {
+                    let machine = &machines[*i];
+                    if index < 20
+                        || self
+                            .activity
+                            .as_ref()
+                            .is_some_and(|(host, a)| *host == machine.id && a == activity)
+                    {
+                        frame.add(
+                            row.detail_key(&machine.id, activity),
+                            *t,
+                            machine.forest.as_ref().is_some_and(|f| f.partial),
+                        );
+                    }
+                }
+            }
+        });
     }
 
     fn sort_rows(&mut self) {
@@ -258,7 +296,8 @@ impl View {
     }
 
     pub fn back(&mut self) -> bool {
-        if std::mem::take(&mut self.details_expanded)
+        if self.activity.take().is_some()
+            || std::mem::take(&mut self.details_expanded)
             || self.open.take().is_some()
             || std::mem::take(&mut self.all)
         {

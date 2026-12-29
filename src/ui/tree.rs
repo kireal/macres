@@ -6,15 +6,24 @@ mod draw;
 mod groups;
 mod inline;
 mod rows;
+pub(super) mod trend;
 mod usage;
 use super::{Dialog, swarm};
 use crate::swarm::aggregate::Totals;
 
-pub(super) fn search_id() -> Id {
-    Id::unique("tree-filter")
+fn search_id(inline: bool) -> Id {
+    Id::unique(("tree-filter", inline))
+}
+pub(super) fn surrender(m: &mut Memory) {
+    for id in [false, true].map(search_id) {
+        m.surrender_focus(id);
+    }
 }
 pub(super) fn typing(m: &Memory) -> bool {
-    m.has_focus(search_id()) || m.had_focus_last_frame(search_id())
+    [false, true]
+        .map(search_id)
+        .into_iter()
+        .any(|id| m.has_focus(id) || m.had_focus_last_frame(id))
 }
 
 #[derive(Clone, Copy)]
@@ -67,6 +76,7 @@ struct Machine {
     // Bundle names from the same local sample, indexed like the forest.
     apps: Vec<Option<Arc<str>>>,
     revision: Option<u64>,
+    observed: Option<std::time::Instant>,
     folds: Folds,
     visible: Vec<Visible>,
     dirty: bool,
@@ -81,7 +91,7 @@ struct Filter {
     grouped: bool,
     tasks: bool,
     usage: bool,
-    run: Option<groups::Id>,
+    run: Option<Arc<groups::Runs>>,
     focus: Option<Key>,
     order: Order,
 }
@@ -118,6 +128,7 @@ impl Machine {
             contributes: false,
             memory: None,
             revision: None,
+            observed: None,
             forest: None,
             apps: Vec::new(),
             folds: Folds::default(),
@@ -130,6 +141,9 @@ impl Machine {
     fn update(&mut self, input: Input<'_>) {
         self.dirty |= self.title != input.title || self.host != input.host;
         self.host = input.host;
+        if self.contributes != input.contributes || self.eligible != input.eligible {
+            self.observed = Some(std::time::Instant::now());
+        }
         self.title = input.title;
         self.state = input.state;
         self.dirty |= self.eligible != input.eligible;
@@ -179,6 +193,7 @@ impl Machine {
                 sample
             }
         };
+        self.observed = Some(std::time::Instant::now());
         if let Some(forest) = &self.forest {
             self.folds.retain(forest);
         } else {
@@ -238,7 +253,7 @@ impl Panel {
         self.invalidate();
     }
 
-    fn inspect_run(&mut self, run: groups::Id) {
+    fn inspect_run(&mut self, run: groups::Runs) {
         self.previous = Some(Previous {
             source: None,
             filter: self.filter.clone(),
@@ -246,7 +261,7 @@ impl Panel {
         });
         self.filter = Filter {
             grouped: true,
-            run: Some(run),
+            run: Some(Arc::new(run)),
             ..Default::default()
         };
         self.groups.set_all(false);

@@ -12,6 +12,8 @@ fn task(pid: u32, ppid: u32, name: &str, cpu: f32) -> Task {
         start_ticks: 100 + u64::from(pid),
         cpu_pct: Some(cpu),
         memory_bytes: Some(1024),
+        disk_bps: None,
+        watts: None,
     }
 }
 fn sample() -> Forest {

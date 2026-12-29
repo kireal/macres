@@ -14,6 +14,7 @@ pub(in crate::ui) struct Host {
 
 pub(in crate::ui) struct Job {
     pub id: Id,
+    pub commands: Vec<usize>,
     pub name: String,
     pub agent: String,
     pub session: String,
@@ -26,6 +27,7 @@ pub(in crate::ui) struct Job {
 
 #[derive(Default)]
 pub(in crate::ui) struct Snapshot {
+    pub history: trend::History,
     pub hosts: Vec<Host>,
     pub jobs: Vec<Job>,
     pub partial: bool,
@@ -34,6 +36,12 @@ pub(in crate::ui) struct Snapshot {
 }
 
 impl Job {
+    pub fn commands_on(&self, host: Option<usize>) -> usize {
+        host.map_or(self.commands.len(), |i| {
+            self.commands.iter().filter(|&&m| m == i).count()
+        })
+    }
+
     pub fn cost(&self, host: Option<usize>) -> Option<Cost> {
         match host {
             Some(i) => self.hosts.get(&i).copied(),
@@ -101,7 +109,10 @@ impl Snapshot {
             return String::new();
         };
         let amount = amounts(total, self.partial_for(job, host)).replace(" · ", " and ");
-        let label = if job.agent.is_empty() {
+        let commands = job.commands_on(host);
+        let label = if commands > 1 {
+            format!("{} ({}, {commands} commands)", job.name, job.agent)
+        } else if job.agent.is_empty() {
             job.name.clone()
         } else {
             format!("{} ({})", job.name, job.agent)
@@ -236,6 +247,7 @@ pub(in crate::ui) fn fixture() -> Snapshot {
             .collect();
         Job {
             id: Id::unique(name),
+            commands: vec![],
             name: name.to_owned(),
             agent: agent.into(),
             session: "run-7".into(),
@@ -247,6 +259,7 @@ pub(in crate::ui) fn fixture() -> Snapshot {
         }
     };
     Snapshot {
+        history: Default::default(),
         hosts,
         jobs: vec![
             job("Load files", "Claude", &[(0, 2., 1), (1, 6., 3)], false),

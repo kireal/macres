@@ -96,6 +96,8 @@ pub(super) fn tree(text: &str) -> Result<crate::process::tree::Forest, ()> {
             ssh_link: None,
             cpu_pct,
             memory_bytes,
+            disk_bps: None,
+            watts: None,
         };
         if !task.valid() {
             return Err(());

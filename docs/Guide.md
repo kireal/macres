@@ -110,9 +110,23 @@ Choose **Usage** in **Processes** or in the **Top Processes** card on your perso
 
 The summary normally shows the five largest groups and combines smaller groups under **Other**. **Top usage** ranks each group by its larger share of measured CPU or RAM. The order changes gradually while the numbers and bars show current readings. Click **CPU cores** or **RAM** to sort by that reading alone. Open a row to see the work on each machine. Click **Other** for the full list.
 
-Workers reporting the same agent and session appear together across machines. Elsewhere, Usage groups related processes by app or tool name and collects local system services under **macOS services**. Two programs with the same name can share a row even if they belong to independent jobs. Choose **Tasks** to inspect individual assignments.
+Workers reporting the same agent and session appear together across machines. Elsewhere, Usage groups related processes by app or tool name and collects local system services under **macOS services**. Two programs with the same name can share a row even if they belong to independent jobs. Choose **Tasks** for a breakdown by assignment and **Tree** for individual launchers.
 
 Only live, contributing hosts count toward the totals. The bars show shares of the measured processes in view. Summed process memory can count shared pages more than once.
+
+### Graph a group
+
+In **Usage**, click an app or agent. The graphs above the rows follow that group across its machines. In this simulated example, Claude and its workers use **17.06 cores** and **24.86 GiB** in total.
+
+![Resource history for a Claude group running on This Mac and a GPU worker](GroupHistory.png)
+
+Click **Load training data** on **GPU worker** to [graph just that activity on that machine](GroupActivity.png). The highlighted row accounts for **16.78 cores** and **24.56 GiB**. Click it again, **Group total** or **Back** to restore the group.
+
+Hover over any graph to compare all readings at the same moment. **Freeze** holds the view. MacRes keeps up to five minutes of samples in memory while monitoring the view. A newly tracked group starts with its first reading. A gap means no measurement.
+
+**Mac I/O** adds reads and writes. **Mac power** estimates power from CPU and GPU activity. Both cover only the selected processes on **This Mac** and appear when counters are available. Select a remote activity to see its CPU and RAM alone.
+
+For a local app and its helpers, open **Processes**, press `G` and click the app to see the same graphs in **Group Details**.
 
 ### Follow a process tree
 
@@ -158,7 +172,7 @@ Choose **Tasks** in the top-process card on the Swarm dashboard, or press `G` th
 
 ![A synthetic Swarm dashboard showing three tasks with their CPU and RAM totals](SwarmTasks.png)
 
-Click **Load training data** in this example. The GPU worker uses 16.78 cores and This Mac uses 0.15. The green bars beside the machine names show each machine’s share of this task’s measured CPU. In the full table, bars beneath the numbers compare a task with the displayed total. Filter by task, activity, agent, session or host. A host match keeps the whole task together.
+Click **Load training data** in this example. The GPU worker uses 16.78 cores and This Mac uses 0.15. Click a machine under the task to graph its contribution. Click it again for the whole task. The green bars beside the machine names show each machine’s share of this task’s measured CPU. In the full table, bars beneath the numbers compare a task with the displayed total. Filter by task, activity, agent, session or host.
 
 ![The two simulated machines contributing to one task](TaskBreakdown.png)
 

@@ -148,7 +148,7 @@ impl Panel {
         };
         let usage = was_tasks.then(|| slot(if small { 60. } else { 89. }));
         let search = rect(bar.left(), y - 15., end - bar.left() - 3., 30.);
-        let id = search_id();
+        let id = search_id(inline);
         if std::mem::take(&mut self.focus_search) {
             ui.memory_mut(|m| m.request_focus(id));
         }
@@ -169,7 +169,9 @@ impl Panel {
             fit(
                 &p,
                 search.with_min_x(back.right() + 14.),
-                if search.width() < 490. {
+                if self.filter.run.as_ref().is_some_and(|runs| runs.len() > 1) {
+                    "Contributing launchers and their other tasks"
+                } else if search.width() < 490. {
                     "Full run including launcher"
                 } else {
                     "Full run including the launcher and its other tasks"

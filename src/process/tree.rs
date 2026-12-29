@@ -37,6 +37,12 @@ pub struct Task {
     pub cpu_pct: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub memory_bytes: Option<u64>,
+    // Only the local process sampler supplies these. Keep the SSH and
+    // fleet payloads unchanged, including their strict field validation.
+    #[serde(skip)]
+    pub disk_bps: Option<u64>,
+    #[serde(skip)]
+    pub watts: Option<f32>,
 }
 
 impl Task {
@@ -82,6 +88,8 @@ impl From<&Row> for Task {
             ssh_link: None,
             cpu_pct: r.rates_valid.then_some(r.cpu),
             memory_bytes: Some(r.memory),
+            disk_bps: r.disk_specific.then(|| r.read.saturating_add(r.write)),
+            watts: r.numeric(super::Column::Power).map(|w| w as f32),
         }
     }
 }
@@ -111,6 +119,10 @@ pub struct Totals {
     pub memory: u64,
     pub cpu_count: usize,
     pub memory_count: usize,
+    pub disk_bps: u64,
+    pub disk_count: usize,
+    pub watts: f32,
+    pub power_count: usize,
     pub work: Work,
 }
 
@@ -120,6 +132,10 @@ impl Totals {
         if !active {
             t.memory = 0;
             t.memory_count = 0;
+            t.disk_bps = 0;
+            t.disk_count = 0;
+            t.watts = 0.;
+            t.power_count = 0;
         }
         if let Some(scale) = factor.filter(|_| active) {
             t.cpu *= scale;
@@ -140,6 +156,10 @@ impl Totals {
             memory: task.memory_bytes.unwrap_or_default(),
             cpu_count: usize::from(task.cpu_pct.is_some()),
             memory_count: usize::from(task.memory_bytes.is_some()),
+            disk_bps: task.disk_bps.unwrap_or_default(),
+            disk_count: usize::from(task.disk_bps.is_some()),
+            watts: task.watts.unwrap_or_default(),
+            power_count: usize::from(task.watts.is_some()),
         }
     }
 
@@ -149,6 +169,10 @@ impl Totals {
         self.memory = self.memory.saturating_add(other.memory);
         self.cpu_count += other.cpu_count;
         self.memory_count += other.memory_count;
+        self.disk_bps = self.disk_bps.saturating_add(other.disk_bps);
+        self.disk_count += other.disk_count;
+        self.watts += other.watts;
+        self.power_count += other.power_count;
         self.work = self.work.merge(other.work);
     }
 }

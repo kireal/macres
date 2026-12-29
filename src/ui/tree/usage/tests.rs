@@ -19,6 +19,8 @@ fn process(pid: u32, parent: u32, name: &str, cpu: f32, mem: u64) -> Task {
         name: name.into(),
         cpu_pct: Some(cpu),
         memory_bytes: Some(mem),
+        disk_bps: None,
+        watts: None,
         launcher: None,
         task_label: None,
         ssh_link: None,
@@ -162,4 +164,60 @@ fn usage_shows_the_system_group_only_in_the_summary_and_keeps_a_way_back() {
     assert!(!app.local_tree.as_ref().unwrap().is_usage());
     click_label(&ctx, &mut app, size, "Usage");
     assert!(app.local_tree.as_ref().unwrap().is_usage());
+}
+
+#[test]
+fn local_group_charts_include_only_the_selected_members_with_optional_meters() {
+    for size in [vec2(960., 630.), vec2(1560., 940.)] {
+        let (ctx, mut app) = fixture();
+        app.private = true;
+        app.sample.host.processes = [
+            (5, "Editor", "Editor", 18.),
+            (6, "Renderer", "Editor", 7.),
+            (9, "Other", "Separate", 55.),
+        ]
+        .into_iter()
+        .map(|(pid, name, bundle, cpu_pct)| ProcessSample {
+            pid,
+            started: 100 + u64::from(pid),
+            name: name.into(),
+            application: Some(bundle.into()),
+            memory: 1 << 30,
+            rates_valid: true,
+            cpu_pct,
+            disk_specific: true,
+            read_bps: 2048,
+            write_bps: 1024,
+            ..Default::default()
+        })
+        .collect();
+        app.table.update(&mut app.sample.clone(), false);
+        let has = |out: &FullOutput, t: &str| labels(out).any(|(s, _)| s == t);
+        click_label(&ctx, &mut app, size, "Usage");
+        render(&ctx, &mut app, size, vec![]);
+        let panel = app.local_tree.as_mut().unwrap();
+        panel.machines[0].contributes = true;
+        panel.frozen = true;
+        click_label(&ctx, &mut app, size, "Editor");
+        render(&ctx, &mut app, size, vec![]);
+        let out = render(&ctx, &mut app, size, vec![]);
+        for s in [
+            "8.00 cores",
+            "2.00 GiB",
+            "Mac I/O",
+            "6.0 KiB/s",
+            "Mac power ~",
+            "16.25 W",
+            "Renderer",
+        ] {
+            assert!(has(&out, s), "missing {s} at {size:?} in {:?}", app.dialog);
+        }
+        click_label(&ctx, &mut app, size, "Renderer");
+        let out = render(&ctx, &mut app, size, vec![]);
+        for s in ["2.24 cores", "1.00 GiB", "3.0 KiB/s", "4.55 W"] {
+            assert!(has(&out, s), "missing {s} at {size:?}");
+        }
+        click_label(&ctx, &mut app, size, "Renderer");
+        assert!(has(&render(&ctx, &mut app, size, vec![]), "8.00 cores"));
+    }
 }

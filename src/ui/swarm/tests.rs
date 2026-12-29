@@ -1159,7 +1159,15 @@ fn a_task_opens_host_costs_before_showing_any_processes() {
     for text in ["Runs on", "12.00", "2.00", "Tree", "prep-42"] {
         assert!(has(&out, text), "missing {text}");
     }
-    assert!(!has(&out, "python3"));
+    assert!(!has(&out, "python3") && has(&out, "14.00 cores"));
+    click_label(&ctx, &mut app, size, "GPU worker");
+    let out = draw(&mut app);
+    assert!(has(&out, "12.00 cores") && !has(&out, "14.00 cores"));
+    // Coordinator also has an overhead row. Click the host's CPU reading.
+    click_label(&ctx, &mut app, size, "2.00");
+    assert!(has(&draw(&mut app), "2.00 cores"));
+    click_label(&ctx, &mut app, size, "2.00");
+    assert!(has(&draw(&mut app), "14.00 cores"));
     click_label(&ctx, &mut app, size, "Tree");
     let out = draw(&mut app);
     for text in [
@@ -1242,6 +1250,7 @@ fn usage_follows_the_dashboard_scope_and_opens_per_host_costs() {
             "Worker B",
             "2.00",
             "12.00",
+            "14.00 cores",
             "Group total",
         ] {
             assert!(
@@ -1249,6 +1258,23 @@ fn usage_follows_the_dashboard_scope_and_opens_per_host_costs() {
                 "missing {value} at {size:?}"
             );
         }
+        // Both peers use PID 11. The two identically named activities
+        // have independent host identities, costs and graph histories.
+        for (cell, machine, cpu) in [
+            ("12.00", "Worker B", "12.00 cores"),
+            ("2.00", "Worker A", "2.00 cores"),
+        ] {
+            click_label(&ctx, &mut app, size, cell);
+            let out = render(&ctx, &mut app, size, vec![]);
+            assert!(labels(&out).any(|(s, _)| s.contains("Python job") && s.contains(machine)));
+            assert!(labels(&out).any(|(s, _)| s == cpu));
+            assert!(labels(&out).any(|(s, _)| s == "1.00 GiB"));
+            assert!(
+                !labels(&out).any(|(s, _)| matches!(s, "14.00 cores" | "Mac I/O" | "Mac power ~"))
+            );
+        }
+        click_label(&ctx, &mut app, size, "Back");
+        assert!(labels(&render(&ctx, &mut app, size, vec![])).any(|(s, _)| s == "14.00 cores"));
         click_label(&ctx, &mut app, size, "Back");
         render(&ctx, &mut app, size, vec![key(Key::Escape)]);
         assert!(app.dialog.is_none());
@@ -1365,6 +1391,13 @@ fn byte_and_report_share_usage_tasks_without_charging_another_machine() {
         click_label(&ctx, &mut app, size, "Prepare images");
         let out = draw(&mut app);
         assert!(sees(&out, "12.00") && sees(&out, "2.00"));
+        click_label(&ctx, &mut app, size, "12.00");
+        let out = draw(&mut app);
+        assert!(sees(&out, "Claude  ·  Prepare images") && !sees(&out, "14.00 cores"));
+        assert!(labels(&out).any(|(s, _)| s == "12.00 cores"));
+        click_label(&ctx, &mut app, size, "Personal Swarm");
+        let out = draw(&mut app);
+        assert!(sees(&out, "Claude  ·  Prepare images") && sees(&out, "14.00 cores"));
         click_label(&ctx, &mut app, size, "Resume");
         assert!(send(1));
         let out = draw(&mut app);

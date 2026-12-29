@@ -12,6 +12,7 @@ use std::{
 };
 
 pub(super) type Id = (Origin, Option<Source>);
+pub(super) type Runs = BTreeSet<Id>;
 
 #[derive(Default)]
 pub(super) struct Branches {
@@ -272,7 +273,7 @@ impl Groups {
         self.items = groups
             .into_iter()
             .filter_map(|(id, Branches { title, parts, .. })| {
-                if filter.run.as_ref().is_some_and(|selected| *selected != id) {
+                if filter.run.as_ref().is_some_and(|runs| !runs.contains(&id)) {
                     return None;
                 }
                 let all = needle.is_empty()

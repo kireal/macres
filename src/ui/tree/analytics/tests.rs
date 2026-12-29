@@ -97,3 +97,56 @@ fn a_disconnected_host_loses_its_charges_and_recovers_on_the_next_live_tree() {
     );
     assert!(!view.partial);
 }
+
+#[test]
+fn repeated_commands_share_a_caption_without_combining_launchers_or_reported_work() {
+    let mut hosts = vec![];
+    for i in 0..2 {
+        let mut m = Machine::new(Source::Peer(40 + i));
+        m.title = format!("Machine {i}");
+        m.capacity = Some(10.);
+        m.contributes = true;
+        let tasks: Vec<Task> = serde_json::from_value(serde_json::json!([
+            {"name":"claude", "pid":1,"ppid":0,"start_ticks":1,"cpu_pct":1,"memory_bytes":10},
+            {"name":"python3", "pid":2,"ppid":1,"start_ticks":2,"cpu_pct":10,"memory_bytes":100},
+            {"name":"python3", "pid":3,"ppid":1,"start_ticks":3,"cpu_pct":20,"memory_bytes":200},
+            {"name":"codex", "pid":4,"ppid":0,"start_ticks":4,"cpu_pct":1,"memory_bytes":10},
+            {"name":"python3", "pid":5,"ppid":4,"start_ticks":5,"cpu_pct":5,"memory_bytes":70},
+            {"name":"python3", "pid":6,"ppid":0,"start_ticks":6,"cpu_pct":5,"memory_bytes":20,
+              "launcher":{"agent":"Claude","session":format!("run-{i}")},"task":"Python job"}
+        ]))
+        .unwrap();
+        m.forest = Some(Arc::new(Forest::new(tasks, false)));
+        hosts.push(m);
+    }
+    let mut panel = Panel::tasks();
+    panel.machines = hosts;
+    let ctx = Context::default();
+    panel
+        .groups
+        .refresh(&ctx, &mut panel.machines, &panel.filter, None, false, None);
+    let tasks = &panel.groups.tasks;
+    assert_eq!(tasks.count(), 4);
+    let row = &tasks.rows[0];
+    assert_eq!(
+        (&*row.title, &*row.agent, row.commands.len()),
+        ("Python job", "Claude", 4)
+    );
+    assert_eq!((row.cost.totals.cpu, row.cost.totals.memory), (6., 600));
+    assert_eq!((tasks.total.count, tasks.total.memory), (12, 820));
+    let runs = row.run.clone().unwrap();
+    assert_eq!(runs.len(), 2);
+    let data = panel.task_snapshot();
+    assert_eq!(data.jobs[0].commands_on(Some(0)), 2);
+    assert!(
+        data.describe(&data.jobs[0], None, false)
+            .contains("4 commands")
+    );
+    panel.inspect_run(runs);
+    panel
+        .groups
+        .refresh(&ctx, &mut panel.machines, &panel.filter, None, false, None);
+    assert_eq!(panel.groups.items.len(), 2);
+    assert!(panel.groups.items.iter().all(|g| g.run.hosts == 1));
+    assert!(panel.back() && panel.is_tasks());
+}

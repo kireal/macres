@@ -25,7 +25,9 @@ Choose **Swarm → Report → Tasks now** or click **Task report** in Byte. Sele
 
 ![A task report showing how two machines share one Claude task](TaskReport.png)
 
-In this example, Claude’s **Load training data** uses **16.93 CPU cores** and **24.72 GiB** across two machines. Click the task to see the split. The GPU worker uses 16.78 cores and This Mac uses 0.15. Select **This Mac** on the left to see what else competes with that 0.15 cores locally.
+In this example, Claude’s **Load training data** uses **16.93 CPU cores** and **24.72 GiB** across two machines. Click the task to see its [resource history](Guide.md#graph-a-group) and the split. Click **GPU worker** to isolate its 16.78 cores. Select **This Mac** on the left to see the local 0.15 cores and the other tasks running here. Choose **Personal Swarm** to restore the combined view.
+
+The **Python job** row combines ten similar commands under Claude on the Build Mac. Their combined cost is 6.12 cores. These inferred groups can include independent commands. Reported sessions stay separate.
 
 - Click **CPU cores** or **RAM** to rank tasks. Long lists show the top five and combine the rest under **Other**. Click **Show all** to see them.
 - Choose **Freeze** to hold the same readings while switching between machines. **Resume** returns to live readings.
@@ -33,7 +35,7 @@ In this example, Claude’s **Load training data** uses **16.93 CPU cores** and 
 
 **Usage** includes ordinary apps and whole runs. The **Tasks** table also shows shared overhead and unassigned agent activity. Byte and the task report count only work assigned to tasks. The report lists excluded overhead separately. Only machines with current readings contribute. A `~` marks partial readings, and shared memory can count more than once.
 
-Task grouping uses the live process trees and agent declarations. **History** saves measurements and optional sampled app names without task identities. Freeze or copy a task report while the work is running.
+Task grouping uses the live process trees and agent declarations. The graphs keep up to five minutes of recent readings in memory. **History** saves measurements and optional sampled app names without task identities. Freeze or copy a task report while the work is running.
 
 ## Ask Byte
 

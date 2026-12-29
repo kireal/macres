@@ -23,6 +23,8 @@ pub struct Table {
     pub open_tree: bool,
     pub open_usage: bool,
     groups: Vec<Row>,
+    group_history: super::tree::trend::History,
+    capacity: Option<f32>,
     engines: EngineReadings,
     pub stale: bool,
     invalid: bool,
@@ -41,8 +43,13 @@ impl Table {
         }
         self.stale = !sample.host.processes_valid;
         if self.stale && !self.rows.is_empty() {
+            if self.grouped {
+                self.group_history
+                    .record_at(std::time::Instant::now(), |_| {});
+            }
             return;
         }
+        self.capacity = crate::swarm::Reading::from(&sample.host).capacity;
         self.rows = process::take_rows(sample);
         self.revision = self.revision.wrapping_add(1);
         // Keep engine data from the same snapshot as the rows. A click or
@@ -50,6 +57,60 @@ impl Table {
         self.engines = std::mem::take(&mut sample.gpu.engines);
         self.groups.clear();
         self.refresh();
+        if self.grouped && self.pane == super::Pane::Processes {
+            let mut history = std::mem::take(&mut self.group_history);
+            history.record_at(std::time::Instant::now(), |f| {
+                let selected = self.selected.as_ref().and_then(|id| self.find(id));
+                for row in selected
+                    .into_iter()
+                    .chain(self.order.iter().take(48).map(|&i| &self.groups[i]))
+                {
+                    f.add(Id::unique(row.key(true)), self.group_cost(row), false);
+                }
+            });
+            self.group_history = history;
+        } else {
+            self.group_history = Default::default();
+        }
+    }
+    fn group_cost(&self, group: &Row) -> process::tree::Totals {
+        let mut t = process::tree::Totals::default();
+        if self.stale {
+            return t;
+        }
+        for &i in &group.members {
+            let row = &self.rows[i];
+            t.count += 1;
+            if let Some(cores) = self.capacity.filter(|_| row.rates_valid) {
+                t.cpu_count += 1;
+                t.cpu += row.cpu * cores / 100.;
+            }
+            t.memory_count += 1;
+            t.memory = t.memory.saturating_add(row.memory);
+            if row.disk_specific {
+                t.disk_count += 1;
+                t.disk_bps = t
+                    .disk_bps
+                    .saturating_add(row.read)
+                    .saturating_add(row.write);
+            }
+            if let Some(w) = row.numeric(Column::Power) {
+                t.power_count += 1;
+                t.watts += w as f32;
+            }
+        }
+        t
+    }
+
+    pub(super) fn group_charts(&self, ui: &Ui, r: Rect, key: &Identity, row: &Row) -> Rect {
+        self.group_history.show(
+            ui,
+            r,
+            Id::unique(key),
+            "Application group  ·  This Mac",
+            self.group_cost(row),
+            false,
+        )
     }
     pub fn focus(&mut self) {
         self.focus = true;

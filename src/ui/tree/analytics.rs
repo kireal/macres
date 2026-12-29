@@ -8,13 +8,16 @@ use std::collections::{BTreeMap, BTreeSet};
 enum Key {
     Task(groups::Id, Option<String>),
     Dispatch(Source, crate::process::tree::Key, Option<&'static str>),
+    Activity(String, String),
     Shared(groups::Id),
     Other,
 }
 
 struct TaskRow {
     id: Key,
-    run: Option<groups::Id>,
+    run: Option<groups::Runs>,
+    // One host per inferred command, independent of its worker count.
+    commands: Vec<usize>,
     title: String,
     agent: String,
     session: String,
@@ -26,8 +29,10 @@ struct TaskRow {
 #[derive(Default)]
 pub(super) struct View {
     snapshot: std::sync::OnceLock<Arc<brief::Snapshot>>,
+    history: trend::History,
     rows: Vec<TaskRow>,
     open: Option<Key>,
+    chart_host: Option<Source>,
     total: Cost,
     partial: bool,
     hosts: usize,
@@ -97,6 +102,8 @@ impl View {
     pub fn expanded(&self) -> Self {
         Self {
             open: self.open.clone(),
+            chart_host: self.chart_host.clone(),
+            history: self.history.clone(),
             reveal: self.open.is_some(),
             unreported: self.unreported.clone(),
             ..Default::default()
@@ -137,6 +144,7 @@ impl View {
             0
         };
         let mut other = Assignment::default();
+        let mut similar = BTreeMap::<(String, String), usize>::new();
         other.background = true;
         let mut assistants = BTreeSet::new();
         let mut other_partial = false;
@@ -227,6 +235,27 @@ impl View {
                     }
                     continue;
                 }
+                // Fold indistinguishable, unreported commands for display.
+                // Their original launchers stay separate in the tree. A
+                // matching name never links sessions or reassigns a process.
+                if let Some(dispatch) = cost.dispatch
+                    && !matches!(id.0, Origin::Reported(_))
+                {
+                    let kind = (owner.to_owned(), title.to_owned());
+                    if let Some(&index) = similar.get(&kind) {
+                        let row = &mut self.rows[index];
+                        row.id = Key::Activity(kind.0, kind.1);
+                        row.run.as_mut().unwrap().insert(id.clone());
+                        row.commands.push(dispatch.machine);
+                        row.partial |= partial;
+                        row.cost.totals.add(cost.totals);
+                        for (host, part) in cost.hosts {
+                            row.cost.hosts.entry(host).or_default().add(part);
+                        }
+                        continue;
+                    }
+                    similar.insert(kind, self.rows.len());
+                }
                 let key = if let Some(dispatch) = cost.dispatch {
                     // A board report on a sibling can change the containing
                     // run without changing the selected command.
@@ -242,7 +271,8 @@ impl View {
                 };
                 self.rows.push(TaskRow {
                     id: key,
-                    run: Some(id.clone()),
+                    run: Some(groups::Runs::from([id.clone()])),
+                    commands: cost.dispatch.iter().map(|d| d.machine).collect(),
                     title: title.to_owned(),
                     agent: owner.to_owned(),
                     session: session.to_owned(),
@@ -259,6 +289,9 @@ impl View {
             view.refresh(collection, machines, query);
         }
         self.hosts = hosts.len();
+        for row in self.rows.iter_mut().filter(|r| r.commands.len() > 1) {
+            row.location = location(&row.cost, machines);
+        }
         // A whole reported run can go missing even as independent runs
         // continue reporting. Only the aggregate loses precision in that case.
         self.partial |= self.unavailable + self.lost_hosts > 0;
@@ -286,6 +319,7 @@ impl View {
             self.rows.push(TaskRow {
                 id: Key::Other,
                 run: None,
+                commands: vec![],
                 title: "Other agent use".into(),
                 agent,
                 session: String::new(),
@@ -294,6 +328,27 @@ impl View {
                 partial: other_partial,
             });
         }
+        self.history.record(machines, |frame| {
+            let open = self.rows.iter().find(|r| self.open.as_ref() == Some(&r.id));
+            // Reserve room for whole tasks before recording host breakdowns.
+            for row in open.into_iter().chain(self.rows.iter().take(48)) {
+                frame.add(row.chart_key(), row.cost.totals, row.partial);
+            }
+            for row in open.into_iter().chain(self.rows.iter().take(48)) {
+                let key = row.chart_key();
+                for (i, (&host, &t)) in row.cost.hosts.iter().enumerate() {
+                    let m = &machines[host];
+                    if i >= 16 && self.chart_host.as_ref() != Some(&m.id) {
+                        continue;
+                    }
+                    frame.add(
+                        key.with(&m.id),
+                        t,
+                        m.forest.as_ref().is_some_and(|f| f.partial),
+                    );
+                }
+            }
+        });
     }
 
     pub fn summary(&self) -> String {
@@ -306,6 +361,12 @@ impl View {
             measure(self.total, self.partial, true),
             measure(self.total, self.partial, false)
         )
+    }
+}
+
+impl TaskRow {
+    fn chart_key(&self) -> Id {
+        Id::unique(("brief-task", &self.id))
     }
 }
 
@@ -353,7 +414,8 @@ impl View {
                     .rows
                     .iter()
                     .map(|row| brief::Job {
-                        id: Id::unique(("brief-task", &row.id)),
+                        id: row.chart_key(),
+                        commands: row.commands.clone(),
                         name: row.title.clone(),
                         agent: row.agent.clone(),
                         session: row.session.clone(),
@@ -374,6 +436,7 @@ impl View {
                     ms / 1000 % 60
                 );
                 Arc::new(brief::Snapshot {
+                    history: self.history.clone(),
                     hosts,
                     jobs,
                     partial: self.partial || failed,
