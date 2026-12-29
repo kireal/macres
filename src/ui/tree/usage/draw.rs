@@ -86,7 +86,7 @@ impl View {
         let p = ui.painter().clone();
         let multiple = machines.len() > 1;
         let inner = area.with_max_x(area.right() - 8.);
-        let header = inner.with_max_y(area.top() + if card { 25. } else { 32. });
+        let header = inner.with_max_y(area.top() + if card { 25. } else { 34. });
         let cols = columns(header, card, multiple);
         let selected = self
             .open
@@ -173,10 +173,16 @@ impl View {
                 let x = if i == 0 {
                     cell.left() + if card { 67. } else { 76. }
                 } else {
-                    cell.right() - 5.
+                    cell.right()
+                        - p.layout_no_wrap(title.into(), sans(if card { 11.5 } else { 13. }), color)
+                            .size()
+                            .x
+                        - 8.
                 };
                 Glyph::Down.paint(&p, pos2(x, cell.center().y), 10., color);
-                cell.set_right(cell.right() - 13.);
+                if i == 0 {
+                    cell.set_right(cell.right() - 13.);
+                }
             }
             fit(
                 &p,

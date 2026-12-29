@@ -168,9 +168,13 @@ Click **Load training data** in this example. The GPU worker uses 16.78 cores an
 
 The totals cover active, measured work. A core is one logical CPU at full load. `~` marks incomplete readings and `—` means no measurement. [Measurement details](Measurements.md#processes) explain memory limitations.
 
+Open **Task report** to [compare the personal Swarm with one machine](SwarmAnalytics.md#report-on-tasks). The report separates overhead from task totals. **Freeze** holds the readings while you compare machines. **Copy text** exports all tasks in the selected scope.
+
 ### Trace a run between machines
 
 Choose **Tree** on an expanded task to see the underlying run. Its total can be higher because it includes the launcher and its other tasks. Choose **Back to tasks** to restore the breakdown. The Swarm dashboard also has a **Tree** shortcut for paths to the five CPU leaders. Switch to **Groups** to see the global tree. Use **Trees** above the host list for the full browser, or **Process tree** in one machine’s details.
+
+![A compact Swarm tree tracing Claude through SSH to Python workers on a second machine](SwarmGroups.png)
 
 In **By launcher**, every row carries its host. In this simulated fleet, follow the coordinator’s `ssh` to `sshd-session` on the GPU worker. Folding `ssh` hides that branch and keeps the total. The dashboard tree shows a share of Swarm CPU. The full grouped tree shows branch cores and RAM, and the CPU column for a process is relative to its own host.
 
@@ -254,6 +258,8 @@ Destinations and labels are in `~/Library/Application Support/MacRes/swarm.json`
 
 Press `⌘B` to ask a question. Try “What happened in the last 30 minutes?”, “Who was writing to disk?”, “RAM change”, “Energy 1h” or “GPU temperature”. Click **Recap**, **I/O bursts**, **Top apps**, a highlighted event or a summary reading for more detail. Type `help` for examples.
 
+In **Usage**, **Tasks** or **Tree**, try **Task CPU** or **Task RAM**. Click a machine in **By host** for its largest task. On **This Mac**, choose **By agent**. [See example task questions](SwarmAnalytics.md#ask-byte).
+
 In the combined **Swarm** dashboard, try **Last hour**, **CPU jumps**, **Fit 4 agents** or type `CPU for Python now`, `Who started Python?`, `Who started Python on Studio?`, `disk peak` or `efficiency 7d`. Byte uses live CPU leaders for current process questions, the local agent board for declarations and the SQLite archive for history. [See how Byte interprets the evidence](SwarmAnalytics.md#ask-byte).
 
 On **This Mac**, Byte uses the selected **15 minutes**, **30 minutes** or **1 hour** of local activity. The coverage line shows the observed duration. History begins when you open MacRes. Averages, traffic and energy use elapsed time and exclude pauses and long gaps. **Top apps** counts how long a process led the CPU or GPU readings. That can differ from its total CPU time. A process leading during a spike is a useful place to investigate.
@@ -328,7 +334,7 @@ app=/Applications/MacRes.app/Contents/MacOS/MacRes
 
 Adjust the path if you installed the app in your own Applications folder. For a local build, set `app=dist/MacRes.app/Contents/MacOS/MacRes`.
 
-- `--view` accepts `dashboard`, `byte`, `patterns`, `processes`, `groups`, `tree`, `tasks`, `usage`, `containers`, `swarm`, `swarm-overview`, `swarm-tree`, `swarm-groups`, `swarm-tasks`, `swarm-usage`, `swarm-settings`, `history`, `report`, `agents`, `fleets`, `fleet-tree`, `fleet-launchers`, `fleet-tasks`, `cpu`, `gpu`, `memory`, `power`, `network`, `disk`, `settings` and `licenses`.
+- `--view` accepts `dashboard`, `byte`, `patterns`, `processes`, `groups`, `tree`, `tasks`, `usage`, `containers`, `swarm`, `swarm-overview`, `swarm-tree`, `swarm-groups`, `swarm-tasks`, `swarm-usage`, `swarm-byte`, `swarm-settings`, `history`, `report`, `agents`, `fleets`, `fleet-tree`, `fleet-launchers`, `fleet-tasks`, `cpu`, `gpu`, `memory`, `power`, `network`, `disk`, `settings` and `licenses`.
 - `--view groups` opens the dashboard with application grouping on for this launch.
 - `--size WIDTHxHEIGHT` uses logical points. PNGs use the display’s backing resolution.
 - `--still` starts with chart motion and Byte reactions off. `--counters-only` skips optional Apple silicon sensors for that session.

@@ -10,7 +10,7 @@ enum Action {
 
 fn headings(ui: &Ui, area: Rect, card: bool, order: &mut Order) -> Rect {
     let p = ui.painter().clone();
-    let h = if card { 24. } else { 34. };
+    let h = if card { 25. } else { 34. };
     let header = area.with_max_y(area.top() + h);
     if !card {
         fill(&p, header, INSET);
@@ -48,11 +48,17 @@ fn headings(ui: &Ui, area: Rect, card: bool, order: &mut Order) -> Rect {
                 let x = if i == 0 {
                     cell.left() + 40.
                 } else {
-                    cell.right() - 5.
+                    cell.right()
+                        - p.layout_no_wrap(name.into(), sans(if card { 11.5 } else { 13. }), ink)
+                            .size()
+                            .x
+                        - 8.
                 };
                 let glyph = if i == 0 { Glyph::Up } else { Glyph::Down };
                 glyph.paint(&p, pos2(x, cell.center().y), 10., ink);
-                cell.set_right(cell.right() - 13.);
+                if i == 0 {
+                    cell.set_right(cell.right() - 13.);
+                }
             }
         }
         fit(
@@ -295,7 +301,7 @@ impl View {
             }
             fit(
                 &p,
-                cells[0].with_min_x(cells[0].left() + 2.),
+                cells[0],
                 &text,
                 sans(12.),
                 if missing > 0 { GOLD } else { MUTED },
@@ -418,7 +424,7 @@ impl View {
 
 fn columns(r: Rect, card: bool) -> [Rect; 6] {
     let cell = |left, right| r.with_min_x(left).with_max_x(right);
-    let margin = if card { 4. } else { 12. };
+    let margin = if card { 3. } else { 12. };
     let right = r.right() - margin;
     let button = if card {
         Rect::NOTHING
@@ -426,8 +432,8 @@ fn columns(r: Rect, card: bool) -> [Rect; 6] {
         cell(right - 63., right)
     };
     let ram_end = if card { right } else { right - 80. };
-    let ram = cell(ram_end - if card { 77. } else { 101. }, ram_end);
-    let cpu = cell(ram.left() - if card { 82. } else { 111. }, ram.left() - 7.);
+    let ram = cell(ram_end - if card { 81. } else { 101. }, ram_end);
+    let cpu = cell(ram.left() - if card { 81. } else { 111. }, ram.left() - 8.);
     let left = r.left() + margin;
     let width = cpu.left() - left - 9.;
     let title = cell(left, left + if card { width } else { width * 0.42 - 9. });

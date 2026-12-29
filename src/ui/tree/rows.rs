@@ -12,7 +12,7 @@ pub(super) struct Display {
     pub hop: Option<Hop>,
 }
 
-fn columns(r: Rect, global: bool) -> [Rect; 7] {
+pub(super) fn columns(r: Rect, global: bool) -> [Rect; 7] {
     let mut right = r.right() - 5.;
     let scale = ((r.width() - if global { 325. } else { 213. }) / 598.).clamp(0.79, 1.);
     let mut take = |w: f32| {
@@ -40,7 +40,7 @@ pub(super) fn headers(ui: &Ui, bar: Rect, order: &mut Order, global: bool) {
     if global {
         left(
             p,
-            cells[6].left() + 9.,
+            cells[6].left() + if cells[6].width() < 154. { 16. } else { 9. },
             bar.center().y,
             "Host",
             sans(13.),
@@ -95,8 +95,13 @@ pub(super) fn headers(ui: &Ui, bar: Rect, order: &mut Order, global: bool) {
                 if i == 0 {
                     Glyph::Up.paint(p, pos2(r.left() + 76., r.center().y), 11., color);
                 } else {
-                    Glyph::Down.paint(p, pos2(r.right() - 5., r.center().y), 11., color);
-                    r.set_right(r.right() - 14.);
+                    let text = p.layout_no_wrap(name.into(), sans(13.), color);
+                    Glyph::Down.paint(
+                        p,
+                        pos2(r.right() - text.size().x - 9., r.center().y),
+                        11.,
+                        color,
+                    );
                 }
             }
         }
@@ -211,9 +216,9 @@ pub(super) fn draw_row(
     let [mut name, pid, cpu, ram, branch_cpu, branch_ram, mut host] = columns(r, global);
     let y = r.center().y;
     if small {
-        name = r.with_max_x(r.right() - 65.);
+        name = r.with_max_x(r.right() - 59.);
         if global {
-            host = name.with_min_x(name.right() - (r.width() * 0.27).clamp(70., 130.));
+            host = name.with_min_x(name.right() - (r.width() * 0.27).clamp(89., 130.));
             name.set_right(host.left());
         }
     }
@@ -225,11 +230,15 @@ pub(super) fn draw_row(
         } else {
             VIOLET
         };
-        let mut start = host.left() + if small { 3. } else { 9. };
+        let start = host.left()
+            + if small || host.width() < 154. {
+                16.
+            } else {
+                9.
+            };
         if let Some(edge) = hop {
             if small || host.width() < 154. {
-                Glyph::ArrowRight.paint(p, pos2(start + 4., y), 10., color);
-                start += 14.;
+                Glyph::ArrowRight.paint(p, pos2(start - 9., y), 10., color);
             } else {
                 let badge = match edge {
                     Hop::Reported => "Linked",
@@ -263,7 +272,9 @@ pub(super) fn draw_row(
         }
         name.set_right(name.right() - 88.);
     }
-    let pitch = if small || (global && name.width() < 255.) {
+    let pitch = if small && global {
+        7.
+    } else if small || (global && name.width() < 255.) {
         12.
     } else if global {
         17.
@@ -271,9 +282,18 @@ pub(super) fn draw_row(
         20.
     };
     let depth = row.depth.min(
-        ((name.width() - if small || global { 97. } else { 130. }) / pitch).clamp(2., 29.) as usize,
+        ((name.width()
+            - if small && global {
+                92.
+            } else if small || global {
+                97.
+            } else {
+                130.
+            })
+            / pitch)
+            .clamp(2., 29.) as usize,
     );
-    let base = name.left() + 18.;
+    let base = name.left() + if small && global { 11. } else { 18. };
     for d in 1..=depth {
         let x = base + (d - 1) as f32 * pitch;
         let sibling = row.rails & (1 << d) != 0;
@@ -298,7 +318,7 @@ pub(super) fn draw_row(
             );
         }
         if d == depth {
-            hline(p, x, y, pitch - 7., line);
+            hline(p, x, y, (pitch - 7.).max(3.), line);
         }
     }
     let x = base + depth as f32 * pitch;
@@ -330,8 +350,9 @@ pub(super) fn draw_row(
             if row.matched { CYAN } else { DIM },
         );
     }
-    let mut space = name.right() - 6.;
+    let mut space = name.right() - if small && global { 2. } else { 6. };
     if !separate
+        && (!small || !global || r.width() > 380.)
         && let Some(a) = node.activity
         && space - x > (t.name.chars().count() as f32 * 7. + a.label().len() as f32 * 7. + 39.)
     {
@@ -345,16 +366,22 @@ pub(super) fn draw_row(
         center(p, chip.center().x, y, count, mono(11.5), VIOLET);
         space = chip.left() - 6.;
     }
-    let label = if row.depth > depth {
+    let label = if row.depth > depth && !small {
         format!("… {}", t.name)
     } else {
         t.name.clone()
     };
     fit(
         p,
-        rect(x + 15., y - 11., space - x - 15., 22.),
+        rect(x + 13., y - 11., space - x - 13., 22.),
         &label,
-        sans(if small { 13. } else { 14. }),
+        sans(if small && global {
+            12.
+        } else if small {
+            13.
+        } else {
+            14.
+        }),
         if row.matched {
             CYAN
         } else if branch {

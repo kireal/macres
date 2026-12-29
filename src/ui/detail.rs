@@ -115,7 +115,11 @@ impl App {
             ),
             Dialog::Report => (
                 vec2(1136., 724.).min(dims),
-                "SWARM REPORT",
+                if self.report.is_tasks() && self.table.pane != super::Pane::Swarm {
+                    "TASK REPORT"
+                } else {
+                    "SWARM REPORT"
+                },
                 Glyph::Time,
                 MINT,
             ),
@@ -247,8 +251,7 @@ impl App {
                             );
                             ctx.request_repaint_after(Duration::from_millis(150));
                         } else {
-                            self.report
-                                .show(ui, content, y, self.logo.id(), self.private);
+                            self.show_report(ui, content, y);
                         }
                     }
                     Dialog::Recording => self.recording(ui, content),

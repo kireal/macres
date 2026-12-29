@@ -87,7 +87,10 @@ struct Capture {
 }
 
 fn saves_view_preferences(view: &str) -> bool {
-    !matches!(view, "byte" | "patterns" | "dashboard" | "groups")
+    !matches!(
+        view,
+        "byte" | "patterns" | "swarm-byte" | "dashboard" | "groups"
+    )
 }
 
 pub struct App {
@@ -118,6 +121,7 @@ pub struct App {
     table: Table,
     swarm: swarm::View,
     report: report::State,
+    task_feed: Option<tree::Panel>,
     agents: Option<agents::Board>,
     fleets: Option<fleets::Panel>,
     tree: Option<tree::Panel>,
@@ -169,7 +173,7 @@ impl App {
         table.pane = match options.view.as_str() {
             "containers" => Pane::Containers,
             "swarm" | "swarm-settings" | "swarm-overview" | "swarm-tree" | "swarm-groups"
-            | "swarm-tasks" | "swarm-usage" => Pane::Swarm,
+            | "swarm-tasks" | "swarm-usage" | "swarm-byte" => Pane::Swarm,
             _ => Pane::Processes,
         };
         table.sort = prefs.sort;
@@ -183,7 +187,7 @@ impl App {
             "agents" => Some(Dialog::Agents),
             "fleets" | "fleet-tree" | "fleet-launchers" | "fleet-tasks" => Some(Dialog::Fleets),
             "viewer" => Some(Dialog::Viewer),
-            "byte" | "patterns" if options.size[0] < 1300.0 => Some(Dialog::Guide),
+            "byte" | "patterns" | "swarm-byte" if options.size[0] < 1300.0 => Some(Dialog::Guide),
             name => Instrument::ALL
                 .iter()
                 .find(|i| {
@@ -199,7 +203,7 @@ impl App {
         };
         let mut byte = byte::Byte::new(
             ctx,
-            matches!(options.view.as_str(), "byte" | "patterns")
+            matches!(options.view.as_str(), "byte" | "patterns" | "swarm-byte")
                 || (!matches!(options.view.as_str(), "dashboard" | "groups") && prefs.byte),
             prefs.lookback,
         );
@@ -251,6 +255,7 @@ impl App {
             icons: IconCache::new(ctx),
             table,
             report: report::State::default(),
+            task_feed: None,
             agents: None,
             fleets: match options.view.as_str() {
                 "fleet-tasks" => Some(fleets::Panel::tasks()),
@@ -269,7 +274,7 @@ impl App {
             card_tree: match options.view.as_str() {
                 "swarm-tree" => Some(tree::Panel::top()),
                 "swarm-groups" => Some(tree::Panel::launchers()),
-                "swarm-usage" => Some(tree::Panel::usage()),
+                "swarm-usage" | "swarm-byte" => Some(tree::Panel::usage()),
                 "swarm-tasks" => Some(tree::Panel::tasks()),
                 _ => None,
             },
@@ -285,6 +290,7 @@ impl App {
                         | "swarm-groups"
                         | "swarm-tasks"
                         | "swarm-usage"
+                        | "swarm-byte"
                 ) {
                     view.enter_combined(Pane::Processes);
                 }
@@ -343,12 +349,29 @@ impl App {
             (self.table.pane == Pane::Swarm && self.swarm.combined()).then_some(&self.swarm),
             self.private,
         );
-        self.byte.draw(
+        let combined = self.table.pane == Pane::Swarm && self.swarm.combined();
+        let context = if combined {
+            self.card_tree.is_some()
+        } else {
+            self.local_tree.is_some()
+        };
+        let visible = self.dialog.is_none() || self.dialog == Some(Dialog::Guide);
+        self.byte.task_context(context && visible);
+        if self.byte.wants_tasks() {
+            let data = self.task_snapshot(ui.ctx(), combined);
+            self.byte.supply_tasks(data);
+        }
+        let hide = self.byte.draw(
             ui,
             area,
             self.byte_reactions && !self.private,
             self.schedule.paused,
-        )
+        );
+        if self.byte.open_report() {
+            self.report.open_tasks();
+            self.dialog = Some(Dialog::Report);
+        }
+        hide
     }
     fn toggle_byte(&mut self, ctx: &egui::Context) {
         if ctx.content_rect().width() < 1300.0 || self.table.expanded {
@@ -575,7 +598,21 @@ impl App {
             self.schedule.millis,
             detail,
         );
-        let card = self.card_tree.is_some() && dashboard && self.swarm.combined();
+        let byte_open =
+            self.byte_docked(ctx) && self.dialog.is_none() || self.dialog == Some(Dialog::Guide);
+        if !byte_open {
+            self.byte.clear_tasks();
+        }
+        let byte = byte_open && self.byte.wants_tasks() && self.swarm.combined();
+        let reporting = self.dialog == Some(Dialog::Report) && self.report.tasks_live();
+        if !reporting && !self.byte.wants_tasks() {
+            self.task_feed = None;
+        }
+        let card = self.card_tree.is_some()
+            && (dashboard || self.dialog == Some(Dialog::Guide))
+            && self.swarm.combined()
+            || byte
+            || reporting;
         let reading_trees = (self.dialog == Some(Dialog::Tree) || card)
             && self.table.pane == Pane::Swarm
             && self.capture.is_none()
@@ -1252,11 +1289,6 @@ impl eframe::App for App {
             }
             body.set_top(panels.bottom() + gap);
         }
-        if let Some(side) = dock
-            && self.draw_byte(ui, side)
-        {
-            self.byte.enabled = false;
-        }
         match self.table.pane {
             Pane::Containers => {
                 self.table.pane = self.containers.show(
@@ -1303,6 +1335,11 @@ impl eframe::App for App {
                     swarm::Action::None => (),
                 }
             }
+        }
+        if let Some(side) = dock
+            && self.draw_byte(ui, side)
+        {
+            self.byte.enabled = false;
         }
         self.footer(
             ui,

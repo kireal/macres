@@ -156,6 +156,7 @@ impl Panel {
                         title: w.label.as_ref().unwrap_or(&w.id).clone(),
                         state: status,
                         capacity: w.cpus.map(f32::from),
+                        eligible: true,
                         contributes: fresh && w.state == State::Running,
                         memory: w.total_ram_bytes,
                         data: tree::Data::Report(fleet.observed_ms, w.processes.as_deref()),

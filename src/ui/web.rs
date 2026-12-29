@@ -303,6 +303,7 @@ impl App {
             && self.card_tree.is_none()
             && !self.byte.swarm_input_changed
             && !self.byte.archive_visible()
+            && !self.byte.wants_tasks()
             && matches!(
                 self.dialog,
                 None | Some(Dialog::Instrument(_) | Dialog::Mac(_))

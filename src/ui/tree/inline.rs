@@ -94,14 +94,17 @@ impl App {
         let p = ui.painter().clone();
         let r = area.shrink2(vec2(14., 9.));
         let y = r.top() + 14.;
-        let toggle = rect(r.right() - 66., y - 13., 66., 26.);
+        let compact = r.width() < 383.;
+        let button_w = if compact { 46. } else { 58. };
+        let toggle = rect(r.right() - button_w, y - 13., button_w, 26.);
+        let shortcut = |i: f32| toggle.translate(vec2(-i * (button_w + 5.), 0.));
         let Some(mut tree) = self.card_tree.take() else {
             if let Some(idx) = self.swarm.top_processes(ui, area) {
                 self.dialog = Some(Dialog::Mac(idx));
             }
             if swarm::pill(
                 ui,
-                rect(r.left(), y + 16., 64., 22.),
+                shortcut(2.),
                 "Usage",
                 Glyph::App,
                 VIOLET,
@@ -111,7 +114,7 @@ impl App {
             }
             if swarm::pill(
                 ui,
-                rect(toggle.left() - 80., y - 13., 74., 26.),
+                shortcut(1.),
                 "Tasks",
                 Glyph::Group,
                 VIOLET,
@@ -136,14 +139,14 @@ impl App {
             ("USAGE", Glyph::App)
         } else if tree.is_tasks() {
             ("TASKS", Glyph::Group)
-        } else if r.width() <= 355. {
+        } else if compact {
             ("TREES", Glyph::Tree)
         } else {
             ("PROCESS TREES", Glyph::Tree)
         };
         icon.paint(&p, pos2(r.left() + 10., y), 20., VIOLET);
         left(&p, r.left() + 28., y, title, pixel(22.), BRIGHT);
-        let full = rect(toggle.left() - 35., y - 13., 28., 26.);
+        let full = rect(toggle.left() - 33., y - 13., 28., 26.);
         let back = swarm::pill(
             ui,
             toggle,
@@ -184,8 +187,8 @@ impl App {
         tree.groups.all_hosts = true;
         tree.groups.usage.expected_hosts = Some(self.swarm.coverage().1);
         let before = tree.filter.clone();
-        let mode = rect(full.left() - 67., y - 13., 60., 26.);
-        let (name, icon) = if tree.is_tasks() && !tree.is_usage() {
+        let mode = shortcut(1.).translate(vec2(-33., 0.));
+        let (name, icon) = if tree.is_tasks() {
             ("Tree", Glyph::Tree)
         } else {
             ("Tasks", Glyph::Group)
@@ -198,7 +201,25 @@ impl App {
             CYAN,
             "Switch between task totals and process trees",
         ) {
-            tree.set_tasks(!tree.is_tasks() || tree.is_usage());
+            tree.set_tasks(!tree.is_tasks());
+        }
+        let other = shortcut(2.).translate(vec2(-33., 0.));
+        let (name, icon) = if tree.is_usage() {
+            ("Tasks", Glyph::Group)
+        } else {
+            ("Usage", Glyph::App)
+        };
+        if swarm::pill(
+            ui,
+            other,
+            name,
+            icon,
+            VIOLET,
+            "Switch between usage and individual tasks",
+        ) {
+            let usage = !tree.is_usage();
+            tree.set_tasks(true);
+            tree.filter.usage = usage;
         }
         let y = y + 30.;
         if !tree.is_tasks() {
@@ -224,7 +245,7 @@ impl App {
                 }
                 x += w + 2.;
             }
-            let cpu = right(&p, r.right() - 12., y, "Swarm CPU", sans(12.), MINT);
+            let cpu = right(&p, r.right() - 14., y, "Swarm CPU", sans(12.), MINT);
             ui.interact(cpu, ui.scope_id().with("branch-share"), Sense::hover())
             .on_hover_text("Each branch includes all its children as a share of total Swarm CPU capacity. ~ indicates partial coverage.");
         }

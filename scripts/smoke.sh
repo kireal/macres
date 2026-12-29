@@ -144,6 +144,7 @@ test_view swarm-tree --size 1080x720 --counters-only --still
 test_view swarm-groups --size 1080x720 --counters-only --still
 test_view swarm-tasks --size 1080x720 --counters-only --still
 test_view swarm-usage --size 1080x720 --counters-only --still
+test_view swarm-byte --size 1440x850 --counters-only --still
 test_view fleet-tasks --size 1080x720 --counters-only --still
 test_view fleet-tree --size 1080x720 --counters-only --still
 test_view fleet-launchers --size 1080x720 --counters-only --still

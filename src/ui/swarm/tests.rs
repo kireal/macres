@@ -1264,3 +1264,161 @@ fn usage_follows_the_dashboard_scope_and_opens_per_host_costs() {
         assert!(app.card_tree.as_ref().unwrap().is_usage());
     }
 }
+
+#[test]
+fn byte_and_report_share_usage_tasks_without_charging_another_machine() {
+    use crate::{
+        archive::cli::jobs::{TreeJob, tree_host},
+        process::tree::Launcher,
+    };
+    for size in [vec2(960., 630.), vec2(1440., 870.)] {
+        let (ctx, mut app) = fixture();
+        app.private = true;
+        app.byte.enabled = true;
+        app.set_dashboard(true);
+        app.swarm.peers = vec![
+            host("cpu", "Dispatcher"),
+            host("worker", "GPU worker"),
+            host("dev@orb", "Nested"),
+            host("held", "Held"),
+        ];
+        app.swarm.peers[3].held = true;
+        click_label(&ctx, &mut app, size, "Usage");
+        let watches = app
+            .swarm
+            .peers
+            .iter()
+            .map(|p| p.watch.clone())
+            .collect::<Vec<_>>();
+        let send = |i: usize| {
+            let mut sample = reading(60.);
+            sample.capacity = Some([4., 24., 12., 12.][i]);
+            let data = if i == 0 {
+                "|401,0,101,0,0,claude|402,401,102,50,1073741824,ssh"
+            } else {
+                "|401,0,101,0,0,sshd-session|402,401,102,50,3221225472,python3"
+            };
+            watches[i].send_test_tree(Status::Live(Instant::now(), sample), data)
+        };
+        assert!(send(0) && send(1) && !send(2) && !send(3));
+        let jobs = (0..2)
+            .map(|i| TreeJob {
+                id: format!("job-{i}"),
+                task: "Prepare images".into(),
+                host: tree_host(&watches[i].host.history_key()),
+                pid: 402,
+                name: ["ssh", "python3"][i].into(),
+                started_ms: 7,
+                launcher: Launcher {
+                    agent: "Claude".into(),
+                    session: "prep-42".into(),
+                },
+                ssh_link: Some("join".into()),
+                command_hint: None,
+            })
+            .collect();
+        app.card_tree.as_mut().unwrap().test_declarations(jobs);
+        if size.x < 1300. {
+            app.dialog = Some(Dialog::Guide);
+        }
+        let draw = |app: &mut App| {
+            render(&ctx, app, size, vec![]);
+            render(&ctx, app, size, vec![])
+        };
+        let sees = |out: &FullOutput, text: &str| labels(out).any(|(s, _)| s.contains(text));
+        let out = draw(&mut app);
+        assert!(app.byte.wants_tasks() && !app.can_mirror());
+        assert!(
+            app.task_feed.is_none(),
+            "Usage already owns the task partition"
+        );
+        for label in [
+            "TASKS BY HOST",
+            "Prepare images",
+            "14.00 cores",
+            "4.00 GiB",
+            "Task report",
+            "2/3 hosts",
+        ] {
+            assert!(sees(&out, label), "missing {label} at {size:?}");
+        }
+        click_label(&ctx, &mut app, size, "Task RAM");
+        assert!(sees(&draw(&mut app), "75% of its RAM"));
+        click_label(&ctx, &mut app, size, "By host");
+        let out = draw(&mut app);
+        assert!(sees(&out, "GPU worker leads") && sees(&out, "12.00 cores"));
+        click_label(&ctx, &mut app, size, "Task report");
+        assert_eq!(app.dialog, Some(Dialog::Report));
+        let out = draw(&mut app);
+        assert!(app.report.tasks_live() && !app.can_mirror());
+        assert!(sees(&out, "2/3 hosts measured") && sees(&out, "14.00 cores"));
+        assert!(send(0) && send(1) && !send(2) && !send(3));
+        click_label(&ctx, &mut app, size, "Freeze");
+        assert!(!app.report.tasks_live() && !send(0) && !send(1));
+        click_label(&ctx, &mut app, size, "GPU worker");
+        let out = draw(&mut app);
+        assert!(sees(&out, "12.00 cores") && sees(&out, "3.00 GiB") && !sees(&out, "14.00 cores"));
+        click_label(&ctx, &mut app, size, "Dispatcher");
+        let out = draw(&mut app);
+        assert!(sees(&out, "2.00 cores") && sees(&out, "1.00 GiB"));
+        click_label(&ctx, &mut app, size, "Personal Swarm");
+        click_label(&ctx, &mut app, size, "Prepare images");
+        let out = draw(&mut app);
+        assert!(sees(&out, "12.00") && sees(&out, "2.00"));
+        click_label(&ctx, &mut app, size, "Resume");
+        assert!(send(1));
+        let out = draw(&mut app);
+        assert!(sees(&out, "1/3 hosts measured") && !sees(&out, "14.00 cores"));
+        render(&ctx, &mut app, size, vec![key(Key::Escape)]);
+        assert!(app.dialog.is_none());
+        app.set_dashboard(false);
+        let out = draw(&mut app);
+        assert!(!sees(&out, "Prepare images") && !sees(&out, "GPU worker"));
+    }
+}
+
+#[test]
+fn compact_card_actions_and_usage_costs_keep_the_same_alignment() {
+    for size in [vec2(960., 630.), vec2(1360., 850.), vec2(1500., 850.)] {
+        let (ctx, mut app) = fixture();
+        app.byte.enabled = size.x == 1360.;
+        app.private = true;
+        app.set_dashboard(true);
+        app.swarm.peers = vec![host("build", "Build host")];
+        let draw = |app: &mut App| {
+            render(&ctx, app, size, vec![]);
+            render(&ctx, app, size, vec![])
+        };
+        let bounds = |out: &FullOutput, label: &str| {
+            labels(out)
+                .find(|(s, _)| *s == label)
+                .unwrap_or_else(|| panic!("missing {label} at {size:?}"))
+                .1
+        };
+        let out = draw(&mut app);
+        let buttons = ["Usage", "Tasks", "Tree"].map(|name| bounds(&out, name));
+        assert!(buttons[0].left() > bounds(&out, "TOP PROCESSES").right());
+        assert!(
+            buttons
+                .windows(2)
+                .all(|pair| pair[0].right() < pair[1].left()
+                    && (pair[0].center().y - pair[1].center().y).abs() < 1.)
+        );
+        click_label(&ctx, &mut app, size, "Usage");
+        assert!(app.swarm.peers[0].watch.send_test_tree(
+            Status::Live(Instant::now(), reading(50.)),
+            "|12,1,11,0,0,claude|13,12,12,50,1073741824,pytest"
+        ));
+        let out = draw(&mut app);
+        let cpu = bounds(&out, "CPU cores").right();
+        for name in ["Usage", "Tasks"] {
+            if name == "Tasks" {
+                click_label(&ctx, &mut app, size, name);
+            }
+            let out = draw(&mut app);
+            assert!((cpu - bounds(&out, "5.00").right()).abs() < 1.);
+            let ram = bounds(&out, "1.00 GiB").right();
+            assert!(ram > cpu + 60. && (ram - bounds(&out, "RAM").right()).abs() < 1.);
+        }
+    }
+}

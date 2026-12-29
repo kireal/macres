@@ -25,6 +25,7 @@ struct TaskRow {
 
 #[derive(Default)]
 pub(super) struct View {
+    snapshot: std::sync::OnceLock<Arc<brief::Snapshot>>,
     rows: Vec<TaskRow>,
     open: Option<Key>,
     total: Cost,
@@ -115,7 +116,10 @@ impl View {
         machines: &[Machine],
         query: &str,
         order: Order,
+        usage: Option<&mut usage::View>,
     ) {
+        let mut collector = usage.as_ref().map(|_| usage::Collector::default());
+        self.snapshot.take();
         self.rows.clear();
         self.partial = false;
         self.total = Cost::default();
@@ -140,6 +144,10 @@ impl View {
         for (id, group) in groups {
             let mut parts = group.parts;
             let mut missing = group.missing;
+            let incomplete = !missing.is_empty() || parts.iter().any(|p| !p.active);
+            if let Some(out) = &mut collector {
+                out.partial |= incomplete;
+            }
             for part in parts.iter().filter(|part| !part.active) {
                 for node in &part.forest.nodes {
                     if node.task.launcher.is_some() {
@@ -156,6 +164,10 @@ impl View {
             }
             let (owner, session) = owner_name(&id.0);
             let run = Run::join(parts);
+            let assignments = run.assignments(|i| machines[i].capacity.map(|c| c / 100.));
+            if let Some(out) = &mut collector {
+                out.add(&id.0, &run, &assignments, incomplete || run.forest.partial);
+            }
             // A bare, unreported SSH connection or an idle login shell has
             // no identifiable work. It remains visible under Process trees.
             if matches!(id.0, Origin::Ssh(_))
@@ -171,7 +183,7 @@ impl View {
             {
                 continue;
             }
-            for cost in run.assignments(|i| machines[i].capacity.map(|c| c / 100.)) {
+            for cost in assignments {
                 let absent = cost.dispatch.is_none()
                     && !cost.background
                     && !cost.shared
@@ -243,6 +255,9 @@ impl View {
                 self.unavailable += 1;
             }
         }
+        if let (Some(view), Some(collection)) = (usage, collector) {
+            view.refresh(collection, machines, query);
+        }
         self.hosts = hosts.len();
         // A whole reported run can go missing even as independent runs
         // continue reporting. Only the aggregate loses precision in that case.
@@ -313,3 +328,59 @@ fn location(cost: &Assignment, machines: &[Machine]) -> String {
 mod draw;
 #[cfg(test)]
 mod tests;
+
+impl View {
+    pub(super) fn snapshot(
+        &self,
+        machines: &[Machine],
+        swarm: bool,
+        failed: bool,
+    ) -> Arc<brief::Snapshot> {
+        self.snapshot
+            .get_or_init(|| {
+                let hosts = machines
+                    .iter()
+                    .map(|m| brief::Host {
+                        id: m.id.clone(),
+                        name: m.title.clone(),
+                        eligible: m.eligible,
+                        measured: m.contributes
+                            && m.forest.as_ref().is_some_and(|f| !f.nodes.is_empty()),
+                        partial: m.forest.as_ref().is_some_and(|f| f.partial),
+                    })
+                    .collect();
+                let jobs = self
+                    .rows
+                    .iter()
+                    .map(|row| brief::Job {
+                        id: Id::unique(("brief-task", &row.id)),
+                        name: row.title.clone(),
+                        agent: row.agent.clone(),
+                        session: row.session.clone(),
+                        reported: row.cost.label.is_some(),
+                        support: row.cost.shared || row.cost.background,
+                        partial: row.partial,
+                        total: row.cost.totals,
+                        hosts: row.cost.hosts.clone(),
+                    })
+                    .collect();
+                let ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis() as i64;
+                let when = format!(
+                    "{}:{:02}",
+                    crate::archive::local_stamp(ms, true),
+                    ms / 1000 % 60
+                );
+                Arc::new(brief::Snapshot {
+                    hosts,
+                    jobs,
+                    partial: self.partial || failed,
+                    swarm,
+                    when,
+                })
+            })
+            .clone()
+    }
+}

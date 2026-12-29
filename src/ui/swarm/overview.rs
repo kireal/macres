@@ -357,31 +357,38 @@ impl View {
         let x = r.left();
         let y = r.top() + 14.;
         Glyph::Task.paint(p, pos2(x + 10., y), 20., VIOLET);
-        let title = left(p, x + 28., y, "TOP PROCESSES", pixel(22.), BRIGHT);
+        left(
+            p,
+            x + 28.,
+            y,
+            "TOP PROCESSES",
+            pixel(if r.width() < 312. { 20. } else { 22. }),
+            BRIGHT,
+        );
         let coverage = board.ranked_hosts.count_ones();
         let count = self.coverage().1;
-        if coverage as usize != count {
-            let header = rect(
-                title.right() + 4.,
-                y - 10.,
-                r.right() - title.right() - 160.,
-                20.,
-            );
-            let summary = if header.width() >= 80. {
-                format!("{coverage}/{count} hosts")
+        let end = r.right() - 11.;
+        let cpu = end - 89.;
+        let h = y + 33.5;
+        let label = if coverage as usize != count {
+            format!("Process  ·  {coverage}/{count} hosts")
+        } else {
+            "Process / Host".to_owned()
+        };
+        fit(
+            p,
+            rect(x + 3., h - 10., cpu - x - 80., 20.),
+            &label,
+            sans(11.5),
+            if coverage as usize != count {
+                GOLD
             } else {
-                format!("{coverage}/{count}")
-            };
-            fit(p, header, &summary, mono(12.), GOLD, true);
-        }
-        let end = r.right();
-        let cpu = end - if r.width() > 375. { 116. } else { 88. };
-        let h = y + 26.;
-        if r.width() > 390. {
-            left(p, x + 74., h, "Process / Host", sans(12.), MUTED);
-        }
-        right(p, cpu, h, "Swarm CPU", sans(12.), MUTED);
-        right(p, end, h, "Memory", sans(12.), MUTED);
+                MUTED
+            },
+            false,
+        );
+        right(p, cpu, h, "Swarm CPU", sans(11.5), MUTED);
+        right(p, end, h, "RAM", sans(11.5), MUTED);
         ui.interact(r.with_min_y(h-10.).with_max_y(h+8.),ui.scope_id().with("rank-hint"),Sense::hover())
           .on_hover_text("CPU shows the share of total Swarm capacity. Close readings keep their order. Memory uses the local footprint or remote resident size. Click a row to inspect its host.");
         let top = h + 14.;
@@ -408,7 +415,7 @@ impl View {
             if i > 0 {
                 hline(p, x, row.top(), row.width(), LINE);
             }
-            let label = rect(x, y - 20., cpu - x - 61., 20.);
+            let label = rect(x + 3., y - 20., cpu - x - 84., 20.);
             crate::ui::activity::name(p, label, &task.name, BRIGHT);
             let host = self.host_name(item.host);
             let location = format!("{host}  ·  {}", task.pid);

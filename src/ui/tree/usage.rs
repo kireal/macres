@@ -85,69 +85,76 @@ fn share(cpu: bool, t: Cost, total: Cost) -> f32 {
     if d > 0. { n / d } else { 0. }
 }
 
-fn collect(
-    groups: BTreeMap<groups::Id, groups::Branches>,
-    machines: &[Machine],
-) -> BTreeMap<Owner, Costs> {
-    let mut map = BTreeMap::<Owner, Costs>::new();
-    let mut claimed = HashSet::new();
-    for ((origin, _), group) in groups {
-        let mut parts = group.parts;
-        let partial =
-            !group.missing.is_empty() || parts.iter().any(|p| !p.active || p.forest.partial);
-        parts.retain(|p| p.active);
-        if parts.is_empty() {
-            continue;
-        }
-        let owner = match &origin {
+// Tasks and Usage consume one partition of the same observation. Byte
+// can then explain tasks without another tree traversal or board read.
+#[derive(Default)]
+pub(super) struct Collector {
+    map: BTreeMap<Owner, Costs>,
+    claimed: HashSet<(usize, Key)>,
+    pub partial: bool,
+}
+
+impl Collector {
+    pub fn add(
+        &mut self,
+        origin: &Origin,
+        run: &Run,
+        jobs: &[crate::process::tree::Assignment],
+        partial: bool,
+    ) {
+        let owner = match origin {
             Origin::Reported(run) => Owner::Run(run.clone()),
-            Origin::Agent(..) => Owner::App(analytics::owner_name(&origin).0.into()),
+            Origin::Agent(..) => Owner::App(analytics::owner_name(origin).0.into()),
             Origin::Ssh(_) => Owner::Ssh,
         };
-        let costs = map.entry(owner).or_default();
-        let run = Run::join(parts);
+        let costs = self.map.entry(owner).or_default();
         for (&machine, n) in run.machine.iter().zip(&run.forest.nodes) {
-            claimed.insert((machine, n.task.key()));
+            self.claimed.insert((machine, n.task.key()));
         }
-        for job in run.assignments(|i| machines[i].capacity.map(|c| c / 100.)) {
+        for job in jobs {
             let name = job.label.as_deref().unwrap_or_else(|| {
                 if job.background {
                     "App & helpers"
                 } else {
-                    analytics::activity_name(&job, &origin)
+                    analytics::activity_name(job, origin)
                 }
             });
-            for (host, t) in job.hosts {
+            for (&host, &t) in &job.hosts {
                 costs.add(host, name, t, partial);
             }
         }
     }
-    // Cover ordinary apps too. Never charge a helper already included in
-    // an agent's run a second time via its macOS application bundle.
-    for (host, m) in machines.iter().enumerate().filter(|(_, m)| m.contributes) {
-        let Some(forest) = &m.forest else {
-            continue;
-        };
-        let factor = m.capacity.map(|c| c / 100.);
-        for (i, n) in forest.nodes.iter().enumerate() {
-            if claimed.contains(&(host, n.task.key())) {
+    fn finish(self, machines: &[Machine]) -> BTreeMap<Owner, Costs> {
+        let Self {
+            mut map, claimed, ..
+        } = self;
+        // Cover ordinary apps too. Never charge a helper already included in
+        // an agent's run a second time via its macOS application bundle.
+        for (host, m) in machines.iter().enumerate().filter(|(_, m)| m.contributes) {
+            let Some(forest) = &m.forest else {
                 continue;
+            };
+            let factor = m.capacity.map(|c| c / 100.);
+            for (i, n) in forest.nodes.iter().enumerate() {
+                if claimed.contains(&(host, n.task.key())) {
+                    continue;
+                }
+                let app = m
+                    .apps
+                    .get(i)
+                    .and_then(|a| a.as_deref())
+                    .unwrap_or(&n.task.name);
+                let costs = map.entry(Owner::App(app.to_owned())).or_default();
+                costs.add(
+                    host,
+                    &n.task.name,
+                    Cost::on_host(n, factor, true),
+                    forest.partial,
+                );
             }
-            let app = m
-                .apps
-                .get(i)
-                .and_then(|a| a.as_deref())
-                .unwrap_or(&n.task.name);
-            let costs = map.entry(Owner::App(app.to_owned())).or_default();
-            costs.add(
-                host,
-                &n.task.name,
-                Cost::on_host(n, factor, true),
-                forest.partial,
-            );
         }
+        map
     }
-    map
 }
 
 impl View {
@@ -160,12 +167,7 @@ impl View {
         }
     }
 
-    pub fn refresh(
-        &mut self,
-        groups: BTreeMap<groups::Id, groups::Branches>,
-        machines: &[Machine],
-        query: &str,
-    ) {
+    pub fn refresh(&mut self, groups: Collector, machines: &[Machine], query: &str) {
         let changed = self.query != query;
         if changed {
             self.query = query.to_owned();
@@ -179,11 +181,9 @@ impl View {
             .map(|r| (r.id, r.score))
             .collect::<BTreeMap<_, _>>();
         self.total = Cost::default();
-        self.partial = machines.iter().any(|m| m.contributes && m.forest.is_none())
-            || groups
-                .values()
-                .any(|g| !g.missing.is_empty() || g.parts.iter().any(|p| !p.active));
-        for (id, costs) in collect(groups, machines) {
+        self.partial =
+            machines.iter().any(|m| m.contributes && m.forest.is_none()) || groups.partial;
+        for (id, costs) in groups.finish(machines) {
             let title = id.title();
             if !query.is_empty()
                 && !title.to_lowercase().contains(query)

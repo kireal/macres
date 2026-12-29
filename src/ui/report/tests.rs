@@ -350,3 +350,23 @@ fn history_toolbar_buttons_fit_next_to_search_and_open_the_intended_sheet() {
         }
     }
 }
+
+#[test]
+fn tasks_now_works_from_this_mac_and_returns_to_the_same_history_cursor() {
+    let size = vec2(960., 630.);
+    let (ctx, mut app) = fixture();
+    app.private = true;
+    app.dialog = Some(Dialog::Report);
+    app.report = loaded(sample(4, 60, 1));
+    app.report.replay.seek(20, 2);
+    click_label(&ctx, &mut app, size, "Tasks now");
+    let out = render(&ctx, &mut app, size, vec![]);
+    assert!(app.report.tasks_live() && !app.can_mirror());
+    assert!(labels(&out).any(|(t, _)| t == "TASK REPORT"));
+    assert!(labels(&out).any(|(t, _)| t == "This Mac"));
+    assert!(!labels(&out).any(|(t, _)| t == "Replay" || t == "Personal Swarm"));
+    click_label(&ctx, &mut app, size, "History");
+    assert!(!app.report.is_tasks());
+    assert_eq!((app.report.replay.bin, app.report.replay.host), (20, 2));
+    assert!(app.task_feed.is_none());
+}

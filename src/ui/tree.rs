@@ -1,6 +1,7 @@
 //! The desktop tree uses an independent forest for each source. Only the
 //! current sheet retains it. There is no joined process namespace.
 mod analytics;
+pub(super) mod brief;
 mod draw;
 mod groups;
 mod inline;
@@ -47,6 +48,7 @@ pub(super) struct Input<'a> {
     pub title: String,
     pub state: (String, Color32),
     pub capacity: Option<f32>,
+    pub eligible: bool,
     pub contributes: bool,
     pub memory: Option<u64>,
     pub data: Data<'a>,
@@ -58,6 +60,7 @@ struct Machine {
     title: String,
     state: (String, Color32),
     capacity: Option<f32>,
+    eligible: bool,
     contributes: bool,
     memory: Option<u64>,
     forest: Option<Arc<Forest>>,
@@ -111,6 +114,7 @@ impl Machine {
             title: String::new(),
             state: (String::new(), MUTED),
             capacity: None,
+            eligible: true,
             contributes: false,
             memory: None,
             revision: None,
@@ -128,6 +132,8 @@ impl Machine {
         self.host = input.host;
         self.title = input.title;
         self.state = input.state;
+        self.dirty |= self.eligible != input.eligible;
+        self.eligible = input.eligible;
         self.contributes = input.contributes;
         self.capacity = input.capacity;
         self.memory = input.memory;
@@ -399,6 +405,17 @@ impl App {
             sans(13.),
             MUTED,
         );
+        if swarm::pill(
+            ui,
+            rect(r.right() - 171., y - 14., 126., 28.),
+            "Task report",
+            Glyph::Talk,
+            VIOLET,
+            "See task costs across the dashboard or on one machine",
+        ) {
+            self.report.open_tasks();
+            self.dialog = Some(Dialog::Report);
+        }
         let mut panel = self.tree.take().unwrap_or_default();
         panel.groups.read_board = !self.private && self.capture.is_none();
         if !panel.frozen {
@@ -419,6 +436,7 @@ impl App {
             host: Some(crate::archive::cli::jobs::tree_host("local")),
             title: "This Mac".into(),
             capacity: crate::swarm::Reading::from(&self.sample.host).capacity,
+            eligible: true,
             contributes: !self.table.stale && state == "LIVE",
             state: if self.table.stale {
                 ("Last reading".into(), GOLD)

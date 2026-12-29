@@ -33,7 +33,7 @@ enum Request {
     Hint(&'static str),
 }
 
-fn span(words: &[&str]) -> Result<Option<usize>, ()> {
+pub(in crate::ui::byte) fn span(words: &[&str]) -> Result<Option<usize>, ()> {
     let mut minutes = None;
     for (i, word) in words.iter().enumerate() {
         let n = word.bytes().take_while(u8::is_ascii_digit).count();

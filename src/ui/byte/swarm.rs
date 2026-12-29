@@ -3,6 +3,7 @@
 mod history;
 use super::*;
 use crate::swarm::{Reading, aggregate::Totals};
+pub(super) use history::span as history_span;
 
 const SHORTCUTS: [&str; 3] = ["Last hour", "CPU jumps", "Fit 4 agents"];
 
@@ -370,6 +371,7 @@ impl Byte {
     ) {
         let Some(view) = view else {
             if let Some(state) = self.swarm.take() {
+                self.tasks = Default::default();
                 (self.talk, self.next, self.turn) = state.saved;
                 self.draft.clear();
                 self.rebuild();
@@ -392,6 +394,7 @@ impl Byte {
                     .refresh_live(view, private, state.snapshot.expected);
             }
         } else {
+            self.clear_tasks();
             let snapshot = view.byte_snapshot(private);
             self.swarm = Some(State::new(snapshot, (self.talk, self.next, self.turn)));
             self.talk = Conversation::Auto;
@@ -418,22 +421,26 @@ impl Byte {
         let width = (r.width() + 5.) / 3.;
         let cell = |i: usize, y| rect(r.left() + i as f32 * width, y, width - 5., h);
         let mut y = r.top();
-        for (i, (label, q)) in [
-            ("Recap", Question::Recap),
-            ("Changes", Question::Change),
-            ("Hosts", Question::Coverage),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            if prompt(
-                ui,
-                p,
-                cell(i, y),
-                label,
-                self.talk == Conversation::Swarm(q),
-            ) {
-                self.speak(Conversation::Swarm(q));
+        if self.tasks.context || self.wants_tasks() {
+            self.task_prompts(ui, p, rect(r.left(), y, r.width(), h));
+        } else {
+            for (i, (label, q)) in [
+                ("Recap", Question::Recap),
+                ("Changes", Question::Change),
+                ("Hosts", Question::Coverage),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if prompt(
+                    ui,
+                    p,
+                    cell(i, y),
+                    label,
+                    self.talk == Conversation::Swarm(q),
+                ) {
+                    self.speak(Conversation::Swarm(q));
+                }
             }
         }
         if self.archive_enabled {

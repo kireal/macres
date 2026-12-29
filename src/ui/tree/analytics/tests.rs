@@ -43,7 +43,7 @@ fn sample(reported: bool) -> (Machine, BTreeMap<groups::Id, groups::Branches>) {
 fn reporting_a_sibling_keeps_the_open_command_and_marks_only_the_affected_task_partial() {
     let mut view = View::default();
     let (m, groups) = sample(false);
-    view.refresh(groups, &[m], "", Order::Cpu);
+    view.refresh(groups, &[m], "", Order::Cpu, None);
     assert_eq!(view.count(), 2);
     assert_eq!(view.rows.len(), 3);
     let test = view.rows.iter().find(|r| r.title == "Test").unwrap();
@@ -51,7 +51,7 @@ fn reporting_a_sibling_keeps_the_open_command_and_marks_only_the_affected_task_p
     view.open = Some(test.id.clone());
     for reported in [true, false] {
         let (m, groups) = sample(reported);
-        view.refresh(groups, &[m], "", Order::Cpu);
+        view.refresh(groups, &[m], "", Order::Cpu, None);
         let test = view
             .rows
             .iter()
@@ -80,17 +80,17 @@ fn reporting_a_sibling_keeps_the_open_command_and_marks_only_the_affected_task_p
 fn a_disconnected_host_loses_its_charges_and_recovers_on_the_next_live_tree() {
     let mut view = View::default();
     let (mut m, groups) = sample(false);
-    view.refresh(groups, std::slice::from_ref(&m), "", Order::Cpu);
+    view.refresh(groups, std::slice::from_ref(&m), "", Order::Cpu, None);
     m.contributes = false;
     m.forest = None;
-    view.refresh(BTreeMap::new(), &[m], "", Order::Cpu);
+    view.refresh(BTreeMap::new(), &[m], "", Order::Cpu, None);
     assert_eq!(
         (view.count(), view.total.memory, view.lost_hosts),
         (0, 0, 1)
     );
     assert!(view.partial);
     let (m, groups) = sample(false);
-    view.refresh(groups, &[m], "", Order::Cpu);
+    view.refresh(groups, &[m], "", Order::Cpu, None);
     assert_eq!(
         (view.count(), view.total.memory, view.lost_hosts),
         (2, 1750, 0)

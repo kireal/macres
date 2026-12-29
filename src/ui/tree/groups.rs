@@ -251,11 +251,13 @@ impl Groups {
                     .missing
                     .insert(Some(task));
             }
-            if filter.usage {
-                self.usage.refresh(groups, machines, &needle);
-            } else {
-                self.tasks.refresh(groups, machines, &needle, filter.order);
-            }
+            self.tasks.refresh(
+                groups,
+                machines,
+                &needle,
+                filter.order,
+                filter.usage.then_some(&mut self.usage),
+            );
             return;
         }
         let focus = filter.focus.map(|key| {
@@ -374,7 +376,7 @@ impl Group {
         );
         hline(p, r.left(), r.bottom() - 1., r.width(), EDGE);
         let y = r.center().y;
-        let x = r.left() + 16.;
+        let x = r.left() + 18.;
         if closed {
             Glyph::ArrowRight.paint(p, pos2(x, y), 11., CYAN);
         } else {
@@ -394,11 +396,10 @@ impl Group {
         } else {
             let ram = usage.value(usage.ram_count, fmt::sized(usage.ram));
             let cores = usage.value(usage.cpu_count, format!("{:.2} cores", usage.cpu));
-            let ram_x = r.right() - 13.;
-            let core_x = ram_x - if r.width() < 800. { 113. } else { 143. };
-            right(p, ram_x, y, ram, mono(12.5), BLUE);
-            right(p, core_x, y, cores, mono(12.5), MINT);
-            core_x - 103.
+            let columns = rows::columns(r, true);
+            fit(p, columns[5], &ram, mono(12.5), BLUE, true);
+            fit(p, columns[4], &cores, mono(12.5), MINT, true);
+            columns[4].left() - 8.
         };
         let noun = if usage.count == 1 {
             "process"
@@ -487,6 +488,7 @@ mod tests {
             state: ("LIVE".into(), MINT),
             capacity: Some(4. * (1. + f32::from(i))),
             memory: Some(1000),
+            eligible: true,
             contributes: true,
             data: Data::Remote(Some(Arc::new(Forest::new(tasks, false)))),
         });
