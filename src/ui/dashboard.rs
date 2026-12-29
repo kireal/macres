@@ -3,6 +3,7 @@ use super::{
     format as fmt,
     glyph::Glyph,
     style::*,
+    tiles::{Action, Tiles},
 };
 use crate::{
     history::{History, Metric, percent},
@@ -59,6 +60,7 @@ impl Instrument {
 }
 
 pub struct Dashboard<'a> {
+    pub(super) tiles: Tiles,
     pub data: &'a Sample,
     pub history: &'a History,
     pub seconds: u64,
@@ -128,33 +130,31 @@ impl Dashboard<'_> {
         }
     }
 
-    /// Keep CPU and power aligned across the two rows.
-    pub fn show(&self, ui: &Ui, r: Rect, top_height: f32, gap: f32) -> Option<Instrument> {
-        let width = r.width() - 2.0 * gap;
-        let cpu = (width * 0.4375).round();
-        let gpu = ((width - cpu) * 0.50).round();
-        let top = r.top();
-        let mid = top + top_height + gap;
-        let mut open = None;
-        for (row, widths) in [[cpu, gpu, width - cpu - gpu], [cpu, gpu, width - cpu - gpu]]
-            .iter()
-            .enumerate()
-        {
-            let mut x = r.left();
-            for (col, w) in widths.iter().enumerate() {
-                let panel_r = if row == 0 {
-                    rect(x, top, *w, top_height)
-                } else {
-                    rect(x, mid, *w, r.bottom() - mid)
-                };
-                let kind = Instrument::ALL[row * 3 + col];
-                if self.instrument(ui, panel_r, kind) {
-                    open = Some(kind);
-                }
-                x += w + gap;
+    pub(super) fn show(&self, ui: &Ui, r: Rect, top_height: f32, gap: f32) -> Option<Action> {
+        let mut panels = self.tiles.panels(r, top_height, gap).peekable();
+        if panels.peek().is_none() {
+            return super::detail::action(
+                ui,
+                r.with_max_x(r.left() + 136.),
+                "Edit Layout",
+                Glyph::Edit,
+            )
+            .then_some(Action::Edit);
+        }
+        let mut action = None;
+        for (kind, panel) in panels {
+            if self.instrument(ui, panel, kind) {
+                action = Some(Action::Open(kind));
             }
         }
-        open
+        ui.interact(r, ui.scope_id().with("dashboard-menu"), Sense::hover())
+            .container_context_menu(|ui| {
+                if ui.button("Edit Layout").clicked() {
+                    action = Some(Action::Edit);
+                    ui.close();
+                }
+            });
+        action
     }
 
     fn instrument(&self, ui: &Ui, r: Rect, kind: Instrument) -> bool {
@@ -271,6 +271,39 @@ impl Dashboard<'_> {
             }
             return clicked;
         }
+        // A percentage tile can move into the shorter row. Give its
+        // reading the subtitle slot so the history still has room.
+        if r.height() < 180. {
+            let h = &self.data.host;
+            let (metric, value) = match kind {
+                Instrument::Cpu => (Metric::Cpu, h.cpu_valid.then_some(h.cpu_pct)),
+                Instrument::Gpu => (
+                    Metric::Gpu,
+                    self.data.gpu.as_ref().and_then(|g| g.usage_pct),
+                ),
+                Instrument::Memory => (Metric::Memory, percent(h.memory.used, h.memory.total)),
+                _ => unreachable!(),
+            };
+            fit(
+                &p,
+                inner
+                    .with_min_x(header.right() + 5.)
+                    .with_min_y(top - 14.)
+                    .with_max_y(top + 14.),
+                &fmt::percent(value),
+                mono(15.),
+                accent,
+                true,
+            );
+            graph(
+                ui,
+                body,
+                &[self.trace(title, metric, accent)],
+                false,
+                body.height() >= 88.,
+            );
+            return response.clicked();
+        }
         let name = self.subtitle(kind);
         let end = inner.right() - if hovered { 20.0 } else { 0.0 };
         let font = sans(if r.width() < 330. { 12. } else { 13.5 });
@@ -332,7 +365,7 @@ impl Dashboard<'_> {
             );
             edge -= 55.;
         }
-        if data.freq_mhz > 0 {
+        if data.freq_mhz > 0 && edge - end >= 82. {
             right(
                 p,
                 edge,
@@ -372,7 +405,7 @@ impl Dashboard<'_> {
         graph(ui, plot, &[trace], false, !compact);
 
         let y = footer - 3.;
-        if stats.count > 0 {
+        if stats.count > 0 && r.width() >= 330. && data.cpu_valid && count > 0 {
             let font = mono(if compact { 11.5 } else { 12.5 });
             right(
                 p,
@@ -599,31 +632,33 @@ impl Dashboard<'_> {
             pal.muted,
             false,
         );
-        for (i, (name, w, color)) in [
-            ("CPU", self.data.power.cpu_watts, pal.accent),
-            ("GPU", self.data.gpu_watts(), pal.secondary),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let x = split + i as f32 * pitch;
-            let title_y = y - if stacked { 7. } else { 0. };
-            fill(p, rect(x + 5., title_y - 3., 6., 6.), color);
-            left(
-                p,
-                x + 16.,
-                title_y,
-                name,
-                sans(12.),
-                if stacked { color } else { pal.muted },
-            );
-            let amount = fmt::watts(w);
-            let width = if stacked { pitch - 3. } else { pitch - 46. };
-            let font = mono(13_f32.min(width / (amount.len() as f32 * 0.61)));
-            if stacked {
-                left(p, x + 5., y + 8., amount, font, pal.text);
-            } else {
-                right(p, x + pitch - 8., y, amount, font, pal.text);
+        if split >= end + 5. {
+            for (i, (name, w, color)) in [
+                ("CPU", self.data.power.cpu_watts, pal.accent),
+                ("GPU", self.data.gpu_watts(), pal.secondary),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let x = split + i as f32 * pitch;
+                let title_y = y - if stacked { 7. } else { 0. };
+                fill(p, rect(x + 5., title_y - 3., 6., 6.), color);
+                left(
+                    p,
+                    x + 16.,
+                    title_y,
+                    name,
+                    sans(12.),
+                    if stacked { color } else { pal.muted },
+                );
+                let amount = fmt::watts(w);
+                let width = if stacked { pitch - 3. } else { pitch - 46. };
+                let font = mono(13_f32.min(width / (amount.len() as f32 * 0.61)));
+                if stacked {
+                    left(p, x + 5., y + 8., amount, font, pal.text);
+                } else {
+                    right(p, x + pitch - 8., y, amount, font, pal.text);
+                }
             }
         }
         graph(

@@ -80,7 +80,7 @@ impl App {
                 (vec2(876.0, 646.0).min(dims), name, g, c)
             }
             Dialog::Settings => (
-                vec2(742.0, 587. + appearance::PICKER_HEIGHT).min(dims),
+                vec2(742.0, 629. + appearance::PICKER_HEIGHT).min(dims),
                 if pal.id == Skin::MacOS {
                     "Settings"
                 } else {
@@ -330,7 +330,7 @@ impl App {
                         ) {
                             self.dialog = Some(Dialog::Licenses);
                         }
-                        let height = 501. + appearance::PICKER_HEIGHT;
+                        let height = 543. + appearance::PICKER_HEIGHT;
                         if content.height() < height {
                             scroll(ui, content, height, |ui, r| self.settings(ui, r));
                         } else {
@@ -646,10 +646,21 @@ impl App {
         let x = r.left();
         let painter = ui.painter().clone();
         let p = &painter;
-        let y = r.top() + 28.0;
+        let y = r.top() + 70.0;
         let row = |name: &str, line: f32| {
             left(p, x, line, name, sans(15.0), pal.text);
         };
+        row("This Mac dashboard", y - 42.);
+        if action(
+            ui,
+            rect(r.right() - 143., y - 57., 143., 30.),
+            "Edit Layout",
+            Glyph::Edit,
+        ) {
+            self.set_dashboard(false);
+            self.editing_tiles = true;
+            self.dialog = None;
+        }
         row("Refresh all hosts", y);
         row("History window", y + 45.0);
         for (i, ms) in CADENCES.into_iter().enumerate() {

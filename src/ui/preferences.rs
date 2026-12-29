@@ -1,6 +1,6 @@
 //! Local display preferences only. Process names, filters, measurements and
 //! window contents never enter this file. Snapshots don't read or save it.
-use super::{CADENCES, Skin, WINDOWS};
+use super::{CADENCES, Skin, WINDOWS, tiles::Tiles};
 use crate::process::{Column, Sort};
 use std::{
     fs, io,
@@ -40,6 +40,7 @@ impl MonitoringSave {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Preferences {
     pub theme: Skin,
+    pub tiles: Tiles,
     pub millis: u64,
     pub history: u64,
     pub recording: crate::archive::Mode,
@@ -68,6 +69,7 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             theme: Skin::default(),
+            tiles: Tiles::default(),
             millis: 1000,
             history: 60,
             recording: crate::archive::Mode::default(),
@@ -120,6 +122,7 @@ impl Preferences {
             };
             let val = val.trim();
             match key.trim() {
+                "tiles" => p.tiles = Tiles::parse(val).unwrap_or(p.tiles),
                 "theme" => p.theme = Skin::parse(val).unwrap_or(p.theme),
                 "interval_ms" => {
                     p.millis = val
@@ -184,8 +187,9 @@ impl Preferences {
     }
     fn encode(&self) -> String {
         format!(
-            "theme={}\ninterval_ms={}\nhistory_s={}\nrecording={}\nbackground_swarm={}\nlocal_containers={}\nviewer_port={}\nviewer_host={}\ngpu_sensors={}\nmotion={}\nbyte_reactions={}\nbyte={}\nlookback_s={}\ngroup={}\npin={}\nsort={}\ndescending={}\n",
+            "theme={}\ntiles={}\ninterval_ms={}\nhistory_s={}\nrecording={}\nbackground_swarm={}\nlocal_containers={}\nviewer_port={}\nviewer_host={}\ngpu_sensors={}\nmotion={}\nbyte_reactions={}\nbyte={}\nlookback_s={}\ngroup={}\npin={}\nsort={}\ndescending={}\n",
             self.theme.key(),
+            self.tiles.encode(),
             self.millis,
             self.history,
             self.recording.label(),
@@ -326,6 +330,7 @@ impl Preferences {
         }
         merge!(
             theme,
+            tiles,
             millis,
             history,
             sensors,
@@ -426,6 +431,30 @@ mod tests {
             assert!(!disk.byte);
         }
     }
+    #[test]
+    fn layout_merges_independently_of_theme_and_cli_settings() {
+        let initial = Preferences::default();
+        let layout = Preferences::parse("tiles=-gpu:S,cpu:L,disk:M,network:L,power:M,memory:S");
+        assert_ne!(layout.tiles, initial.tiles);
+        let mut changed = initial.clone();
+        changed.apply_settings(&crate::control::settings::Request {
+            theme: Some(Skin::Winamp),
+            interval_ms: Some(500),
+            ..Default::default()
+        });
+        for (mut disk, closing) in [(layout.clone(), &changed), (changed.clone(), &layout)] {
+            disk.merge_display(&initial, closing);
+            assert_eq!(disk.tiles, layout.tiles);
+            assert_eq!(disk.theme, Skin::Winamp);
+            assert_eq!(disk.millis, 500);
+            assert_eq!(Preferences::parse(&disk.encode()), disk);
+        }
+        assert_eq!(
+            Preferences::parse("tiles=cpu:S,cpu:L\ninterval_ms=500").tiles,
+            initial.tiles
+        );
+    }
+
     #[test]
     fn every_graph_range_is_saved_independently_of_byte() {
         for seconds in WINDOWS {

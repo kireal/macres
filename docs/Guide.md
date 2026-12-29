@@ -50,6 +50,14 @@ shasum -a 256 MacRes-apple-silicon.dmg
 
 For the portable ZIP, use `shasum -a 256 MacRes-apple-silicon.zip`. Compare the full result with the line for that file. If they differ, discard the file and check the release version. When all three packages and the checksum file are together, `shasum -a 256 -c SHA256SUMS.txt` verifies them all.
 
+## Arrange tiles on This Mac
+
+Right-click a tile and choose **Edit Layout**, or open **Settings → Edit Layout**. Drag a tile onto another tile to move it to that position. The arrows move it one place at a time. Choose **S**, **M** or **L** to change how much of the row it uses. When only one tile remains, its size changes its height.
+
+Use **×** to remove a tile. Select its name beside **Add** to bring it back. If you remove every tile, **Edit Layout** stays above the list. **Reset** restores the original six tiles. Choose **Done** or press `Esc` to finish.
+
+The layout stays the same when you switch themes. The `1`–`6` shortcuts still open CPU, GPU, Memory, Power, Network and Disk I/O in that order, even for hidden tiles. Swarm and exported snapshots keep their own layouts.
+
 ## Read a chart
 
 Hover over a graph to see the value at the pointer. The readout stays in one place as you move. Click a panel or press a number from `1` to `6`. In the detail view, move or drag across the chart to add a sample column beside the current, minimum, average and peak readings. The time above that column tells you how far back you’re looking. Press `Esc` to return.
@@ -60,7 +68,7 @@ When sampling pauses, the graph holds its position until a fresh reading arrives
 
 In Winamp Classic, the lit segments in each dashboard column show the time-weighted average. A bright tick marks the highest reading. Point at the tick to inspect a short burst. Detail panels keep curves when several readings overlap.
 
-- **CPU** shows a strip of core meters just above Power. Hover for the load on one core. In the detail view, hover over a core for its active clock when available. E, P and S indicate efficiency, performance and super cores. When the Mac reports temperature, the panel adds a gold graph in degrees Celsius. The two graphs share the sample column. One missed reading leaves the current temperature blank. A second hides the temperature graph.
+- **CPU** shows a strip of core meters when there’s room. Hover for the load on one core. In the detail view, hover over a core for its active clock when available. E, P and S indicate efficiency, performance and super cores. When the Mac reports temperature, the panel adds a gold graph in degrees Celsius. The two graphs share the sample column. One missed reading leaves the current temperature blank. A second hides the temperature graph.
 - **GPU** shows graphics activity, clocks and memory. GPU memory comes from the same unified RAM as app memory. The panel separates GPU device load from time spent in active frequency states.
 - **Memory** shows pressure, wired and compressed memory, and swap.
 - **Power** shows available meters, fans and battery readings. The label beside the main number shows its scope. Fanless Macs have no fan reading.

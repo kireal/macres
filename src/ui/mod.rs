@@ -21,6 +21,7 @@ mod swarm;
 mod table;
 mod tabs;
 mod theme;
+mod tiles;
 pub(crate) use theme::Skin;
 #[cfg(test)]
 mod tests;
@@ -109,6 +110,8 @@ pub struct App {
     last_read: Option<Instant>,
     waiting_since: Option<Instant>,
     preferences: Option<Preferences>,
+    tiles: tiles::Tiles,
+    editing_tiles: bool,
     motion_override: Option<bool>,
     motion: bool,
     reactions_override: Option<bool>,
@@ -239,6 +242,8 @@ impl App {
             history: History::default(),
             last_read: None,
             waiting_since: Some(Instant::now()),
+            tiles: prefs.tiles,
+            editing_tiles: false,
             preferences: (options.snapshot.is_none()
                 && !options.counters_only
                 && !options.still
@@ -326,6 +331,7 @@ impl App {
 
     fn dashboard(&self) -> Dashboard<'_> {
         Dashboard {
+            tiles: self.tiles,
             data: &self.sample,
             history: &self.history,
             seconds: self.window,
@@ -339,6 +345,7 @@ impl App {
             return;
         };
         let prefs = Preferences {
+            tiles: self.tiles,
             theme: self.theme,
             millis: self.schedule.millis,
             history: self.window,
@@ -607,6 +614,10 @@ impl App {
             }
         }
         if key(Key::Escape) {
+            if self.editing_tiles {
+                self.editing_tiles = false;
+                return;
+            }
             let active = match self.table.pane {
                 Pane::Swarm => self.card_tree.as_mut(),
                 Pane::Processes => self.local_tree.as_mut(),
@@ -1388,17 +1399,34 @@ impl eframe::App for App {
         } else {
             None
         };
+        let combined = self.table.pane == Pane::Swarm && self.swarm.combined();
+        if self.table.expanded || combined {
+            self.editing_tiles = false;
+        }
         if !self.table.expanded {
             let top_h = (r.height() * 0.268).clamp(190.0, 322.0).round();
             let bottom_h = (r.height() * 0.173).clamp(130.0, 224.0).round();
-            let panels = body.with_max_y(body.top() + top_h + bottom_h + gap);
-            if self.table.pane == Pane::Swarm && self.swarm.combined() {
+            let height = if combined {
+                top_h + bottom_h + gap
+            } else {
+                self.tiles.height(top_h, bottom_h, gap)
+            };
+            let panels = body.with_max_y(body.top() + height);
+            if combined {
                 let area =
                     self.swarm
                         .overview_graphs(ui, panels, gap, self.window, self.transition);
                 self.swarm_processes(ui, area);
-            } else if let Some(which) = self.dashboard().show(ui, panels, top_h, gap) {
-                self.dialog = Some(Dialog::Instrument(which));
+            } else if self.editing_tiles {
+                if self.tiles.edit(ui, panels, top_h, gap) {
+                    self.editing_tiles = false;
+                }
+            } else {
+                match self.dashboard().show(ui, panels, top_h, gap) {
+                    Some(tiles::Action::Open(kind)) => self.dialog = Some(Dialog::Instrument(kind)),
+                    Some(tiles::Action::Edit) => self.editing_tiles = true,
+                    None => (),
+                }
             }
             body.set_top(panels.bottom() + gap);
         }
