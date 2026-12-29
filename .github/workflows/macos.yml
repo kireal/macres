@@ -117,10 +117,12 @@ jobs:
 
           **New in this release**
 
-          - Press `⌘,` or `F1` and choose a portrait under **Theme**. [Compare the four themes](https://github.com/kireal/macres/blob/v0.6.2/docs/Themes.md). Night Pixel with Byte remains the default. Try Expanse with Vega, Winamp Classic with Riff or macOS with Mica.
+          - Press `⌘,` or `F1` and choose a portrait under **Theme**. [Compare the five themes](https://github.com/kireal/macres/blob/v0.6.2/docs/Themes.md). Night Pixel with Byte remains the default. Try Expanse with Vega, Winamp Classic with Riff, macOS with Mica or Terminal with Dash.
           - Winamp Classic shows CPU, GPU, memory, power, network and disk history as equalizer-style LED bars on the dashboard.
+          - Terminal brings a monospaced dashboard, solid block charts and numbered panels. Dash gives concise status reports.
+          - Right-click a This Mac tile and choose **Edit Layout** to rearrange, resize, hide or restore tiles. Your layout stays in place when you change themes.
           - Switch themes even while paused. Each companion explains the same readings in its own words. MacRes keeps your draft and time window, and the browser viewer follows your selection.
-          - Preview a theme for one launch with `macres --theme expanse` or [save it for the running app](https://github.com/kireal/macres/blob/v0.6.2/docs/CLI.md#configure-the-running-app) with `macres settings configure --theme expanse`.
+          - Preview a theme for one launch with `macres --theme expanse`. Save your choice with `macres theme set terminal` or the [bundled local skill](https://github.com/kireal/macres/blob/v0.6.2/docs/Themes.md#install-the-local-theme-skill), even with MacRes closed.
 
           **Upgrading**
 

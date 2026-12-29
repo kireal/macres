@@ -24,7 +24,8 @@ This page follows `main`. **Theme selection requires MacRes 0.6.2 or later.** Pr
 
 ## Try it
 
-- **[Choose a theme](docs/Themes.md).** Press `⌘,` and select a portrait under **Theme**. Night Pixel keeps Byte at the city desk. Expanse brings Vega aboard, [Winamp Classic](docs/Themes.md#read-winamp-classic-charts) pairs Riff with six LED charts, and macOS gives Mica a sunny window.
+- **[Choose a theme](docs/Themes.md).** Press `⌘,` and select a portrait under **Theme**. Try Night Pixel with Byte, Expanse with Vega, [Winamp Classic](docs/Themes.md#read-winamp-classic-charts) with Riff, macOS with Mica or [Terminal](docs/Themes.md#terminal-and-dash) with Dash. You can also run `macres theme set terminal` or use the bundled [theme skill](docs/Themes.md#install-the-local-theme-skill).
+- **[Arrange the dashboard](docs/Guide.md#arrange-tiles-on-this-mac).** Right-click a tile and choose **Edit Layout**. Drag, resize, hide or restore tiles. Your layout stays in place across theme changes.
 - **Inspect a chart.** Hover to read a sample in a fixed spot. Click a panel to compare that sample with the current, minimum, average and peak readings. Choose a range from 30 seconds to one hour.
 - **Check individual cores.** Hover over a meter above Power for one core’s load. Press `1` to compare CPU load with temperature and see clocks for each core. Press `2` for GPU activity and unified memory.
 - **Find a process.** Press `⌘F`, type `cpu>2 ram>1g` and click a heading to sort. Press `G` to group apps with their helpers. Open a group and choose **Show processes** to inspect its members. Press `W` to compare CPU, GPU and combined power estimates.

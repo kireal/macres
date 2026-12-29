@@ -56,7 +56,11 @@ Right-click a tile and choose **Edit Layout**, or open **Settings → Edit Layou
 
 Use **×** to remove a tile. Select its name beside **Add** to bring it back. If you remove every tile, **Edit Layout** stays above the list. **Reset** restores the original six tiles. Choose **Done** or press `Esc` to finish.
 
-The layout stays the same when you switch themes. The `1`–`6` shortcuts still open CPU, GPU, Memory, Power, Network and Disk I/O in that order, even for hidden tiles. Swarm and exported snapshots keep their own layouts.
+MacRes remembers the layout when you close the window or quit. Each hidden tile keeps its slot and size until you restore it. The `1`–`6` shortcuts still open CPU, GPU, Memory, Power, Network and Disk I/O in that order, even for hidden tiles. Swarm and exported snapshots keep their own layouts. The browser’s Explore view adapts to its screen. Mirror shows your window.
+
+| [Edit Layout](themes/index.html#terminal/edit) | [Rearranged dashboard](themes/index.html#terminal/layout) |
+| --- | --- |
+| [![Drag handles, size selectors and remove buttons in Terminal](themes/terminal-edit.webp)](themes/terminal-edit.webp) | [![Network moved first and enlarged, with Power hidden](themes/terminal-layout.webp)](themes/terminal-layout.webp) |
 
 ## Read a chart
 
@@ -64,7 +68,7 @@ Hover over a graph to see the value at the pointer. The readout stays in one pla
 
 Choose **30s**, **1m**, **5m**, **15m**, **30m** or **1h** below the dashboard, inside a panel or in Settings. Until the range fills up, the footer shows how much history is available. The graph range and Byte’s lookback period are independent.
 
-When sampling pauses, the graph holds its position until a fresh reading arrives. Curves connect the measurements on either side. [Winamp Classic](Themes.md#read-winamp-classic-charts) leaves unmeasured columns dark. Hover over an interval with no data to see **No sample**. Paused time stays out of the averages.
+When sampling pauses, the graph holds its position until a fresh reading arrives. Curves connect the measurements on either side. [Winamp Classic](Themes.md#read-winamp-classic-charts) and [Terminal](Themes.md#terminal-and-dash) leave unmeasured columns dark. Hover over an interval with no data to see **No sample**. Paused time stays out of the averages.
 
 In Winamp Classic, the lit segments in each dashboard column show the time-weighted average. A bright tick marks the highest reading. Point at the tick to inspect a short burst. Detail panels keep curves when several readings overlap.
 
@@ -288,7 +292,7 @@ Destinations and labels are in `~/Library/Application Support/MacRes/swarm.json`
 
 ## Ask Byte
 
-Byte is the default guide. The [other themes](Themes.md) pair Expanse with Vega, Winamp Classic with Riff and macOS with Mica. The examples below work with every guide. The overview button reads **Recap**, **Briefing**, **Replay** or **Summary** depending on the guide.
+Byte is the default guide. The [other themes](Themes.md) pair Expanse with Vega, Winamp Classic with Riff, macOS with Mica and Terminal with Dash. The examples below work with every guide. The overview button reads **Recap**, **Briefing**, **Replay**, **Summary** or **Status** depending on the guide.
 
 Press `⌘B` to ask a question. Try “What happened in the last 30 minutes?”, “Who was writing to disk?”, “RAM change”, “Energy 1h” or “GPU temperature”. Click **Recap**, **I/O bursts**, **Top apps**, a highlighted event or a summary reading for more detail. Type `help` for examples.
 
@@ -347,7 +351,7 @@ Byte checks about every ten seconds. Some findings can appear after 15–30 seco
 
 ## Settings
 
-In **MacRes 0.6.2** or later, press `⌘,` or `F1` and choose a portrait under **Theme** to change the dashboard and its companion. Night Pixel is the default. You can [compare all four designs](Themes.md) while keeping the same graph range, filter, pause state and conversation.
+In **MacRes 0.6.2** or later, press `⌘,` or `F1` and choose a portrait under **Theme** to change the dashboard and its companion. Night Pixel is the default. You can [compare all five designs](Themes.md) or [use the local theme skill](Themes.md#install-the-local-theme-skill). Switching themes preserves your tile layout, graph range, filter, pause state and conversation.
 
 Choose a sample interval of 0.5, 1, 2 or 5 seconds for all hosts. **Smooth updates** animates charts and meters. **Byte reactions** takes the current guide’s name and controls the portrait separately. Both follow the Mac’s Reduce Motion preference when set to **System**. Turn smooth updates off and leave reactions on to keep the guide responsive between readings, even at five-second intervals. MacRes keeps sampling in the background while the computer is awake. Pause to stop sampling, the network helper and any Swarm connections. On resume, a fresh pair of samples supplies the first rates.
 
@@ -376,7 +380,7 @@ app=/Applications/MacRes.app/Contents/MacOS/MacRes
 Adjust the path if you installed the app in your own Applications folder. For a local build, set `app=dist/MacRes.app/Contents/MacOS/MacRes`.
 
 - `--view` accepts `dashboard`, `byte`, `patterns`, `processes`, `groups`, `tree`, `tasks`, `usage`, `containers`, `swarm`, `swarm-overview`, `swarm-tree`, `swarm-groups`, `swarm-tasks`, `swarm-usage`, `swarm-byte`, `swarm-settings`, `history`, `report`, `agents`, `fleets`, `fleet-tree`, `fleet-launchers`, `fleet-tasks`, `cpu`, `gpu`, `memory`, `power`, `network`, `disk`, `settings` and `licenses`.
-- `--theme` accepts `night`, `expanse`, `winamp` and `macos`. It previews the theme for this launch. To save one, use Settings in a normal session or [configure the running app](CLI.md#configure-the-running-app). Snapshots ignore saved preferences and default to Night Pixel.
+- `--theme` accepts `night`, `expanse`, `winamp`, `macos` and `terminal`. It previews the theme for this launch. To save one, use Settings in a normal session or [`macres theme set`](CLI.md#choose-a-theme). Snapshots ignore saved preferences and default to Night Pixel.
 - `--view groups` opens the dashboard with application grouping on for this launch.
 - `--size WIDTHxHEIGHT` uses logical points. PNGs use the display’s backing resolution.
 - `--still` starts with chart motion and guide reactions off. `--counters-only` skips optional Apple silicon sensors for that session.

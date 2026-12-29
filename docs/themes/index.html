@@ -13,7 +13,7 @@
   <header>
     <h1><img width="36" height="36" src="icon.webp" alt="">MacRes <span>Themes</span></h1>
     <div class="switch" id="views" role="group" aria-label="Preview">
-      <button data-view="dashboard">Dashboard</button>
+      <button data-view="dashboard" aria-controls="layouts">Dashboard</button>
       <button data-view="compact">Compact</button>
       <button data-view="details" aria-controls="instruments">Details</button>
       <button data-view="settings">Settings</button>
@@ -35,6 +35,11 @@
         <select id="right-name" aria-label="Compare with"></select>
       </div>
       <figure id="screens">
+        <div class="switch" id="layouts" role="group" aria-label="Dashboard layout">
+          <button data-layout="dashboard">Default</button>
+          <button data-layout="edit">Edit Layout</button>
+          <button data-layout="layout">Rearranged</button>
+        </div>
         <div class="switch" id="instruments" role="group" aria-label="Detail panel" hidden>
           <button data-panel="cpu">CPU</button>
           <button data-panel="gpu">GPU</button>
@@ -74,11 +79,12 @@
   </main>
   <footer>
     <span>MacRes 0.6.2 · Simulated readings</span>
-    <span id="keys"><kbd>1</kbd>–<kbd>4</kbd> Theme <kbd>C</kbd> Compare</span>
+    <span id="keys"><kbd>1</kbd>–<kbd>5</kbd> Theme <kbd>C</kbd> Compare</span>
   </footer>
   <noscript>Open a dashboard directly.
     <a href="night.webp">Night Pixel</a> / <a href="expanse.webp">Expanse</a> /
-    <a href="winamp.webp">Winamp Classic</a> / <a href="macos.webp">macOS</a>
+    <a href="winamp.webp">Winamp Classic</a> / <a href="macos.webp">macOS</a> /
+    <a href="terminal.webp">Terminal</a>
   </noscript>
 </body>
 </html>

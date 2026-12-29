@@ -13,6 +13,32 @@ static NSString *readFile(NSString *path) {
     return s;
 }
 
+static BOOL check(WKWebView *page, NSString *test, NSString *name, BOOL async) {
+    double end = NSProcessInfo.processInfo.systemUptime + (async ? 30 : 10);
+    while (page.loading && NSProcessInfo.processInfo.systemUptime < end)
+        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+    __block NSString *result;
+    void (^finish)(id, NSError *) = ^(id reply, NSError *error) {
+        result = error ? error.userInfo[@"WKJavaScriptExceptionMessage"] ?: error.localizedDescription
+                       : [reply description] ?: @"No test result";
+    };
+    if (async)
+        [page callAsyncJavaScript:test arguments:@{} inFrame:nil
+                   inContentWorld:WKContentWorld.pageWorld completionHandler:finish];
+    else
+        [page evaluateJavaScript:test completionHandler:finish];
+    while (!result && NSProcessInfo.processInfo.systemUptime < end)
+        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+    int width = (int)page.frame.size.width;
+    if (![result isEqualToString:@"pass"]) {
+        fprintf(stderr, "%s at %d px failed · %s\n", name.UTF8String, width,
+                (result ?: @"timed out").UTF8String);
+        return NO;
+    }
+    printf("%s at %d px passed\n", name.UTF8String, width);
+    return YES;
+}
+
 int main(void) {
     @autoreleasepool {
         [NSApplication.sharedApplication setActivationPolicy:NSApplicationActivationPolicyProhibited];
@@ -33,23 +59,17 @@ int main(void) {
             WKWebView *page = [[WKWebView alloc] initWithFrame:NSMakeRect(0,0,width.doubleValue,844)
                                                   configuration:config];
             [page loadHTMLString:html baseURL:nil];
-            double end = NSProcessInfo.processInfo.systemUptime + 10;
-            while (page.loading && NSProcessInfo.processInfo.systemUptime < end)
-                [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
-            __block NSString *result;
             NSString *test = [NSString stringWithFormat:@"window.expectedWidth=%@;\n%@", width, script];
-            [page evaluateJavaScript:test completionHandler:^(id reply, NSError *error) {
-                result = error ? error.userInfo[@"WKJavaScriptExceptionMessage"] ?: error.localizedDescription
-                               : [reply description] ?: @"No test result";
-            }];
-            while (!result && NSProcessInfo.processInfo.systemUptime < end)
-                [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
-            if (![result isEqualToString:@"pass"]) {
-                fprintf(stderr, "WebKit at %d px failed · %s\n", width.intValue,
-                        (result ?: @"timed out").UTF8String);
-                return 1;
-            }
-            printf("WebKit at %d px passed\n", width.intValue);
+            if (!check(page, test, @"WebKit", NO)) return 1;
+        }
+        NSURL *file = [NSURL fileURLWithPath:@"docs/themes/index.html"];
+        NSString *gallery = [readFile(@"scripts/gallery-cases.js")
+            stringByAppendingString:@"\nreturn await checkGallery();"];
+        for (NSNumber *width in @[@320, @1440]) {
+            WKWebView *page = [[WKWebView alloc] initWithFrame:NSMakeRect(0,0,width.doubleValue,844)
+                                                  configuration:config];
+            [page loadFileURL:file allowingReadAccessToURL:file.URLByDeletingLastPathComponent];
+            if (!check(page, gallery, @"Theme gallery", YES)) return 1;
         }
     }
     return 0;

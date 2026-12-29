@@ -4,7 +4,9 @@ Open the dashboard on a phone, tablet or computer. **Explore** is the initial vi
 
 Explore follows the [theme and companion](Themes.md) selected on the Mac. When the Mac resumes sharing after a change in Settings, the next dashboard update brings the new colors and portrait. The examples below use Night Pixel and Byte.
 
-In [Winamp Classic](Themes.md#read-winamp-classic-charts), tap a bright LED tick to inspect the peak in its column. Downloads and reads rise above the center line. Uploads and writes extend below it. Replay keeps curves for comparing machines on one scale.
+In [Winamp Classic](Themes.md#read-winamp-classic-charts), tap a bright LED tick to inspect the peak in its column. [Terminal](Themes.md#terminal-and-dash) uses solid blocks, thin peak marks and a short status report from Dash. Both themes show downloads and reads above the center line, uploads and writes below it. Replay keeps curves for comparing machines on one scale.
+
+Explore arranges charts for the browser’s screen size. Switch to Mirror to see the [tile layout](Guide.md#arrange-tiles-on-this-mac) you chose on the Mac. Both views are read-only.
 
 - Choose **This Mac** or **Swarm**. Use the **Swarm** tab to open a machine. **‹ Swarm** returns to the combined charts.
 - Choose **30s**, **1m** or **5m**. Tap a title to expand its chart, then select it again to return. Slide across a chart to inspect that instant on all charts. A mouse and the arrow keys work too. **Live** or Esc clears the cursor. Byte describes the measured point. The one-minute view labels isolated bursts. Tap a label or its dot to select the recorded peak.

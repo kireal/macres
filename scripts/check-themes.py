@@ -2,6 +2,7 @@
 """Exercise the installable theme skill in a fresh profile, without a GUI."""
 import json
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import tempfile
@@ -10,7 +11,8 @@ binary = Path(sys.argv[1]).resolve(strict=True)
 skill = Path(sys.argv[2]).resolve(strict=True)
 assert (skill / "SKILL.md").is_file() and (skill / "agents/openai.yaml").is_file()
 helper = skill / "scripts/theme.sh"
-with tempfile.TemporaryDirectory(prefix="MacRes themes ") as tmp:
+# The full UNIX socket path must fit macOS's sockaddr_un.
+with tempfile.TemporaryDirectory(prefix="MacRes themes ", dir="/tmp") as tmp:
     home = Path(tmp)
     settings = home / "Library/Application Support/MacRes/preferences.ini"
     bundle = home / "Applications/MacRes.app/Contents/MacOS/MacRes"
@@ -73,4 +75,41 @@ with tempfile.TemporaryDirectory(prefix="MacRes themes ") as tmp:
     assert not (settings.parent / "IPC").exists()
     assert not (settings.parent / "History").exists()
 
-print("Verified installed theme discovery, dry runs, saved selection and repeat requests.")
+    # Probe an older app, then a current one that loses its connection
+    # after receiving the edit. Neither case permits an offline write.
+    before = settings.read_bytes()
+    ipc = settings.parent / "IPC"
+    ipc.mkdir(mode=0o700)
+    status = dict(view="this-mac", interval_ms=5000, monitor="swarm", recording="off",
+                  byte=False, local_containers=False, paused=False, dry_run=False,
+                  changed=False, would_change=False)
+    with socket.socket(socket.AF_UNIX) as server:
+        server.bind(str(ipc / "viewer"))
+        server.listen()
+        server.settimeout(6)
+
+        def exchange(expected, answer):
+            conn, _ = server.accept()
+            with conn, conn.makefile("rb") as stream:
+                conn.settimeout(6)
+                size = int.from_bytes(stream.read(2), "big")
+                command = json.loads(stream.read(size))
+                assert command["settings"] == expected
+                assert command.get("theme") == ("terminal" if expected == "configure" else None)
+                if answer is not None:
+                    body = json.dumps({"Ok": answer}).encode()
+                    conn.sendall(len(body).to_bytes(2, "big") + body)
+
+        for code, reply in ((2, status), (3, dict(status, theme="winamp"))):
+            with subprocess.Popen(
+                ["/bin/sh", helper, "set", "terminal"], env=env, cwd=home,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            ) as proc:
+                exchange("status", reply)
+                if code == 3:
+                    exchange("configure", None)
+                out, err = proc.communicate(timeout=10)
+                assert proc.returncode == code and json.loads(out)["exit_code"] == code, (out, err)
+                assert settings.read_bytes() == before
+
+print("Verified theme discovery, previews, saved choices and interrupted or legacy connections.")

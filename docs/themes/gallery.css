@@ -79,7 +79,7 @@ main {
   display: block; width: 100%; aspect-ratio: 160/56;
   background: center top / 100% 500% no-repeat;
 }
-[data-theme=night] .art, [data-theme=winamp] .art { image-rendering: pixelated; }
+[data-theme=night] .art, [data-theme=winamp] .art, [data-theme=terminal] .art { image-rendering: pixelated; }
 #themes .art { border-radius: 7px; }
 #themes button:hover .art { background-position-y: 25%; }
 #themes strong { font-size: 14px; font-weight: 630; letter-spacing: -.25px; margin: 7px 6px 0; }
@@ -128,7 +128,7 @@ figcaption { padding: 15px 1px 0; flex-wrap: wrap; row-gap: 8px; }
 figcaption a { text-decoration: none; color: var(--accent); white-space: nowrap; gap: 4px; }
 figcaption a:hover { text-decoration: underline; }
 #companions { padding: clamp(14px, 4vw, 80px) 0 24px; text-align: center; }
-#situations, #instruments { width: max-content; margin: 0 auto var(--gap); }
+#situations, #instruments, #layouts { width: max-content; margin: 0 auto var(--gap); }
 #desks { display: flex; justify-content: center; gap: var(--gap); }
 article {
   flex: 1; max-width: 560px; min-width: 0; color: var(--ink);
@@ -138,6 +138,13 @@ article[data-theme=night] { --desk:#111a2c; --ink:#eff6ff; --role:#ba98ff; --bub
 article[data-theme=expanse] { --desk:#0d1a22; --ink:#eaf8fe; --role:#ffa05a; --bubble:#192932; border-radius: 3px; }
 article[data-theme=winamp] { --desk:#252536; --ink:#fff4ce; --role:#71ff40; --bubble:#10121a; border-radius: 0; border: 3px outset #9292a0; }
 article[data-theme=macos] { --desk:#fff; --ink:#151822; --role:#7437b3; --bubble:#f4f1fb; }
+article[data-theme=terminal] {
+  --desk:#13161e; --ink:#f1f3ff; --role:#83e5b2; --bubble:#1d222e;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  border-radius: 3px; border: 1px solid #3b4355;
+}
+article[data-theme=terminal] blockquote { border-radius: 2px; font-size: clamp(14px,1.2vw,17px); }
+article[data-theme=terminal] blockquote::before { content: "> "; color: var(--role); }
 h2 { display: flex; gap: 10px; align-items: baseline; padding: 14px 20px; font-size: 22px; }
 h2 span { font-size: 14px; font-weight: 520; color: var(--role); }
 blockquote {
@@ -151,7 +158,7 @@ kbd { font: inherit; padding: 2px 5px; background: var(--panel); border: 1px sol
 @media (max-width: 1020px) {
   header { display: flex; flex-wrap: wrap; justify-content: space-between; padding: 12px 0; gap: 8px; }
   main { grid-template-columns: minmax(0,1fr); }
-  #themes { grid-template-columns: repeat(4,minmax(0,1fr)); }
+  #themes { grid-template-columns: repeat(5,minmax(0,1fr)); }
   #themes button::after { display: none; }
   #themes button[aria-pressed=true] strong { color: var(--accent); }
   #themes strong { font-size: 13px; }
@@ -170,6 +177,9 @@ kbd { font: inherit; padding: 2px 5px; background: var(--panel); border: 1px sol
   #keys { display: none; }
   #themes { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px; }
   #themes button { padding: 4px; border-radius: 9px; text-align: left; grid-template-columns: 37% 1fr; gap: 0 7px; align-items: center; }
+  #themes button:last-child:nth-child(odd) { grid-column: 1 / -1; grid-template-columns: 37% auto 1fr; }
+  #themes button:last-child:nth-child(odd) .art { grid-row: auto; }
+  #themes button:last-child:nth-child(odd) small { margin: 2px 0 0; }
   #themes .art {
     grid-row: 1/3; height: 42px; aspect-ratio: auto;
     background-size: auto 500%; border-radius: 4px;

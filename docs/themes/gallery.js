@@ -1,4 +1,4 @@
-// Offline previews only. All four captures use the same simulated samples.
+// Offline previews only. All captures use the same simulated samples.
 // The five expressions and example lines follow src/ui/byte/{scene,persona,voice}.rs.
 'use strict';
 
@@ -38,16 +38,28 @@ const themes = {
       'I noticed a busy stretch. CPU stayed at 80% or more for 4m 00s (through my last check). Prism led for 4m 00s of it.',
       'I spotted a jump in Download just now. At 24.6 MiB/s, it was 4.6× the earlier average.'
     ]
+  },
+  terminal: {
+    title: 'Terminal', guide: 'Dash', role: 'Shell guide',
+    lines: [
+      '15m 00s average · CPU 47.3% · main GPU 41.1%.',
+      'Dash here, your shell guide. Try “status 15m” for a recap or “top apps” for the leaders.',
+      'CPU busy · 80%+ for 4m 00s (through my last check). Prism led for 4m 00s of it.',
+      'Download burst · 24.6 MiB/s just now · 4.6× the prior average.'
+    ]
   }
 };
 const views = {
   dashboard: ['Dashboard', '1370 × 840', ''],
+  edit: ['Edit Layout', '1370 × 840', '-edit'],
+  layout: ['Rearranged dashboard', '1370 × 840', '-layout'],
   compact: ['Compact dashboard', '740 × 480', '-compact'],
   settings: ['Settings', '1240 × 820', '-settings']
 };
 const id = name => document.getElementById(name);
 const keys = Object.keys(themes);
 const rightMenu = id('right-name');
+const layouts = Array.from(id('layouts').children);
 const panels = Array.from(id('instruments').children);
 const instruments = new Map(panels.map(b => [b.dataset.panel, b.textContent]));
 let left, right, view, compare;
@@ -127,6 +139,10 @@ for (const b of id('views').children) b.onclick = () => {
   view = b.dataset.view;
   render();
 };
+for (const b of layouts) b.onclick = () => {
+  view = b.dataset.layout;
+  render();
+};
 for (const b of panels) b.onclick = () => {
   panel = b.dataset.panel;
   render();
@@ -152,15 +168,18 @@ id('split').oninput = () => {
 document.addEventListener('keydown', e => {
   if (e.metaKey || e.altKey || e.ctrlKey || e.repeat || e.target === rightMenu) return;
   if (e.key.toLowerCase() === 'c' || (e.key === 'Escape' && compare)) id('compare').click();
-  if (/^[1-4]$/.test(e.key)) selectTheme(keys[Number(e.key) - 1]);
+  if (/^[1-9]$/.test(e.key) && Number(e.key) <= keys.length) selectTheme(keys[Number(e.key) - 1]);
 });
 
 function render(save = true) {
   if (save) saveSelection();
   const people = view === 'companions';
   const name = themes[left].title;
+  const dashboard = layouts.some(b => b.dataset.layout === view);
+  id('layouts').hidden = !dashboard;
+  for (const b of layouts) b.setAttribute('aria-pressed', b.dataset.layout === view);
   for (const tile of id('themes').children) tile.setAttribute('aria-pressed', tile.dataset.theme === left);
-  for (const b of id('views').children) b.setAttribute('aria-pressed', b.dataset.view === view);
+  for (const b of id('views').children) b.setAttribute('aria-pressed', b.dataset.view === (dashboard ? 'dashboard' : view));
   for (const b of panels) b.setAttribute('aria-pressed', b.dataset.panel === panel);
   for (const b of id('situations').children) b.setAttribute('aria-pressed', Number(b.dataset.pose) === pose);
   id('compare').setAttribute('aria-pressed', compare);

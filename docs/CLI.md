@@ -153,6 +153,26 @@ The following two worker objects belong in the same `workers` array. The first d
 
 The owner-only file `~/Library/Application Support/MacRes/Fleets/reports.json` is unencrypted. Software running under your account can read or change it. Keep credentials, paths, prompts and command lines out of reports. `--private` omits names, IDs and labels from output. Fleets stay outside SSH configuration, recorded history, the browser viewer, job placement and reservations. MacRes never needs provider credentials or worker access for this workflow.
 
+## Choose a theme
+
+MacRes 0.6.2 and later can [change the theme and companion](Themes.md) whether or not the dashboard is open. To check an older install, run `macres --version` first. You can also [install the theme skill](Themes.md#install-the-local-theme-skill) from the app bundle.
+
+```sh
+macres theme list --json
+macres theme status
+macres theme set terminal --dry-run
+macres theme set terminal
+macres theme status --json
+```
+
+Use a key (`night`, `expanse`, `winamp`, `macos`, `terminal`), a quoted display name (`"Winamp Classic"`) or a guide name (`Byte`, `Vega`, `Riff`, `Mica`, `Dash`). Matching ignores case. `list` uses the executable’s built-in catalog. It reads no preferences.
+
+`set` applies the theme in the running window and saves it for future launches. If MacRes is closed, the command saves the choice without opening a window. Tile arrangement, guide visibility, recording and sharing stay unchanged. `--dry-run` reports the proposed switch without applying it. For a temporary window, launch `macres --theme terminal`.
+
+All three commands accept `--private` and `--json`. Status returns the live `theme`, its `guide`, the next launch’s `saved_theme` and whether MacRes is `running`. A temporary launch override can make the two theme fields differ. A dry run returns the proposed `theme`, `would_change` and `changed: false`. A repeated switch to the current saved theme makes no change.
+
+Exit 1 means invalid input. Exit 2 means the request was rejected, for example by an incompatible running version. Exit 3 means MacRes could not confirm the result. Check `macres theme status` before retrying. An unconfirmed live change never falls back to editing preferences.
+
 ## Configure the running app
 
 Use the account running MacRes. `settings status` reads the current app. `configure --dry-run` shows the proposed state, `would_change` and `changed` without writing or connecting. Omit `--dry-run` to apply the chosen fields in one edit. Check `status` after a timeout. Keep the app open for these commands.
@@ -169,13 +189,13 @@ macres settings configure --view this-mac --json
 | --- | --- |
 | `--interval-ms 500\|1000\|2000\|5000` | Set a single sampling interval for the local and remote resource graphs. |
 | `--view this-mac\|swarm` | Switch the live dashboard for this session. Pause stays in effect. Close any open dialog first. |
-| `--theme night\|expanse\|winamp\|macos` | Apply and save a [theme and companion](Themes.md). Keeps the current view and visibility of the guide. |
+| `--theme night\|expanse\|winamp\|macos\|terminal` | Apply and save a [theme and companion](Themes.md). Keeps the current view and visibility of the guide. |
 | `--monitor swarm\|always` | Monitor saved SSH hosts in Swarm only or continuously while the app runs. Opening Swarm or selecting `always` may trigger SSH approval. |
 | `--recording off\|load\|processes` | Stop new writes, record load only or also retain sampled leaders for seven days. Existing history remains. |
 | `--byte on\|off` | Show or hide the current guide. Close dialogs first. |
 | `--local-containers on\|off` | Control this Mac’s machine detail. The local Containers tab works independently. |
 
-Theme selection requires MacRes 0.6.2 or later. The JSON response includes the `theme` key, the companion’s name in `guide` and the existing `byte` visibility flag. For a one-launch preview, pass [`--theme` to the app executable](Guide.md#launch-options).
+Theme selection requires MacRes 0.6.2 or later. The JSON response includes the `theme` key, the companion’s name in `guide` and the existing `byte` visibility flag. If the running app predates theme support, `theme` and `guide` are `null`. For a one-launch preview, pass [`--theme` to the app executable](Guide.md#launch-options).
 
 All choices except `--view` are saved. `--private` is accepted for consistency. Settings responses contain no host names, process names or credentials. The settings and viewer commands use the same local socket and exit codes. Exit 1 indicates invalid arguments, 2 a rejected operation, and 3 a result the app could not confirm.
 
