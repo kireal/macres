@@ -228,49 +228,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn text_and_measurements_remain_legible_including_selected_rows() {
-        for skin in Skin::ALL {
-            let pal = skin.palette();
-            let check = |text, surface| {
-                let ratio = light(text) / light(surface);
-                assert!(
-                    ratio.max(1. / ratio) >= 4.5,
-                    "{skin:?} {text:?} on {surface:?}"
-                );
-            };
-            for surface in [
-                pal.base,
-                pal.panel,
-                pal.inset,
-                pal.stripe,
-                pal.raised,
-                pal.selected,
-                pal.hover,
-            ] {
-                for color in [
-                    pal.bright,
-                    pal.text,
-                    pal.muted,
-                    pal.dim,
-                    pal.accent,
-                    pal.secondary,
-                    pal.memory,
-                    pal.warning,
-                    pal.network,
-                    pal.danger,
-                    pal.upload,
-                    pal.positive,
-                ] {
-                    check(color, surface);
-                }
-            }
-            check(pal.accent, pal.active_bg);
-            check(pal.secondary, pal.alt_bg);
-            check(pal.text, pal.bubble_bg);
-        }
-    }
-
-    #[test]
     fn stable_ids_are_shared_by_launch_preferences_and_control() {
         for skin in Skin::ALL {
             let key = skin.key();

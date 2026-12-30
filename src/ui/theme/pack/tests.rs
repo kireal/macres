@@ -27,7 +27,24 @@ fn shipped_packs_validate_and_forks_keep_assets_and_rendering() {
         assert!(design.same(&skin.design()));
         assert!(design.warnings().is_empty());
         assert_eq!(design.guide.skin, skin);
-        assert_eq!(design.portrait.as_ref().unwrap().frames, 5);
+        let portrait = design.portrait.as_ref().unwrap();
+        assert_eq!(portrait.frames, 5);
+        let expected = match skin {
+            Skin::Night | Skin::Winamp => [160, 280],
+            _ => [480, 840],
+        };
+        assert_eq!(portrait.resolution(), expected);
+        if skin == Skin::Night {
+            assert!(design.mark.is_some());
+        }
+        if !matches!(skin, Skin::Winamp | Skin::Studio) {
+            let size = if skin == Skin::Night {
+                [480, 40]
+            } else {
+                [1440, 120]
+            };
+            assert_eq!(design.banner.as_ref().unwrap().resolution(), size);
+        }
         let palette = design.hex_colors();
         assert_eq!(roles.as_array().unwrap().len(), palette.len());
         assert!(
@@ -52,6 +69,58 @@ fn shipped_packs_validate_and_forks_keep_assets_and_rendering() {
                 assert_eq!(image, std::fs::read(path).unwrap());
             }
         }
+    }
+}
+
+#[test]
+fn contrast_warnings_include_selected_rows_and_control_backgrounds() {
+    for (role, surface) in [
+        ("muted", "selected"),
+        ("accent", "active_bg"),
+        ("secondary", "alt_bg"),
+        ("text", "bubble_bg"),
+    ] {
+        let mut data = sample();
+        data["colors"] = json!({(surface): Skin::Studio.palette().hex_colors()[role]});
+        let warnings = resolve(data).unwrap().warnings();
+        let pair = format!("{role} on {surface} has 1.00:1");
+        assert!(
+            warnings.iter().any(|w| w.starts_with(&pair)),
+            "{warnings:?}"
+        );
+    }
+}
+
+#[test]
+fn winamp_toolbar_icons_stay_legible_when_the_inset_matches_the_steel() {
+    use crate::ui::{glyph::Glyph, style::button};
+    use eframe::egui::{Context, RawInput, Rect, Shape, pos2, vec2};
+    let mut data = sample();
+    data["base"] = json!("winamp");
+    data["colors"] = json!({"inset": "#b5b8c9"});
+    let design = Arc::new(resolve(data).unwrap());
+    let ctx = Context::default();
+    design.install(&ctx);
+    let r = Rect::from_center_size(pos2(96., 96.), vec2(34., 34.));
+    for glyph in [Glyph::Settings, Glyph::Pause] {
+        let mut out = ctx.run_ui(RawInput::default(), |ui| {
+            button(ui, r, "toolbar", glyph, false, "Hint");
+        });
+        out.textures_delta.clear();
+        let ink = out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                Shape::Mesh(m) if r.shrink(3.).contains_rect(m.calc_bounds()) => Some(m),
+                _ => None,
+            })
+            .expect("toolbar glyph");
+        let steel = super::super::light(design.inset);
+        assert!(
+            ink.vertices
+                .iter()
+                .all(|v| steel / super::super::light(v.color) >= 4.5)
+        );
     }
 }
 

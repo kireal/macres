@@ -15,7 +15,7 @@ pub(crate) use presets::preset;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
 
-const ID_RULE: &str = "Use 1–32 lowercase letters, digits or hyphens, starting with a letter. Built-in IDs and guide names are reserved.";
+const ID_RULE: &str = "Use 1–32 lowercase letters, digits or hyphens, starting with a letter. Built-in IDs, guide names and help are reserved.";
 
 /// A fixed-size ID keeps the typed settings protocol small and path-free.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -72,16 +72,6 @@ impl<'de> Deserialize<'de> for Key {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let s = String::deserialize(d)?;
         Self::parse(&s).ok_or_else(|| serde::de::Error::custom(Skin::USAGE))
-    }
-}
-
-impl Skin {
-    pub fn find(value: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|skin| {
-            [skin.key(), skin.name(), skin.guide().name()]
-                .iter()
-                .any(|s| s.eq_ignore_ascii_case(value))
-        })
     }
 }
 
@@ -227,8 +217,10 @@ macro_rules! roles {
     ($($field:ident),+ $(,)?) => {
         impl Palette {
             pub fn hex_colors(&self) -> BTreeMap<&'static str, String> {
+                // Adding a palette field must also expose it to packs and the viewer.
+                let Palette { id: _, $($field),+ } = self;
                 [$( (stringify!($field), format!("#{:02x}{:02x}{:02x}",
-                    self.$field.r(), self.$field.g(), self.$field.b())) ),+].into()
+                    $field.r(), $field.g(), $field.b())) ),+].into()
             }
             fn set_color(&mut self, role: &str, color: Color32) -> Result<(), String> {
                 match role {
@@ -332,15 +324,15 @@ impl Design {
             ("upload", self.upload),
             ("positive", self.positive),
         ] {
-            let mut pairs = surface.to_vec();
-            match role {
-                "accent" => pairs.push(("active_bg", self.active_bg)),
-                "secondary" => pairs.push(("alt_bg", self.alt_bg)),
-                "text" => pairs.push(("bubble_bg", self.bubble_bg)),
-                _ => (),
-            }
-            let worst = pairs
+            let extra = match role {
+                "accent" => Some(("active_bg", self.active_bg)),
+                "secondary" => Some(("alt_bg", self.alt_bg)),
+                "text" => Some(("bubble_bg", self.bubble_bg)),
+                _ => None,
+            };
+            let worst = surface
                 .into_iter()
+                .chain(extra)
                 .map(|(name, bg)| {
                     let ratio = super::light(ink) / super::light(bg);
                     (name, ratio.max(1.0 / ratio))

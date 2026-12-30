@@ -99,12 +99,16 @@ fn one_public_hostname_and_no_wildcards_urls_or_ports() {
     }
 }
 
+fn viewer_presets() -> Vec<serde_json::Value> {
+    let header = http::scripts().split_once(";\n").unwrap().0;
+    serde_json::from_str(header.strip_prefix("const MacResPresets=").unwrap()).unwrap()
+}
+
 #[test]
 fn explore_colors_and_portraits_match_the_native_guide() {
     use crate::ui::Skin;
-    let header = http::scripts().split_once(";\n").unwrap().0;
-    let presets: Vec<serde_json::Value> =
-        serde_json::from_str(header.strip_prefix("const MacResPresets=").unwrap()).unwrap();
+    let presets = viewer_presets();
+    let mut public = std::collections::HashSet::from(["icon.png".to_owned()]);
     assert_eq!(presets.len(), Skin::ALL.len());
     for (skin, manifest) in Skin::ALL.into_iter().zip(presets) {
         assert_eq!(manifest["id"], skin.key());
@@ -120,6 +124,10 @@ fn explore_colors_and_portraits_match_the_native_guide() {
         );
         for slot in [&manifest["guide"]["portrait"], &manifest["header"]] {
             if let Some(name) = slot.as_str() {
+                assert!(
+                    public.insert(name.to_owned()),
+                    "duplicate public asset {name}"
+                );
                 assert!(crate::ui::theme::pack::preset(skin).file(name).is_some());
             }
         }
@@ -128,6 +136,7 @@ fn explore_colors_and_portraits_match_the_native_guide() {
 
 #[test]
 fn static_shell_and_invalid_requests_never_start_capture() {
+    use crate::ui::{Skin, theme::pack};
     let mut server = Server::start(0, Context::default(), None).unwrap();
     let port = server.port();
     assert!(server.running());
@@ -139,34 +148,24 @@ fn static_shell_and_invalid_requests_never_start_capture() {
     );
     assert_eq!(server.http.key.len(), 64);
     assert!(refresh(&mut server, true).is_none());
-    let portraits = crate::ui::Skin::ALL.map(|skin| skin.guide().name().to_ascii_lowercase());
-    for name in ["icon", "skyline", "coast", "orbit"]
-        .into_iter()
-        .chain(portraits.iter().map(String::as_str))
-    {
+    // The pack tests check decoded sizes. Verify the exact file over HTTP.
+    let check_png = |name: &str, bytes: &[u8]| {
         let reply = call(
             port,
-            &format!("GET /{name}.png HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n"),
+            &format!("GET /{name} HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n"),
         );
         assert!(reply.starts_with(b"HTTP/1.1 200 OK"), "{name}");
         let start = reply.windows(4).position(|s| s == b"\r\n\r\n").unwrap() + 4;
-        let image = png::Decoder::new(std::io::Cursor::new(&reply[start..]))
-            .read_info()
-            .unwrap();
-        let size = image.info().size();
-        let expected = match name {
-            "icon" => {
-                let window = crate::ui::window_icon();
-                assert_eq!((window.width, window.height), (512, 512));
-                assert_eq!(&reply[start..], crate::APP_ICON);
-                (512, 512)
+        assert_eq!(&reply[start..], bytes, "{name}");
+    };
+    check_png("icon.png", crate::APP_ICON);
+    for (skin, manifest) in Skin::ALL.into_iter().zip(viewer_presets()) {
+        let pack = pack::preset(skin);
+        for slot in [&manifest["guide"]["portrait"], &manifest["header"]] {
+            if let Some(name) = slot.as_str() {
+                check_png(name, pack.file(name).unwrap());
             }
-            "skyline" => (480, 40),
-            "coast" | "orbit" => (1440, 120),
-            "vega" | "mica" | "quill" => (480, 168 * 5),
-            _ => (160, 56 * 5),
-        };
-        assert_eq!(size, expected, "{name}");
+        }
     }
     for path in [
         "/",
@@ -204,7 +203,17 @@ fn static_shell_and_invalid_requests_never_start_capture() {
     ] {
         assert!(call(port, &query).starts_with(b"HTTP/1.1 403 Forbidden"));
     }
-    for path in ["/frame?key=x", "/swarm", "/settings", "/events"] {
+    for path in [
+        "/frame?key=x",
+        "/swarm",
+        "/settings",
+        "/events",
+        "/theme.json",
+        "/mark.png",
+        "/lumi.png",
+        "/header.png",
+        "/../byte.png",
+    ] {
         assert!(call(port, &request(&server).replace("/frame", path)).starts_with(b"HTTP/1.1 404"));
     }
     assert!(!server.watching());

@@ -102,9 +102,9 @@ pub fn command() -> Option<i32> {
     let args = args
         .map(|v| v.to_string_lossy().into_owned())
         .collect::<Vec<_>>();
-    if args
-        .iter()
-        .any(|a| matches!(a.as_str(), "--help" | "-h" | "help"))
+    // A bare "help" can also be a folder name or a theme argument.
+    if args.first().is_some_and(|a| a == "help")
+        || args.iter().any(|a| matches!(a.as_str(), "--help" | "-h"))
     {
         println!(
             "{}",

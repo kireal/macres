@@ -4,7 +4,8 @@ use super::{
     feed::{Feed, Reply},
     *,
 };
-use std::{io::Write, net::TcpStream};
+use crate::ui::{Skin, theme::pack};
+use std::{io::Write, net::TcpStream, sync::OnceLock};
 
 // Two simultaneous page loads, including fonts and art, must have room
 // alongside live requests waiting for the next frame. Keep both limits finite.
@@ -22,17 +23,23 @@ const SCRIPTS: &str = concat!(
     "\n",
     include_str!("viewer.js")
 );
-// Built-ins are public. Local designs are attached only to the authenticated
-// dashboard, with previews made from pixels on the serving worker.
-pub(super) fn scripts() -> &'static str {
-    static JS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    JS.get_or_init(|| {
-        let presets = crate::ui::Skin::ALL.map(|skin| {
-            let pack = crate::ui::theme::pack::preset(skin);
-            serde_json::from_slice::<serde_json::Value>(pack.file("theme.json").unwrap())
+
+// The script and image routes share the same immutable preset manifests.
+// Local previews are only sent with authenticated dashboard snapshots.
+fn presets() -> &'static [serde_json::Value] {
+    static PRESETS: OnceLock<[serde_json::Value; Skin::ALL.len()]> = OnceLock::new();
+    PRESETS.get_or_init(|| {
+        Skin::ALL.map(|skin| {
+            serde_json::from_slice(pack::preset(skin).file("theme.json").unwrap())
                 .expect("validated preset")
-        });
-        let json = serde_json::to_string(&presets).expect("public themes");
+        })
+    })
+}
+
+pub(super) fn scripts() -> &'static str {
+    static JS: OnceLock<String> = OnceLock::new();
+    JS.get_or_init(|| {
+        let json = serde_json::to_string(presets()).expect("public themes");
         format!("const MacResPresets={json};\n{SCRIPTS}")
     })
 }
@@ -45,22 +52,23 @@ Cross-Origin-Opener-Policy: same-origin\r\n\
 Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; \
 img-src 'self' blob:; font-src 'self'; manifest-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'\r\n";
 
-// Only the public art in the five bundled packs. User paths and local
-// artwork are never looked up from a request.
+// Only serve the two image slots used by Explore. A conflicting filename
+// across presets must never silently select another theme's artwork.
 fn artwork(path: &str) -> Option<&'static [u8]> {
-    use crate::ui::{Skin, theme::pack};
-    let (skin, name) = match path {
-        "/icon.png" => return Some(crate::APP_ICON),
-        "/skyline.png" => (Skin::Night, "skyline.png"),
-        "/orbit.png" => (Skin::Expanse, "orbit.png"),
-        "/coast.png" => (Skin::MacOS, "coast.png"),
-        "/byte.png" => (Skin::Night, "byte.png"),
-        "/vega.png" => (Skin::Expanse, "vega.png"),
-        "/riff.png" => (Skin::Winamp, "riff.png"),
-        "/mica.png" => (Skin::MacOS, "mica.png"),
-        "/quill.png" => (Skin::Studio, "quill.png"),
-        _ => return None,
-    };
+    if path == "/icon.png" {
+        return Some(crate::APP_ICON);
+    }
+    let name = path.strip_prefix('/')?;
+    let mut matches = Skin::ALL
+        .into_iter()
+        .zip(presets())
+        .filter(|(_, manifest)| {
+            manifest["header"] == name || manifest["guide"]["portrait"] == name
+        });
+    let (skin, _) = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
     pack::preset(skin).file(name)
 }
 

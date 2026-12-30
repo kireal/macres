@@ -64,13 +64,23 @@ pub(super) fn catalog(as_json: bool) -> String {
 }
 
 pub(super) fn select(value: &str) -> Result<ThemeKey, &'static str> {
-    if let Some(skin) = Skin::find(value) {
+    if let Some(skin) = Skin::parse(value) {
         return Ok(skin.into());
     }
-    let keys = pack::installed().map_err(|_| "Cannot read the Themes folder.")?;
-    if let Some(key) = keys.iter().find(|k| k.key().eq_ignore_ascii_case(value)) {
+    // Local IDs cannot shadow a preset ID or voice. Check IDs before
+    // resolving aliases, which would decode the artwork of every preset.
+    let keys = pack::installed();
+    if let Ok(keys) = &keys
+        && let Some(key) = keys.iter().find(|k| k.key().eq_ignore_ascii_case(value))
+    {
         return Ok(*key);
     }
+    if let Some(skin) = Skin::ALL.into_iter().find(|s| {
+        s.name().eq_ignore_ascii_case(value) || s.guide().name().eq_ignore_ascii_case(value)
+    }) {
+        return Ok(skin.into());
+    }
+    let keys = keys.map_err(|_| "Cannot read the Themes folder.")?;
     let mut matches = keys.into_iter().filter(|key| {
         key.load().is_ok_and(|theme| {
             theme.name.eq_ignore_ascii_case(value) || theme.guide.name.eq_ignore_ascii_case(value)

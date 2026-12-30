@@ -102,6 +102,9 @@ with tempfile.TemporaryDirectory(prefix="MacRes themes ", dir="/tmp") as tmp:
                 assert (skill.parent.parent / "themes" / key / asset.name).read_bytes() == asset.read_bytes()
     assert not library.exists() and settings.read_bytes() == saved
     run("new", "studio", code=1)
+    run("new", "help", code=1)
+    assert run("new", "draft", "--out", "help")["key"] == "draft"
+    assert (home / "help/theme.json").is_file()
     run("new", "unsafe/id", code=1)
     run("install", str(project / "themes/studio"), code=2)
     draft = home / "From studio"

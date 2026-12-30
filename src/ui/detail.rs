@@ -631,32 +631,6 @@ impl App {
         }
     }
 
-    fn choose_theme(&mut self, key: ThemeKey) {
-        // A preview can outlive a draft edit. Resolve again before saving,
-        // including a click on the currently selected theme.
-        let Ok(choice) = key.load() else {
-            self.theme_error = Some("Theme unavailable. Check the file and try again.");
-            self.theme_picker = None;
-            return;
-        };
-        if let Some(initial) = &mut self.preferences {
-            match key.save() {
-                Ok(_) => initial.theme = key,
-                Err(error) => {
-                    self.theme_error = Some(error);
-                    return;
-                }
-            }
-        }
-        self.theme_error = None;
-        if matches!(key, ThemeKey::Local(_)) {
-            self.theme_picker = None;
-        }
-        if !self.theme.same(&choice) {
-            self.theme = choice;
-        }
-    }
-
     fn settings(&mut self, ui: &Ui, r: Rect) {
         let top = r.top() + appearance::PICKER_HEIGHT;
         let picker = self
@@ -669,7 +643,16 @@ impl App {
             &self.byte,
             self.theme_error,
         ) {
-            self.choose_theme(choice);
+            self.theme_error = choice
+                .and_then(|design| {
+                    if let Some(initial) = &mut self.preferences {
+                        design.key.save()?;
+                        initial.theme = design.key;
+                    }
+                    self.theme = design;
+                    Ok(())
+                })
+                .err();
         }
         let r = r.with_min_y(top);
         let pal = palette(ui.ctx());
@@ -1024,7 +1007,7 @@ impl App {
             && let Some(note) = self.byte.process_note(row.pid, row.started)
         {
             Glyph::Talk.paint(p, pos2(x + 8., y + 303.), 16., pal.secondary);
-            left(
+            let name = left(
                 p,
                 x + 23.,
                 y + 303.,
@@ -1032,7 +1015,15 @@ impl App {
                 sans(13.),
                 pal.secondary,
             );
-            left(p, x + 62., y + 303., note, mono(12.5), pal.text);
+            let start = name.right() + 9.;
+            fit(
+                p,
+                rect(start, y + 293., r.right() - start, 20.),
+                &note,
+                mono(12.5),
+                pal.text,
+                false,
+            );
         }
         hline(p, x, r.bottom() - 50.0, r.width(), pal.line);
         let b = rect(r.right() - 154.0, r.bottom() - 35.0, 154.0, 34.0);

@@ -56,14 +56,6 @@ pub(super) fn brand(
             }
             Skin::Studio => {
                 super::studio::mark(p, mark, pal);
-                return left(
-                    p,
-                    x,
-                    y,
-                    "MacRes",
-                    sans(if big { 26. } else { 23. }),
-                    pal.bright,
-                );
             }
             Skin::Winamp | Skin::MacOS => {
                 let mac = pal.id.light();
@@ -87,16 +79,6 @@ pub(super) fn brand(
                     line.map(|(x, y)| at(x, y)).to_vec(),
                     Stroke::new(2.5, if mac { Color32::WHITE } else { pal.warning }),
                 ));
-                if mac {
-                    return left(
-                        p,
-                        x,
-                        y,
-                        "MacRes",
-                        sans(if big { 26. } else { 23. }),
-                        pal.bright,
-                    );
-                }
             }
         }
     }
@@ -273,10 +255,10 @@ impl Picker {
         &mut self,
         ui: &Ui,
         r: Rect,
-        current: &Design,
+        current: &Arc<Design>,
         guides: &super::byte::Byte,
         error: Option<&str>,
-    ) -> Option<Key> {
+    ) -> Option<Result<Arc<Design>, &'static str>> {
         let pal = current;
         let p = ui.painter();
         let y = r.top() + 16.;
@@ -364,14 +346,34 @@ impl Picker {
             }
         }
         let mut next = None;
-        for (i, (key, entry)) in self.cards.iter().enumerate() {
+        for (i, (key, entry)) in self.cards.iter_mut().enumerate() {
             let tile = rect(
                 r.left() + i as f32 * pitch,
                 r.top() + 32.,
                 pitch - gap,
                 105.,
             );
-            let id = match entry {
+            let res = click(ui, tile, ("theme", *key));
+            if res.clicked() {
+                // A local file can change between preview and selection. Reload
+                // just this card, including retries after an invalid edit.
+                if matches!(*key, Key::Local(_)) {
+                    *entry = key.load().map(|design| {
+                        if current.same(&design) {
+                            current.clone()
+                        } else {
+                            design
+                        }
+                    });
+                }
+                next = Some(
+                    entry
+                        .as_ref()
+                        .cloned()
+                        .map_err(|_| "Check the theme file and click again."),
+                );
+            }
+            let id = match &*entry {
                 Ok(design) => design,
                 Err(reason) => {
                     field(p, tile, pal.edge, pal.inset);
@@ -392,17 +394,14 @@ impl Picker {
                         sans(12.),
                         pal.warning,
                     );
-                    ui.interact(
-                        tile,
-                        ui.scope_id().with(("invalid-theme", key)),
-                        Sense::hover(),
-                    )
-                    .on_hover_text(reason);
+                    res.widget_info(|| {
+                        WidgetInfo::labeled(Role::Button, true, format!("Retry {}", key.key()))
+                    });
+                    res.on_hover_text(format!("{reason}\nClick to retry."));
                     continue;
                 }
             };
             let selected = *key == current.key;
-            let res = click(ui, tile, ("theme", key));
             let guide = &id.guide;
             res.widget_info(|| {
                 WidgetInfo::selected(
@@ -476,12 +475,7 @@ impl Picker {
                 let at = pos2(tile.right() - 47. + j as f32 * 11., y + 18.);
                 p.circle(at, 4., c, Stroke::new(0.6, pal.edge));
             }
-            if res
-                .on_hover_text(format!("{} · {}\n{}", id.name, key.key(), guide.hello()))
-                .clicked()
-            {
-                next = Some(*key);
-            }
+            res.on_hover_text(format!("{} · {}\n{}", id.name, key.key(), guide.hello()));
         }
         hline(p, r.left(), r.bottom(), r.width(), pal.line);
         next

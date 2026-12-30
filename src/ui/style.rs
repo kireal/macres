@@ -366,21 +366,27 @@ pub fn button(ui: &Ui, r: Rect, id: &str, icon: Glyph, active: bool, hint: &str)
     let pal = palette(ui.ctx());
     let response = click(ui, r, id);
     let hovered = response.hovered() || response.has_focus();
-    let (fg, bg, edge) = if active {
-        (pal.accent, pal.active_bg, pal.active_edge)
-    } else if pal.id == Skin::Winamp {
+    let fg = if pal.id == Skin::Winamp && !active {
+        // The raised steel face and its ink belong together. A custom
+        // inset can be as light as the steel, or even the exact same color.
         let steel = if hovered {
             rgb(0xdadfed)
         } else {
             rgb(0xb5b8c9)
         };
-        (pal.inset, steel, rgb(0xdfe3ee))
-    } else if hovered {
-        (pal.bright, pal.edge, pal.readout_edge)
+        bevel(ui.painter(), r, rgb(0xdfe3ee), steel, false);
+        rgb(0x080b10)
     } else {
-        (pal.text, pal.raised, pal.edge)
+        let (fg, bg, edge) = if active {
+            (pal.accent, pal.active_bg, pal.active_edge)
+        } else if hovered {
+            (pal.bright, pal.edge, pal.readout_edge)
+        } else {
+            (pal.text, pal.raised, pal.edge)
+        };
+        field(ui.painter(), r, edge, bg);
+        fg
     };
-    field(ui.painter(), r, edge, bg);
     icon.paint(ui.painter(), r.center(), 16.0, fg);
     response.on_hover_text(hint).clicked()
 }
