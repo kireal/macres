@@ -9,6 +9,22 @@ use eframe::App as _;
 
 pub(super) mod guide_navigation;
 
+#[test]
+fn pulse_icon_matches_macos_dock_insets() {
+    let master = eframe::icon_data::from_png_bytes(include_bytes!("../../assets/AppIcon.png"))
+        .expect("Dock artwork");
+    // Measure the face at the two center lines, away from the rounded corners.
+    for (icon, size, inset) in [(master, 1024, 100), (window_icon(), 512, 50)] {
+        assert_eq!((icon.width, icon.height), (size, size));
+        let solid = |x, y| icon.rgba[((y * size + x) * 4 + 3) as usize] >= 128;
+        for i in 0..size {
+            let inside = (inset..size - inset).contains(&i);
+            assert_eq!(solid(i, size / 2), inside, "{size}px icon at x={i}");
+            assert_eq!(solid(size / 2, i), inside, "{size}px icon at y={i}");
+        }
+    }
+}
+
 pub(super) fn fixture() -> (egui::Context, App) {
     fixture_with_still(true)
 }

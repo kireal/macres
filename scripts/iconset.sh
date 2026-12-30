@@ -10,10 +10,19 @@ for points in 16 32 128 256 512; do
     suffix=""
     if (( scale == 2 )); then suffix="@2x"; fi
     dest="$out/icon_${points}x${points}${suffix}.png"
-    if (( size == 1024 )); then
-      cp "$source_png" "$dest"
-    else
-      /usr/bin/sips -z "$size" "$size" "$source_png" --out "$dest" >/dev/null
+    # The master has an 824px face. Trim only transparent padding for
+    # smaller Finder sizes so both edges land on whole pixels.
+    case "$size" in
+      16|32)  canvas=942 ;;  # 14/16 and 28/32
+      64|128) canvas=1014 ;; # 52/64 and 104/128
+      1024)   cp "$source_png" "$dest"; continue ;;
+      *)      canvas=1024 ;;
+    esac
+    input="$source_png"
+    if (( canvas < 1024 )); then
+      /usr/bin/sips -c "$canvas" "$canvas" "$source_png" --out "$dest" >/dev/null
+      input="$dest"
     fi
+    /usr/bin/sips -z "$size" "$size" "$input" --out "$dest" >/dev/null
   done
 done
