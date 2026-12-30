@@ -109,7 +109,7 @@ impl Replay {
             .with_max_x(right_edge - 237.);
         let y = area.top() + 13.;
         let p = ui.painter();
-        let shade = self.metric.color(pal);
+        let shade = self.metric.color(&pal);
         fill(p, area.with_max_y(y + 13.), pal.raised);
         let header = match self.metric {
             Metric::AppCpu | Metric::AppMemory => "Host / listed",
@@ -271,7 +271,7 @@ impl Replay {
         let count = h.points.len();
         let pitch = track.width() / count as f32;
         let gap = if pitch >= 3. { 1. } else { 0. };
-        let color = self.metric.color(pal);
+        let color = self.metric.color(&pal);
         let mut mesh = Mesh::default();
         let edge = |i: usize| (track.left() + i as f32 * pitch).round();
         fill(p, track, pal.inset);

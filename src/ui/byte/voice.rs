@@ -645,7 +645,8 @@ fn load(guide: Persona, r: &Report) -> Speech {
         _ => say(0, "I need CPU or GPU readings to compare their activity."),
     }
 }
-fn recap(guide: Persona, r: &Report) -> Speech {
+fn recap(identity: &Guide, r: &Report) -> Speech {
+    let guide = identity.voice();
     // First describe the whole selected window. A brief shift in the
     // last minute should never displace a longer, more significant episode.
     if let Some(f) = r
@@ -726,7 +727,7 @@ fn recap(guide: Persona, r: &Report) -> Speech {
         });
     }
     if r.covered < 8.0 {
-        return say(1, guide.hello());
+        return say(1, identity.hello());
     }
     if let Some(f) = r.findings.iter().find(|f| interesting(f, r)) {
         return highlight(guide, f);
@@ -889,11 +890,12 @@ fn disk_leader(r: &Report, topic: Topic) -> Speech {
 }
 
 pub(super) fn answer(
-    guide: Persona,
+    identity: &Guide,
     ask: Ask,
     r: &Report,
     snapshot: Option<&containers::Summary>,
 ) -> Speech {
+    let guide = identity.voice();
     match ask {
         Ask::Containers(question) => return say(0, question.answer(snapshot)),
         Ask::Window => {
@@ -917,11 +919,11 @@ pub(super) fn answer(
         _ => (),
     }
     if r.covered == 0.0 {
-        return say(1, guide.waiting());
+        return say(1, identity.waiting.as_str());
     }
     match ask {
         Ask::Load => load(guide, r),
-        Ask::Recap => recap(guide, r),
+        Ask::Recap => recap(identity, r),
         Ask::PowerDraw { average } => power_draw(r, average),
         Ask::Resource(topic) => {
             if let Some(f) = r.peak(topic) {
@@ -980,7 +982,7 @@ pub(super) fn answer(
 mod tests {
     use super::*;
     fn answer(ask: Ask, report: &Report, containers: Option<&containers::Summary>) -> Speech {
-        super::answer(Persona::Byte, ask, report, containers)
+        super::answer(&Guide::new(Skin::Night), ask, report, containers)
     }
 
     #[test]
@@ -1050,14 +1052,14 @@ mod tests {
         let r = journal.report(1800);
         let recap = answer(Ask::Recap, &r, None);
         let mut voices = std::collections::HashSet::new();
-        for guide in Skin::ALL.map(Skin::guide) {
-            let line = super::answer(guide, Ask::Recap, &r, None);
+        for guide in Skin::ALL.map(Guide::new) {
+            let line = super::answer(&guide, Ask::Recap, &r, None);
             assert_eq!(line.focus, recap.focus);
             for snippet in ["80%", "10m 00s", "20m ago", "worker.exe"] {
                 assert!(line.text.contains(snippet), "{}", line.text);
             }
             assert!(voices.insert(line.text));
-            let peak = super::answer(guide, Ask::Resource(Cpu), &r, None);
+            let peak = super::answer(&guide, Ask::Resource(Cpu), &r, None);
             assert!(peak.text.contains("peak.exe") && peak.text.contains("98"));
         }
         assert_eq!(recap.pose, 0);

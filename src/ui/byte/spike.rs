@@ -26,7 +26,7 @@ impl Byte {
         let what = title(spike.metric);
         let high = fmt::metric(spike.metric, Some(spike.value));
         let quiet = fmt::metric(spike.metric, Some(spike.quiet));
-        let mut line = match self.guide {
+        let mut line = match self.guide.voice() {
             Persona::Byte => format!("{what} hit {high}. Quiet periods averaged {quiet}."),
             Persona::Vega => {
                 format!("{what} spike confirmed at {high}. Quiet baseline averaged {quiet}.")

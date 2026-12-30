@@ -1,5 +1,6 @@
 //! All guides share the original 160 × 56 desk coordinates.
-use super::{ANIMATION, Duration, Persona, Report, Skin, click, hline, palette, rgb};
+use super::{Duration, Persona, Report, Skin, click, hline, palette, rgb};
+use crate::ui::theme::{Design, pack::preset};
 use eframe::egui::*;
 
 const CREAM: u32 = 0xfff0ba;
@@ -24,22 +25,16 @@ fn portrait_uv(r: Rect) -> Rect {
 }
 
 impl super::Byte {
-    pub(in crate::ui) fn preview(&self, p: &Painter, r: Rect, skin: Skin) {
-        p.image(
-            self.scene.texture(p.ctx(), skin),
-            r,
-            portrait_uv(r),
-            Color32::WHITE,
-        );
+    pub(in crate::ui) fn preview(&self, p: &Painter, r: Rect, theme: &Design) {
+        let (texture, uv) = self.scene.portrait(p.ctx(), theme, r);
+        p.image(texture, r, uv, Color32::WHITE);
     }
 
     pub(in crate::ui) fn avatar(&self, p: &Painter, r: Rect) {
-        let skin = palette(p.ctx()).id;
-        let radius = if skin.light() { 9. } else { 2. };
-        p.add(
-            epaint::RectShape::filled(r, radius, Color32::WHITE)
-                .with_texture(self.scene.texture(p.ctx(), skin), portrait_uv(r)),
-        );
+        let theme = palette(p.ctx());
+        let (texture, uv) = self.scene.portrait(p.ctx(), &theme, r);
+        let radius = if theme.id.light() { 9. } else { 2. };
+        p.add(epaint::RectShape::filled(r, radius, Color32::WHITE).with_texture(texture, uv));
     }
 }
 
@@ -57,35 +52,26 @@ impl Scene {
     fn texture(&self, ctx: &Context, skin: Skin) -> TextureId {
         self.portraits[skin as usize]
             .get_or_init(|| {
-                let guide = skin.guide();
-                let (bytes, sampling): (&[u8], _) = match guide {
-                    Persona::Byte => {
-                        return ctx.load_texture(
-                            guide.name(),
-                            ColorImage::from_rgba_unmultiplied([160, 56 * 5], ANIMATION),
-                            TextureOptions::NEAREST,
-                        );
-                    }
-                    Persona::Vega => (
-                        include_bytes!(concat!(env!("OUT_DIR"), "/vega.png")),
-                        TextureOptions::LINEAR,
-                    ),
-                    Persona::Riff => (
-                        include_bytes!(concat!(env!("OUT_DIR"), "/riff.png")),
-                        TextureOptions::NEAREST,
-                    ),
-                    Persona::Mica => (
-                        include_bytes!(concat!(env!("OUT_DIR"), "/mica.png")),
-                        TextureOptions::LINEAR,
-                    ),
-                    Persona::Quill => (
-                        include_bytes!(concat!(env!("OUT_DIR"), "/quill.png")),
-                        TextureOptions::LINEAR,
-                    ),
+                let sampling = if matches!(skin, Skin::Night | Skin::Winamp) {
+                    TextureOptions::NEAREST
+                } else {
+                    TextureOptions::LINEAR
                 };
-                super::super::appearance::texture(ctx, guide.name(), bytes, sampling)
+                preset(skin)
+                    .design
+                    .portrait
+                    .as_ref()
+                    .expect("preset portrait")
+                    .upload(ctx, skin.guide().name(), sampling)
             })
             .id()
+    }
+
+    fn portrait(&self, ctx: &Context, theme: &Design, r: Rect) -> (TextureId, Rect) {
+        if let Some(art) = &theme.portrait {
+            return (art.texture(ctx), art.uv(r.aspect_ratio(), 0));
+        }
+        (self.texture(ctx, theme.guide.skin), portrait_uv(r))
     }
 
     fn paint(&self, p: &Painter, r: Rect, skin: Skin, pose: usize) {
@@ -118,11 +104,7 @@ impl Scene {
         let picture = click(ui, r, "cycle-byte");
         let pal = palette(ui.ctx());
         picture.widget_info(|| {
-            WidgetInfo::labeled(
-                Role::Button,
-                true,
-                format!("Greet {}", pal.id.guide().name()),
-            )
+            WidgetInfo::labeled(Role::Button, true, format!("Greet {}", pal.guide.name()))
         });
         if !ui.is_visible() {
             return picture.clicked();
@@ -165,11 +147,21 @@ impl Scene {
         } else {
             pose
         };
-        self.paint(p, r, pal.id, pose);
-        if active {
+        let skin = pal.guide.skin;
+        if let Some(art) = &pal.portrait {
+            p.image(
+                art.texture(p.ctx()),
+                r,
+                art.uv(r.aspect_ratio(), pose),
+                Color32::WHITE,
+            );
+        } else {
+            self.paint(p, r, skin, pose);
+        }
+        if active && pal.portrait.is_none() {
             let mut art = Pixels::new(r);
             let tick = (now * 2.6) as i32;
-            if pal.id == Skin::Night {
+            if skin == Skin::Night {
                 art.desk(report, tick, hover);
                 if let (Some(cursor), Some(local)) = (pointer, local) {
                     art.look(pose, local);
@@ -192,9 +184,9 @@ impl Scene {
                     art.spark(x - 5, y - 5, GOLD);
                 }
             } else {
-                art.reactions(pal.id.guide(), tick, hover, heart);
+                art.reactions(skin.voice(), tick, hover, heart);
             }
-            if (pal.id == Skin::Night && comet.is_some()) || heart.is_some() {
+            if (skin == Skin::Night && comet.is_some()) || heart.is_some() {
                 ui.ctx().request_repaint_after(Duration::from_millis(65));
             }
             p.with_clip_rect(r).add(art.mesh);
@@ -341,7 +333,13 @@ impl Pixels {
 
     fn pixel(pose: usize, x: i32, y: i32) -> u32 {
         let i = (pose * 160 * 56 + (y * 160 + x) as usize) * 4;
-        u32::from_be_bytes([0, ANIMATION[i], ANIMATION[i + 1], ANIMATION[i + 2]])
+        let pixels = preset(Skin::Night)
+            .design
+            .portrait
+            .as_ref()
+            .expect("Byte portrait")
+            .pixels();
+        u32::from_be_bytes([0, pixels[i], pixels[i + 1], pixels[i + 2]])
     }
 
     /// Slide only the lit glass pixels on each scanline. The eyes, including

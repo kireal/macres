@@ -272,7 +272,7 @@ impl Viewer {
                 rect(x, controls - 40., r.width(), 25.),
                 text,
                 sans(13.5),
-                color.color(pal),
+                color.color(&pal),
                 false,
             );
         }
@@ -338,7 +338,7 @@ impl App {
             server.refresh(ctx, allowed, Duration::from_millis(self.schedule.millis));
         }
         if allowed && let Some(server) = self.viewer.server.as_ref() {
-            server.provide_dashboard(|| self.dashboard_payload(ctx));
+            server.provide_dashboard(|| Some((self.dashboard_payload(ctx)?, self.theme.clone())));
         }
     }
 }

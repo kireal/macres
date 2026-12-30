@@ -1,77 +1,61 @@
 //! The theme switcher reuses each guide’s real portrait and palette.
-use super::{glyph::Glyph, style::*};
+use super::{
+    glyph::Glyph,
+    style::*,
+    theme::{Design, Key, pack},
+};
 use eframe::egui::*;
+use std::sync::Arc;
 
 // The app icon and Dock identity are constant. The title in the app is
 // drawn with the same materials as the instruments below it.
-pub(super) fn brand(p: &Painter, r: Rect, logo: TextureId, pal: &Palette) -> Rect {
+pub(super) fn brand(
+    p: &Painter,
+    r: Rect,
+    logo: TextureId,
+    guides: &super::byte::Byte,
+    pal: &Design,
+) -> Rect {
     let big = r.height() > 44.;
     let x = r.right() + 7.;
     let y = r.center().y;
     let mark = r.shrink(4.);
     let at = |x: f32, y: f32| mark.min + vec2(x, y) * mark.size();
-    match pal.id {
-        Skin::Night => {
-            p.image(
-                logo,
-                r,
-                Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
-                Color32::WHITE,
-            );
-        }
-        Skin::Expanse => {
-            // A flight path crossing the orbit twice.
-            p.circle_stroke(
-                mark.center(),
-                mark.width() * 0.39,
-                Stroke::new(1.6, pal.accent),
-            );
-            p.line_segment(
-                [at(0.06, 0.78), at(0.94, 0.22)],
-                Stroke::new(1.6, pal.accent),
-            );
-            p.circle_filled(at(0.17, 0.71), 4.2, pal.header);
-            p.circle_filled(at(0.17, 0.71), 2.6, pal.secondary);
-            p.add(Shape::convex_polygon(
-                vec![at(0.40, 0.40), at(0.81, 0.30), at(0.56, 0.66)],
-                pal.bright,
-                Stroke::NONE,
-            ));
-        }
-        Skin::Studio => {
-            super::studio::mark(p, mark, pal);
-            return left(
-                p,
-                x,
-                y,
-                "MacRes",
-                sans(if big { 26. } else { 23. }),
-                pal.bright,
-            );
-        }
-        Skin::Winamp | Skin::MacOS => {
-            let mac = pal.id.light();
-            if mac {
-                p.rect_filled(mark, 10., pal.accent);
-                p.circle_filled(at(0.23, 0.23), 1.6, Color32::WHITE);
-            } else {
-                field(p, mark, pal.readout_edge, pal.inset);
-                hline(p, mark.left() + 3., y, mark.width() - 6., pal.line);
+    if let Some(art) = &pal.mark {
+        p.image(art.texture(p.ctx()), mark, art.uv(1., 0), Color32::WHITE);
+    } else if pal.id == Skin::Night && (pal.portrait.is_some() || pal.guide.skin != Skin::Night) {
+        guides.avatar(p, mark);
+    } else {
+        match pal.id {
+            Skin::Night => {
+                p.image(
+                    logo,
+                    r,
+                    Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                    Color32::WHITE,
+                );
             }
-            let line = [
-                (0.12, 0.58),
-                (0.29, 0.58),
-                (0.40, 0.29),
-                (0.54, 0.78),
-                (0.66, 0.45),
-                (0.73, 0.58),
-                (0.88, 0.58),
-            ];
-            p.add(Shape::line(
-                line.map(|(x, y)| at(x, y)).to_vec(),
-                Stroke::new(2.5, if mac { Color32::WHITE } else { pal.warning }),
-            ));
-            if mac {
+            Skin::Expanse => {
+                // A flight path crossing the orbit twice.
+                p.circle_stroke(
+                    mark.center(),
+                    mark.width() * 0.39,
+                    Stroke::new(1.6, pal.accent),
+                );
+                p.line_segment(
+                    [at(0.06, 0.78), at(0.94, 0.22)],
+                    Stroke::new(1.6, pal.accent),
+                );
+                p.circle_filled(at(0.17, 0.71), 4.2, pal.header);
+                p.circle_filled(at(0.17, 0.71), 2.6, pal.secondary);
+                p.add(Shape::convex_polygon(
+                    vec![at(0.40, 0.40), at(0.81, 0.30), at(0.56, 0.66)],
+                    pal.bright,
+                    Stroke::NONE,
+                ));
+            }
+            Skin::Studio => {
+                super::studio::mark(p, mark, pal);
                 return left(
                     p,
                     x,
@@ -81,31 +65,54 @@ pub(super) fn brand(p: &Painter, r: Rect, logo: TextureId, pal: &Palette) -> Rec
                     pal.bright,
                 );
             }
+            Skin::Winamp | Skin::MacOS => {
+                let mac = pal.id.light();
+                if mac {
+                    p.rect_filled(mark, 10., pal.accent);
+                    p.circle_filled(at(0.23, 0.23), 1.6, Color32::WHITE);
+                } else {
+                    field(p, mark, pal.readout_edge, pal.inset);
+                    hline(p, mark.left() + 3., y, mark.width() - 6., pal.line);
+                }
+                let line = [
+                    (0.12, 0.58),
+                    (0.29, 0.58),
+                    (0.40, 0.29),
+                    (0.54, 0.78),
+                    (0.66, 0.45),
+                    (0.73, 0.58),
+                    (0.88, 0.58),
+                ];
+                p.add(Shape::line(
+                    line.map(|(x, y)| at(x, y)).to_vec(),
+                    Stroke::new(2.5, if mac { Color32::WHITE } else { pal.warning }),
+                ));
+                if mac {
+                    return left(
+                        p,
+                        x,
+                        y,
+                        "MacRes",
+                        sans(if big { 26. } else { 23. }),
+                        pal.bright,
+                    );
+                }
+            }
         }
+    }
+    if pal.id.light() {
+        return left(
+            p,
+            x,
+            y,
+            "MacRes",
+            sans(if big { 26. } else { 23. }),
+            pal.bright,
+        );
     }
     let font = pal.display(if big { 43. } else { 38. });
     let first = left(p, x, y, "MAC", font.clone(), pal.bright);
     left(p, first.right(), y, "RES", font, pal.accent)
-}
-
-// All sources are trusted, build-time-encoded RGBA8 artwork.
-pub(super) fn texture(
-    ctx: &Context,
-    name: &str,
-    bytes: &'static [u8],
-    sampling: TextureOptions,
-) -> TextureHandle {
-    let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
-        .read_info()
-        .expect("embedded PNG");
-    let mut rgba = vec![0; reader.output_buffer_size().expect("bounded artwork")];
-    let info = reader.next_frame(&mut rgba).expect("embedded RGBA");
-    let size = [info.width as usize, info.height as usize];
-    ctx.load_texture(
-        name,
-        ColorImage::from_rgba_unmultiplied(size, &rgba),
-        sampling,
-    )
 }
 
 #[derive(Default)]
@@ -114,27 +121,37 @@ pub(super) struct Artwork {
 }
 
 impl Artwork {
-    pub fn header(&self, p: &Painter, r: Rect, opening: Rect, skin: Skin) {
+    pub fn header(&self, p: &Painter, r: Rect, opening: Rect, theme: &Design) {
+        if let Some(art) = &theme.banner {
+            // Keep the image out of controls, even at compact widths.
+            let strip = opening.shrink2(vec2(14., 1.));
+            if strip.width() >= 40. {
+                fade(
+                    p,
+                    art.texture(p.ctx()),
+                    strip,
+                    art.uv(strip.aspect_ratio(), 0),
+                    (strip.width() * 0.14).min(68.),
+                );
+            }
+            return;
+        }
+        let skin = theme.id;
         if matches!(skin, Skin::Winamp | Skin::Studio) {
             return;
         }
         let image = self.skies[skin as usize].get_or_init(|| {
-            let (bytes, sampling): (&[u8], _) = match skin {
-                Skin::Night => (
-                    include_bytes!(concat!(env!("OUT_DIR"), "/skyline.png")),
-                    TextureOptions::NEAREST,
-                ),
-                Skin::Expanse => (
-                    include_bytes!(concat!(env!("OUT_DIR"), "/orbit.png")),
-                    TextureOptions::LINEAR,
-                ),
-                Skin::MacOS => (
-                    include_bytes!(concat!(env!("OUT_DIR"), "/coast.png")),
-                    TextureOptions::LINEAR,
-                ),
-                Skin::Winamp | Skin::Studio => unreachable!(),
+            let sampling = if skin == Skin::Night {
+                TextureOptions::NEAREST
+            } else {
+                TextureOptions::LINEAR
             };
-            texture(p.ctx(), skin.name(), bytes, sampling)
+            pack::preset(skin)
+                .design
+                .banner
+                .as_ref()
+                .expect("preset header")
+                .upload(p.ctx(), skin.name(), sampling)
         });
         if skin == Skin::Night {
             let width = (r.height() * 12.).min(r.width() - 635.);
@@ -164,137 +181,309 @@ impl Artwork {
         } else {
             0.
         };
-        let mut mesh = Mesh::with_texture(image.id());
-        for (x, alpha) in [(0., 0), (80., 255), (visible - 80., 255), (visible, 0)] {
-            let u = 0.5 + shift + (x - 0.5 * visible) / width;
-            for (y, v) in [(r.top(), 0.), (r.bottom(), 1.)] {
-                mesh.vertices.push(epaint::Vertex {
-                    pos: pos2(origin + x, y),
-                    uv: pos2(u, v),
-                    color: Color32::from_white_alpha(alpha),
-                });
-            }
-        }
-        for i in [0, 2, 4] {
-            mesh.add_triangle(i, i + 1, i + 2);
-            mesh.add_triangle(i + 2, i + 1, i + 3);
-        }
-        p.add(mesh);
+        let uv = Rect::from_center_size(pos2(0.5 + shift, 0.5), vec2(span, 1.));
+        fade(
+            p,
+            image.id(),
+            rect(origin, r.top(), visible, r.height()),
+            uv,
+            80.,
+        );
     }
+}
+
+fn fade(p: &Painter, texture: TextureId, area: Rect, uv: Rect, feather: f32) {
+    let mut mesh = Mesh::with_texture(texture);
+    let width = area.width();
+    for (x, alpha) in [(0., 0), (feather, 255), (width - feather, 255), (width, 0)] {
+        let u = uv.left() + (x / width) * uv.width();
+        for (y, v) in [(area.top(), uv.top()), (area.bottom(), uv.bottom())] {
+            mesh.vertices.push(epaint::Vertex {
+                pos: pos2(area.left() + x, y),
+                uv: pos2(u, v),
+                color: Color32::from_white_alpha(alpha),
+            });
+        }
+    }
+    for i in [0, 2, 4] {
+        mesh.add_triangle(i, i + 1, i + 2);
+        mesh.add_triangle(i + 2, i + 1, i + 3);
+    }
+    p.add(mesh);
 }
 
 pub(super) const PICKER_HEIGHT: f32 = 148.;
 
-pub(super) fn picker(
-    ui: &Ui,
-    r: Rect,
-    current: Skin,
-    guides: &super::byte::Byte,
-    error: Option<&str>,
-) -> Option<Skin> {
-    let pal = current.palette();
-    let p = ui.painter();
-    let y = r.top() + 16.;
-    left(p, r.left(), y, "Theme", sans(15.), pal.bright);
-    let guide = current.guide();
-    let hint = format!("{}  ·  {}", guide.name(), guide.role());
-    right(
-        p,
-        r.right(),
-        y,
-        error.unwrap_or(&hint),
-        sans(12.5),
-        if error.is_some() {
-            pal.warning
+// Keep the five originals in their familiar positions. Limit memory and
+// texture uploads to one visible page of local designs, even for large libraries.
+pub(super) struct Picker {
+    local: Vec<Key>,
+    page: usize,
+    cards: Vec<(Key, Result<Arc<Design>, String>)>,
+    error: Option<&'static str>,
+}
+
+impl Picker {
+    const COUNT: usize = Skin::ALL.len();
+
+    pub fn new(current: &Design, discover: bool) -> Self {
+        let mut error = None;
+        let local = if discover {
+            pack::installed().unwrap_or_else(|_| {
+                error = Some("Cannot read the Themes folder.");
+                vec![]
+            })
+        } else if matches!(current.key, Key::Local(_)) {
+            vec![current.key]
         } else {
-            pal.muted
-        },
-    );
-    let gap = 8.;
-    let pitch = (r.width() + gap) / Skin::ALL.len() as f32;
-    let mut next = None;
-    for (i, id) in Skin::ALL.into_iter().enumerate() {
-        let tile = rect(
-            r.left() + i as f32 * pitch,
-            r.top() + 32.,
-            pitch - gap,
-            105.,
-        );
-        let selected = id == current;
-        let res = click(ui, tile, ("theme", id));
-        let guide = id.guide();
-        res.widget_info(|| {
-            WidgetInfo::selected(
-                Role::RadioButton,
-                true,
-                selected,
-                format!("{} with {}", id.name(), guide.name()),
-            )
-        });
-        let hot = res.has_focus() || res.hovered();
-        let border = if selected {
-            pal.accent
-        } else if hot {
-            pal.muted
-        } else {
-            pal.edge
+            vec![]
         };
-        let bg = if selected {
-            pal.active_bg
-        } else if hot {
-            pal.raised
-        } else {
-            pal.inset
+        let page = local
+            .iter()
+            .position(|&key| key == current.key)
+            .map_or(0, |index| 1 + index / Self::COUNT);
+        let mut picker = Self {
+            local,
+            page,
+            cards: vec![],
+            error,
         };
-        p.rect(
-            tile,
-            6.,
-            bg,
-            Stroke::new(if selected { 2. } else { 1. }, border),
-            StrokeKind::Inside,
-        );
-        let preview = tile.shrink(4.).with_max_y(tile.bottom() - 46.);
-        guides.preview(p, preview, id);
-        let y = tile.bottom() - 33.;
-        let fg = if selected { pal.accent } else { pal.bright };
-        let name = rect(
-            tile.left() + 8.,
-            y - 9.,
-            tile.width() - if selected { 32. } else { 16. },
-            18.,
-        );
-        let font = sans(13.5);
-        let width = p
-            .layout_no_wrap(id.name().into(), font.clone(), fg)
-            .size()
-            .x;
-        let scale = (name.width() / width).min(1.);
-        left(p, name.left(), y, id.name(), sans(font.size * scale), fg);
-        if selected {
-            let check = pos2(tile.right() - 16., y);
-            p.circle_filled(check, 7.5, fg);
-            Glyph::Check.paint(p, check, 10., pal.panel);
-        }
-        left(
-            p,
-            tile.left() + 8.,
-            y + 18.,
-            guide.name(),
-            sans(12.),
-            pal.muted,
-        );
-        let swatch = id.palette();
-        for (j, c) in [swatch.panel, swatch.accent, swatch.secondary, swatch.memory]
-            .into_iter()
-            .enumerate()
-        {
-            let at = pos2(tile.right() - 47. + j as f32 * 11., y + 18.);
-            p.circle(at, 4., c, Stroke::new(0.6, pal.edge));
-        }
-        if res.on_hover_text(guide.hello()).clicked() {
-            next = Some(id);
+        picker.open(page);
+        picker
+    }
+
+    fn open(&mut self, page: usize) {
+        self.page = page;
+        self.cards.clear();
+        if page == 0 {
+            self.cards
+                .extend(Skin::ALL.map(|s| (s.into(), Ok(s.design()))));
+        } else {
+            self.cards.extend(
+                self.local
+                    .iter()
+                    .skip((page - 1) * Self::COUNT)
+                    .take(Self::COUNT)
+                    .map(|&key| (key, key.load())),
+            );
         }
     }
-    hline(p, r.left(), r.bottom(), r.width(), pal.line);
-    next
+
+    pub fn show(
+        &mut self,
+        ui: &Ui,
+        r: Rect,
+        current: &Design,
+        guides: &super::byte::Byte,
+        error: Option<&str>,
+    ) -> Option<Key> {
+        let pal = current;
+        let p = ui.painter();
+        let y = r.top() + 16.;
+        left(p, r.left(), y, "Theme", sans(15.), pal.bright);
+        let mut x = r.left() + 65.;
+        let pages = self.local.len().div_ceil(Self::COUNT);
+        if pages != 0 {
+            let mut option = |id, label: &str, width, selected| {
+                let at = rect(x, y - 12., width, 24.);
+                x += width + 4.;
+                if id == "theme-page" {
+                    center(p, at.center().x, y, label, mono(12.), pal.muted);
+                    false
+                } else {
+                    choice(ui, at, id, label, selected)
+                }
+            };
+            if option("preset-themes", "Built-in", 78., self.page == 0) {
+                self.open(0);
+            }
+            if option(
+                "local-themes",
+                &format!("Local ({})", self.local.len()),
+                96.,
+                self.page > 0,
+            ) {
+                self.open(1);
+            }
+            if self.page > 0 && pages > 1 {
+                if option("previous-themes", "←", 28., false) {
+                    self.open(if self.page == 1 { pages } else { self.page - 1 });
+                }
+                option(
+                    "theme-page",
+                    &format!("{}/{}", self.page, pages),
+                    50.,
+                    false,
+                );
+                if option("next-themes", "→", 28., false) {
+                    self.open(1 + self.page % pages);
+                }
+            }
+        }
+        let guide = &current.guide;
+        let hint = format!("{}  ·  {}", guide.name(), guide.role());
+        let error = error.or(self.error);
+        fit(
+            p,
+            rect(x, y - 10., r.right() - x, 20.),
+            error.unwrap_or(&hint),
+            sans(12.5),
+            if error.is_some() {
+                pal.warning
+            } else {
+                pal.muted
+            },
+            true,
+        );
+        let gap = 8.;
+        let columns = self.cards.len().max(3);
+        let pitch = (r.width() + gap) / columns as f32;
+        if self.cards.len() < columns {
+            let start = r.left() + self.cards.len() as f32 * pitch + 8.;
+            for (line, text) in [
+                "Local themes",
+                "Select a theme again",
+                "to reload saved edits.",
+            ]
+            .iter()
+            .enumerate()
+            {
+                fit(
+                    p,
+                    rect(
+                        start,
+                        r.top() + 49. + line as f32 * 23.,
+                        r.right() - start,
+                        20.,
+                    ),
+                    text,
+                    sans(if line == 0 { 14. } else { 12.5 }),
+                    if line == 0 { pal.bright } else { pal.muted },
+                    false,
+                );
+            }
+        }
+        let mut next = None;
+        for (i, (key, entry)) in self.cards.iter().enumerate() {
+            let tile = rect(
+                r.left() + i as f32 * pitch,
+                r.top() + 32.,
+                pitch - gap,
+                105.,
+            );
+            let id = match entry {
+                Ok(design) => design,
+                Err(reason) => {
+                    field(p, tile, pal.edge, pal.inset);
+                    let x = tile.left() + 8.;
+                    fit(
+                        p,
+                        rect(x, tile.center().y - 21., tile.width() - 16., 20.),
+                        key.key(),
+                        sans(13.),
+                        pal.text,
+                        false,
+                    );
+                    left(
+                        p,
+                        x,
+                        tile.center().y + 11.,
+                        "Unavailable",
+                        sans(12.),
+                        pal.warning,
+                    );
+                    ui.interact(
+                        tile,
+                        ui.scope_id().with(("invalid-theme", key)),
+                        Sense::hover(),
+                    )
+                    .on_hover_text(reason);
+                    continue;
+                }
+            };
+            let selected = *key == current.key;
+            let res = click(ui, tile, ("theme", key));
+            let guide = &id.guide;
+            res.widget_info(|| {
+                WidgetInfo::selected(
+                    Role::RadioButton,
+                    true,
+                    selected,
+                    format!("{} with {}", id.name, guide.name()),
+                )
+            });
+            let hot = res.has_focus() || res.hovered();
+            let border = if selected {
+                pal.accent
+            } else if hot {
+                pal.muted
+            } else {
+                pal.edge
+            };
+            let bg = if selected {
+                pal.active_bg
+            } else if hot {
+                pal.raised
+            } else {
+                pal.inset
+            };
+            p.rect(
+                tile,
+                6.,
+                bg,
+                Stroke::new(if selected { 2. } else { 1. }, border),
+                StrokeKind::Inside,
+            );
+            let preview = tile.shrink(4.).with_max_y(tile.bottom() - 46.);
+            guides.preview(p, preview, id);
+            let y = tile.bottom() - 33.;
+            let fg = if selected { pal.accent } else { pal.bright };
+            let name = rect(
+                tile.left() + 8.,
+                y - 9.,
+                tile.width() - if selected { 32. } else { 16. },
+                18.,
+            );
+            let font = sans(13.5);
+            let width = p.layout_no_wrap(id.name.clone(), font.clone(), fg).size().x;
+            let scale = (name.width() / width).min(1.);
+            fit(
+                p,
+                name,
+                &id.name,
+                sans((font.size * scale).max(11.)),
+                fg,
+                false,
+            );
+            if selected {
+                let check = pos2(tile.right() - 16., y);
+                p.circle_filled(check, 7.5, fg);
+                Glyph::Check.paint(p, check, 10., pal.panel);
+            }
+            fit(
+                p,
+                rect(tile.left() + 8., y + 9., tile.width() - 62., 18.),
+                guide.name(),
+                sans(12.),
+                pal.muted,
+                false,
+            );
+            let swatch = id;
+            for (j, c) in [swatch.panel, swatch.accent, swatch.secondary, swatch.memory]
+                .into_iter()
+                .enumerate()
+            {
+                let at = pos2(tile.right() - 47. + j as f32 * 11., y + 18.);
+                p.circle(at, 4., c, Stroke::new(0.6, pal.edge));
+            }
+            if res
+                .on_hover_text(format!("{} · {}\n{}", id.name, key.key(), guide.hello()))
+                .clicked()
+            {
+                next = Some(*key);
+            }
+        }
+        hline(p, r.left(), r.bottom(), r.width(), pal.line);
+        next
+    }
 }

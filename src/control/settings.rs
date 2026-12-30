@@ -1,12 +1,15 @@
 //! Typed, local-only settings. No paths, commands or credentials cross this channel.
-use crate::{archive::Mode, ui::Skin};
+use crate::{
+    archive::Mode,
+    ui::{Skin, ThemeKey, theme::Design},
+};
 use serde::{Deserialize, Serialize};
 
 pub(super) const USAGE: &str = "MacRes · settings for the running app
 
   macres settings status [--json]
   macres settings configure [--view this-mac|swarm] [--interval-ms 500|1000|2000|5000]
-      [--theme night|expanse|winamp|macos|studio]
+      [--theme ID]
       [--monitor swarm|always] [--recording off|load|processes]
       [--byte on|off] [--local-containers on|off] [--dry-run] [--json]
 
@@ -45,7 +48,7 @@ pub enum Monitor {
 pub struct Request {
     pub settings: Operation,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub theme: Option<Skin>,
+    pub theme: Option<ThemeKey>,
     pub view: Option<View>,
     pub interval_ms: Option<u64>,
     pub monitor: Option<Monitor>,
@@ -84,12 +87,33 @@ impl Request {
     }
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+// The file may have changed or disappeared since the last live apply.
+// Report the identity the window is actually drawing, without file paths.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct Custom {
+    pub name: String,
+    pub guide: String,
+    pub revision: String,
+}
+
+impl Custom {
+    pub fn for_design(design: &Design) -> Option<Self> {
+        matches!(design.key, ThemeKey::Local(_)).then(|| Self {
+            name: design.name.clone(),
+            guide: design.guide.name.clone(),
+            revision: format!("{:016x}", design.revision),
+        })
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct Status {
     pub view: View,
     // A pre-0.6.2 peer has no theme field. Missing support must not be
     // confused with the default theme on a compatible app.
-    pub theme: Option<Skin>,
+    pub theme: Option<ThemeKey>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom: Option<Custom>,
     pub interval_ms: u64,
     pub monitor: Monitor,
     pub recording: Mode,
@@ -128,7 +152,11 @@ pub(super) fn parse(args: &[String]) -> Result<Request, &'static str> {
             "--json" | "--private" => (),
             "--dry-run" if !req.dry_run => req.dry_run = true,
             "--theme" if req.theme.is_none() => {
-                req.theme = Some(args.next().and_then(Skin::parse).ok_or(Skin::USAGE)?);
+                req.theme = Some(
+                    args.next()
+                        .and_then(ThemeKey::available)
+                        .ok_or(Skin::USAGE)?,
+                );
             }
             "--interval-ms" if req.interval_ms.is_none() => {
                 req.interval_ms = Some(args.next().and_then(|s| s.parse().ok()).ok_or(INTERVAL)?);
@@ -165,11 +193,23 @@ pub(super) fn parse(args: &[String]) -> Result<Request, &'static str> {
     Ok(req)
 }
 
+impl Status {
+    pub fn labels(&self) -> Option<(&str, &str)> {
+        match self.theme? {
+            ThemeKey::Preset(skin) => Some((skin.name(), skin.guide().name())),
+            ThemeKey::Local(_) => self
+                .custom
+                .as_ref()
+                .map(|m| (m.name.as_str(), m.guide.as_str())),
+        }
+    }
+}
+
 pub(super) fn format(req: &Request, state: &Status, json: bool) -> String {
     if json {
         let mut reply = serde_json::json!(state);
         reply["schema_version"] = 1.into();
-        reply["guide"] = serde_json::json!(state.theme.map(|t| t.guide().name()));
+        reply["guide"] = serde_json::json!(state.labels().map(|(_, guide)| guide));
         reply["command"] = serde_json::json!(req.settings);
         return reply.to_string();
     }
@@ -191,10 +231,12 @@ pub(super) fn format(req: &Request, state: &Status, json: bool) -> String {
     let paused = if state.paused { " · paused" } else { "" };
     format!(
         "{prefix}{view}{paused} · {} · {} ms · monitor {monitor} · recording {} · {} {} · local container detail {}",
-        state.theme.map_or("Themes unavailable", Skin::name),
+        state
+            .labels()
+            .map_or("Themes unavailable", |(name, _)| name),
         state.interval_ms,
         state.recording.label(),
-        state.theme.map_or("Guide", |t| t.guide().name()),
+        state.labels().map_or("Guide", |(_, guide)| guide),
         yes(state.byte),
         yes(state.local_containers)
     )
@@ -222,7 +264,7 @@ mod tests {
         assert!(!read("configure --view this-mac").unwrap().persists());
         for theme in Skin::ALL {
             let req = read(&format!("configure --theme {}", theme.key())).unwrap();
-            assert_eq!(req.theme, Some(theme));
+            assert_eq!(req.theme, Some(theme.into()));
             assert!(req.persists());
         }
         for bad in [

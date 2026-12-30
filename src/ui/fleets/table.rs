@@ -262,7 +262,7 @@ fn draw(ui: &Ui, area: Rect, f: &Snapshot, w: &Worker, now: u64) {
     let fresh = f.worker_fresh(w, now);
     let active = fresh && w.state == State::Running;
     let tint = if fresh {
-        color(w.state).color(pal)
+        color(w.state).color(&pal)
     } else {
         pal.muted
     };

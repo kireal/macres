@@ -264,7 +264,7 @@ impl View {
         } else {
             hint
         };
-        let color = state.map_or(local.0, |s| s.1).color(pal);
+        let color = state.map_or(local.0, |s| s.1).color(&pal);
         fill(p, rect(x, y - 4., 8., 8.), color);
         let mut start = x + 17.;
         if let Some((label, _)) = state.filter(|s| s.0 != "Live") {

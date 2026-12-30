@@ -34,7 +34,7 @@ fn support_dir() -> io::Result<PathBuf> {
 }
 
 struct Launch {
-    theme: Option<ui::Skin>,
+    theme: Option<ui::ThemeKey>,
     size: [f32; 2],
     snapshot: Option<PathBuf>,
     after: Duration,
@@ -70,7 +70,7 @@ impl Launch {
                 Some("--theme") => {
                     opts.theme = Some(
                         args.next()
-                            .and_then(|v| ui::Skin::parse(v.to_str()?))
+                            .and_then(|v| ui::ThemeKey::available(v.to_str()?))
                             .ok_or(ui::Skin::USAGE)?,
                     );
                 }

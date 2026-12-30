@@ -76,7 +76,7 @@ impl App {
         let (size, name, icon, color) = match &dialog {
             Dialog::Guide => unreachable!(),
             Dialog::Instrument(kind) => {
-                let (name, g, c) = kind.style(pal);
+                let (name, g, c) = kind.style(&pal);
                 (vec2(876.0, 646.0).min(dims), name, g, c)
             }
             Dialog::Settings => (
@@ -619,27 +619,45 @@ impl App {
         }
     }
 
+    fn choose_theme(&mut self, key: ThemeKey) {
+        // A preview can outlive a draft edit. Resolve again before saving,
+        // including a click on the currently selected theme.
+        let Ok(choice) = key.load() else {
+            self.theme_error = Some("Theme unavailable. Check the file and try again.");
+            self.theme_picker = None;
+            return;
+        };
+        if let Some(initial) = &mut self.preferences {
+            match key.save() {
+                Ok(_) => initial.theme = key,
+                Err(error) => {
+                    self.theme_error = Some(error);
+                    return;
+                }
+            }
+        }
+        self.theme_error = None;
+        if matches!(key, ThemeKey::Local(_)) {
+            self.theme_picker = None;
+        }
+        if !self.theme.same(&choice) {
+            self.theme = choice;
+        }
+    }
+
     fn settings(&mut self, ui: &Ui, r: Rect) {
         let top = r.top() + appearance::PICKER_HEIGHT;
-        if let Some(choice) = appearance::picker(
+        let picker = self
+            .theme_picker
+            .get_or_insert_with(|| appearance::Picker::new(&self.theme, self.capture.is_none()));
+        if let Some(choice) = picker.show(
             ui,
             r.with_max_y(top),
-            self.theme,
+            &self.theme,
             &self.byte,
             self.theme_error,
         ) {
-            // Selecting an already previewed skin explicitly saves it, too.
-            // A snapshot or throwaway display session has no preferences.
-            self.theme_error = None;
-            if let Some(initial) = &mut self.preferences {
-                match choice.save() {
-                    Ok(_) => initial.theme = choice,
-                    Err(error) => self.theme_error = Some(error),
-                }
-            }
-            if self.theme_error.is_none() {
-                self.theme = choice;
-            }
+            self.choose_theme(choice);
         }
         let r = r.with_min_y(top);
         let pal = palette(ui.ctx());
@@ -699,7 +717,7 @@ impl App {
             self.schedule.gpu_sensors = !self.schedule.gpu_sensors;
             self.monitor.change(self.schedule);
         }
-        let guide = pal.id.guide().name();
+        let guide = pal.guide.name();
         let reactions = format!("{guide} reactions");
         for (line, name, setting, enabled) in [
             (
@@ -945,7 +963,7 @@ impl App {
                 cell.top() + 45.0,
                 cell_text(row, col),
                 mono(16.0),
-                column_color(pal, col),
+                column_color(&pal, col),
             );
             ui.interact(cell, ui.scope_id().with(("info", col)), Sense::hover())
                 .on_hover_text(col.hint());
@@ -998,7 +1016,7 @@ impl App {
                 p,
                 x + 23.,
                 y + 303.,
-                pal.id.guide().name(),
+                pal.guide.name(),
                 sans(13.),
                 pal.secondary,
             );

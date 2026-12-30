@@ -34,6 +34,13 @@ pub(in crate::ui) fn check_avatar(
         })
         .expect("visible guide avatar");
     let id = brush.fill_texture_id;
+    let active = palette(ctx);
+    assert_eq!(active.id, skin);
+    if let Some(art) = &active.portrait {
+        assert_eq!(id, art.texture(ctx), "expected the active pack's portrait");
+        assert_eq!(brush.uv, art.uv(1., 0));
+        return (id, rect);
+    }
     assert_eq!(
         ctx.tex_manager().read().meta(id).unwrap().name,
         skin.guide().name()
@@ -47,6 +54,71 @@ pub(in crate::ui) fn check_avatar(
         "undistorted portrait"
     );
     (id, rect)
+}
+
+pub(in crate::ui) fn aurora() -> std::sync::Arc<theme::Design> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/theme-packs/aurora");
+    let design = theme::pack::Source::open(&path).unwrap().design;
+    assert!(design.portrait.is_some() && design.banner.is_some() && design.warnings().is_empty());
+    std::sync::Arc::new(design)
+}
+
+#[test]
+fn local_picker_pages_reload_edits_and_keep_the_active_pack_on_error() {
+    use std::fs;
+    let dir = theme::pack::root().unwrap();
+    fs::create_dir(&dir).unwrap();
+    for i in 1..=6 {
+        let path = dir.join(format!("sky-{i}"));
+        fs::create_dir(&path).unwrap();
+        let file = serde_json::json!({"schema_version":1,"id":format!("sky-{i}"),
+            "name":format!("Sky {i}"),"base":"studio"});
+        fs::write(path.join("theme.json"), file.to_string()).unwrap();
+    }
+    let (ctx, mut app) = launch_fixture(true, "settings");
+    assert!(app.preferences.is_none());
+    let size = vec2(1370., 840.);
+    let select = |app: &mut App, text| click_label(&ctx, app, size, text);
+    select(&mut app, "Local (6)");
+    select(&mut app, "→");
+    select(&mut app, "Sky 6");
+    assert_eq!(app.theme.key.key(), "sky-6");
+    let path = dir.join("sky-6/theme.json");
+    let updated = serde_json::json!({"schema_version":1, "id":"sky-6", "name":"Sky 6",
+        "base":"studio", "guide":{"name":"Pip"}});
+    fs::write(&path, updated.to_string()).unwrap();
+    select(&mut app, "Sky 6");
+    assert_eq!(app.theme.guide.name(), "Pip");
+    fs::write(&path, b"{").unwrap();
+    select(&mut app, "Sky 6");
+    assert!(app.theme_error.is_some());
+    assert_eq!(app.theme.guide.name(), "Pip");
+    select(&mut app, "←");
+    select(&mut app, "Sky 2");
+    assert!(app.theme_error.is_none());
+    assert_eq!(app.theme.key.key(), "sky-2");
+    select(&mut app, "Built-in");
+    select(&mut app, Skin::Night.name());
+    assert_eq!(app.theme.key, Skin::Night.into());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn custom_guide_and_banner_replace_the_ones_on_the_open_dashboard() {
+    let (ctx, mut app) = launch_fixture(true, "byte");
+    app.byte.enabled = true;
+    app.private = true;
+    let size = vec2(1760., 930.);
+    render(&ctx, &mut app, size, vec![]);
+    app.theme = aurora();
+    app.theme.install(&ctx);
+    let frame = render(&ctx, &mut app, size, vec![]);
+    let portrait = app.theme.portrait.as_ref().unwrap().texture(&ctx);
+    let header = app.theme.banner.as_ref().unwrap().texture(&ctx);
+    assert!(images(&frame).any(|m| m.texture_id == portrait));
+    assert!(images(&frame).any(|m| m.texture_id == header));
+    assert!(labels(&frame).any(|(s, _)| s == "LUMI"));
+    assert!(!labels(&frame).any(|(s, _)| s == "BYTE" || s == "VEGA"));
 }
 
 fn check_guide(ctx: &Context, frame: &FullOutput, skin: Skin) -> TextureId {
@@ -109,7 +181,7 @@ fn settings_repaints_the_open_guide_and_the_agent_board_uses_its_texture() {
     assert_eq!(app.dialog, Some(Dialog::Agents));
     // A live theme command can arrive while a sheet is still open.
     for skin in Skin::ALL {
-        app.theme = skin;
+        app.theme = skin.design();
         skin.install(&ctx);
         let frame = render(&ctx, &mut app, size, vec![]);
         let id = check_guide(&ctx, &frame, skin);
@@ -126,7 +198,7 @@ fn guide_stays_in_sync_across_instruments_and_swarm_tabs() {
     populate(&mut app, 12);
     let size = vec2(1760., 930.);
     for skin in Skin::ALL {
-        app.theme = skin;
+        app.theme = skin.design();
         skin.install(&ctx);
         let frame = render(&ctx, &mut app, size, vec![]);
         let id = check_guide(&ctx, &frame, skin);
@@ -212,7 +284,7 @@ fn clicking_the_guide_button_opens_the_selected_portrait_in_compact_windows() {
     let (ctx, mut app) = fixture();
     let size = vec2(960., 630.);
     for skin in Skin::ALL {
-        app.theme = skin;
+        app.theme = skin.design();
         skin.install(&ctx);
         click_label(&ctx, &mut app, size, skin.guide().name());
         assert_eq!(app.dialog, Some(Dialog::Guide));
@@ -232,7 +304,7 @@ fn studio_settings_routes_keep_the_active_guide() {
     let (ctx, mut app) = launch_fixture(true, "byte");
     app.private = true;
     let size = vec2(1760., 930.);
-    app.theme = Skin::Studio;
+    app.theme = Skin::Studio.design();
     app.theme.install(&ctx);
     click_label(&ctx, &mut app, size, "Settings");
     for (label, target) in [
@@ -244,7 +316,7 @@ fn studio_settings_routes_keep_the_active_guide() {
         assert_eq!(app.dialog, Some(Dialog::Settings));
         click_label(&ctx, &mut app, size, label);
         for skin in Skin::ALL {
-            app.theme = skin;
+            app.theme = skin.design();
             skin.install(&ctx);
             let frame = render(&ctx, &mut app, size, vec![]);
             assert_eq!(app.dialog.as_ref(), Some(&target));
@@ -259,9 +331,9 @@ fn studio_settings_routes_keep_the_active_guide() {
 fn studio_guide_settings_and_layout_remain_reachable_as_the_sidebar_collapses() {
     let (ctx, mut app) = fixture();
     let root = ViewportId::ROOT.root_ui_id();
-    app.theme = Skin::Studio;
+    app.theme = Skin::Studio.design();
     app.theme.install(&ctx);
-    let guide = app.theme.guide();
+    let guide = app.theme.guide.clone();
     // The minimum physical window scales to a larger logical surface.
     // Check both the icon rail and the narrower toolbar fallback.
     for window in [

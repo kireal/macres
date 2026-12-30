@@ -9,7 +9,9 @@ import tempfile
 
 binary = Path(sys.argv[1]).resolve(strict=True)
 skill = Path(sys.argv[2]).resolve(strict=True)
-assert (skill / "SKILL.md").is_file() and (skill / "agents/openai.yaml").is_file()
+project = Path(__file__).resolve().parents[1]
+for resource in ("SKILL.md", "agents/openai.yaml", "references/authoring.md"):
+    assert (skill / resource).is_file()
 helper = skill / "scripts/theme.sh"
 # The full UNIX socket path must fit macOS's sockaddr_un.
 with tempfile.TemporaryDirectory(prefix="MacRes themes ", dir="/tmp") as tmp:
@@ -80,6 +82,87 @@ with tempfile.TemporaryDirectory(prefix="MacRes themes ", dir="/tmp") as tmp:
     assert not (settings.parent / "IPC").exists()
     assert not (settings.parent / "History").exists()
 
+    # The shipped examples must work unmodified as copyable templates.
+    library = settings.parent / "Themes"
+    saved = settings.read_bytes()
+    assert catalog["theme_schema"] == 1 and not catalog["issues"]
+    for key, guide in choices.items():
+        sample = project / "themes" / key
+        original = run("validate", str(sample))
+        assert not original["warnings"] and original["guide"] == guide
+        assert original["revision"] == run("validate", key)["revision"]
+        draft = home / f"From {key}"
+        copy = run("new", f"from-{key}", "--base", key, "--out", str(draft))
+        assert not copy["installed"] and copy["base"] == key
+        assert copy["guide"] == guide and not copy["warnings"]
+        assert run("validate", str(draft / "theme.json"))["revision"] == copy["revision"]
+        for asset in sample.glob("*.png"):
+            assert (draft / asset.name).read_bytes() == asset.read_bytes()
+            if skill.parent.parent.name == "Resources":
+                assert (skill.parent.parent / "themes" / key / asset.name).read_bytes() == asset.read_bytes()
+    assert not library.exists() and settings.read_bytes() == saved
+    run("new", "studio", code=1)
+    run("new", "unsafe/id", code=1)
+    run("install", str(project / "themes/studio"), code=2)
+    draft = home / "From studio"
+    (draft / "extra.txt").write_text("not part of a theme")
+    (draft / "extra.png").write_text("also not part of the theme")
+    assert run("install", str(draft), "--dry-run")["dry_run"]
+    assert not library.exists()
+    installed = run("install", str(draft))
+    folder = library / installed["key"]
+    assert sorted(p.name for p in folder.iterdir()) == ["quill.png", "theme.json"]
+    assert run("validate", "from-studio")["revision"] == installed["revision"]
+    run("install", str(draft), code=2)
+    run("new", "from-studio", code=2)
+    assert settings.read_bytes() == saved
+
+    # A single manifest needs no PNG. Apply only after an explicit switch.
+    portable = home / "My palette.json"
+    content = dict(schema_version=1, id="harbor", name="Harbor", base="studio",
+                   graphs="levels", guide=dict(name="Pip", voice="mica"))
+    portable.write_text(json.dumps(content))
+    theme = run("install", str(portable))
+    assert theme["custom"] and theme["guide"] == "Pip" and not theme["warnings"]
+    assert run("set", "harbor", "--dry-run")["theme"] == "harbor"
+    assert settings.read_bytes() == saved
+    assert run("set", "Pip")["revision"] == theme["revision"]
+    assert "theme=local:harbor" in settings.read_text().splitlines()
+    assert not run("set", "harbor")["changed"]
+    assert {layout, "byte=false", "recording=off"}.issubset(settings.read_text().splitlines())
+    saved = settings.read_bytes()
+    manifest = library / "harbor/theme.json"
+    content["colors"] = {"accent": "#ffffff"}
+    manifest.write_text(json.dumps(content))
+    edit = run("validate", "harbor")
+    assert edit["revision"] != theme["revision"] and edit["warnings"]
+    assert run("status")["revision"] == edit["revision"]
+    manifest.write_text("{" + " " * 65536)
+    run("validate", "harbor", code=1)
+    run("set", "harbor", "--dry-run", code=1)
+    assert any(issue["key"] == "harbor" for issue in run("list")["issues"])
+    unavailable = run("status")
+    assert unavailable["fallback"] and unavailable["theme"] == "night"
+    assert unavailable["saved_theme"] == "harbor" and settings.read_bytes() == saved
+    manifest.unlink()
+    manifest.symlink_to(portable)
+    run("validate", "harbor", code=1)
+    manifest.unlink()
+    manifest.write_bytes(portable.read_bytes())
+    assert run("status")["theme"] == "harbor"
+    assert settings.read_bytes() == saved
+    run("set", "night")
+    asset = folder / "quill.png"
+    asset.unlink()
+    asset.symlink_to(draft / "quill.png")
+    run("validate", installed["key"], code=1)
+    asset.unlink()
+    asset.write_bytes(b"not an image")
+    run("validate", installed["key"], code=1)
+    assert run("new", "my-studio", "--base", "studio")["installed"]
+    assert run("validate", "my-studio")["guide"] == "Quill"
+    assert run("status")["theme"] == "night"
+
     # Probe an older app, then a current one that loses its connection
     # after receiving the edit. Neither case permits an offline write.
     before = settings.read_bytes()
@@ -117,4 +200,4 @@ with tempfile.TemporaryDirectory(prefix="MacRes themes ", dir="/tmp") as tmp:
                 assert proc.returncode == code and json.loads(out)["exit_code"] == code, (out, err)
                 assert settings.read_bytes() == before
 
-print("Verified theme discovery, previews, saved choices and interrupted or legacy connections.")
+print("Verified theme discovery, editable packs, imports, previews, fallback and live control errors.")

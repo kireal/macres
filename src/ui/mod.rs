@@ -21,9 +21,9 @@ mod style;
 mod swarm;
 mod table;
 mod tabs;
-mod theme;
+pub(crate) mod theme;
 mod tiles;
-pub(crate) use theme::Skin;
+pub(crate) use theme::{Key as ThemeKey, Skin};
 #[cfg(test)]
 mod tests;
 mod tree;
@@ -46,7 +46,6 @@ use std::{
 use style::*;
 use table::Table;
 
-const NIGHT_MARK: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mascot.rgba"));
 pub(crate) const CADENCES: [u64; 4] = [500, 1000, 2000, 5000];
 const WINDOWS: [u64; 6] = [30, 60, 300, 900, 1800, crate::history::MAX_SECONDS];
 const RANGE_WIDTH: f32 = WINDOWS.len() as f32 * 45.;
@@ -95,7 +94,8 @@ fn saves_view_preferences(view: &str) -> bool {
 }
 
 pub struct App {
-    theme: Skin,
+    theme: std::sync::Arc<theme::Design>,
+    theme_picker: Option<appearance::Picker>,
     theme_error: Option<&'static str>,
     monitor: Monitor,
     recorder: crate::archive::Recorder,
@@ -172,13 +172,6 @@ impl App {
         start: impl FnOnce(egui::Context, Schedule, crate::archive::Sink) -> std::io::Result<Monitor>,
     ) -> std::io::Result<Self> {
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
-        let load = |id, dimensions, bytes| {
-            ctx.load_texture(
-                id,
-                ColorImage::from_rgba_unmultiplied(dimensions, bytes),
-                TextureOptions::NEAREST,
-            )
-        };
         let mut prefs = if options.snapshot.is_some() {
             Preferences::default()
         } else {
@@ -186,8 +179,15 @@ impl App {
         };
         // A launch override becomes the initial value for this window. The
         // display merge will only save a subsequent change made in Settings.
-        let theme = options.theme.unwrap_or(prefs.theme);
-        prefs.theme = theme;
+        let selected = options.theme.unwrap_or(prefs.theme);
+        let (theme, theme_error) = match selected.load() {
+            Ok(design) => (design, None),
+            Err(_) => (
+                Skin::default().design(),
+                Some("Saved theme unavailable. Using Night Pixel."),
+            ),
+        };
+        prefs.theme = theme.key;
         theme.install(ctx);
         let schedule = Schedule {
             paused: false,
@@ -220,7 +220,7 @@ impl App {
             name => Instrument::ALL
                 .iter()
                 .find(|i| {
-                    i.style(theme.palette())
+                    i.style(&theme)
                         .0
                         .split_whitespace()
                         .next()
@@ -247,7 +247,8 @@ impl App {
             .flatten();
         Ok(Self {
             theme,
-            theme_error: None,
+            theme_error,
+            theme_picker: None,
             monitor: start(ctx.clone(), schedule, recorder.sink.clone())?,
             viewer: web::Viewer::new(&prefs, control.is_some()),
             control,
@@ -335,7 +336,12 @@ impl App {
             recorder,
             byte,
             dialog,
-            logo: load("Night Pixel", [96, 96], NIGHT_MARK),
+            logo: theme::pack::preset(Skin::Night)
+                .design
+                .mark
+                .as_ref()
+                .expect("Night mark")
+                .upload(ctx, "Night Pixel", TextureOptions::NEAREST),
             artwork: appearance::Artwork::default(),
             capture: options.snapshot.map(|path| Capture {
                 deadline: Instant::now() + options.after,
@@ -361,7 +367,7 @@ impl App {
         };
         let prefs = Preferences {
             tiles: self.tiles,
-            theme: self.theme,
+            theme: self.theme.key,
             millis: self.schedule.millis,
             history: self.window,
             sensors: self.schedule.gpu_sensors,
@@ -837,7 +843,8 @@ impl App {
             p,
             rect(brand_x + 4., y - size / 2., size, size),
             self.logo.id(),
-            pal,
+            &self.byte,
+            &pal,
         );
         let x = name.right() + 19.0;
         let small_player = pal.id == Skin::Winamp && r.width() < 1100.;
@@ -851,12 +858,12 @@ impl App {
         let status_w = if small_player { 104. } else { 124. };
         let toggle = rect((x + status_w).min(start - width - 10.), y - 18., width, 36.);
         let opening = r.with_min_x(toggle.right()).with_max_x(start + 12.);
-        self.artwork.header(p, r, opening, pal.id);
+        self.artwork.header(p, r, opening, &pal);
         hline(p, r.left(), r.bottom() - 1.0, r.width(), pal.edge);
         vline(p, x - 1.0, y - 10.0, 20.0, pal.edge);
         let combined = self.table.pane == Pane::Swarm && self.swarm.combined();
         let (light, state) = self.dashboard_status(ctx);
-        let light = light.color(pal);
+        let light = light.color(&pal);
         if matches!(pal.id, Skin::MacOS | Skin::Expanse | Skin::Studio) {
             p.circle_filled(pos2(x + 19., y), 4., light);
         } else {
@@ -864,7 +871,7 @@ impl App {
         }
         left(p, x + 31.0, y, state, pal.display(21.0), light);
 
-        if pal.id == Skin::Winamp {
+        if pal.id == Skin::Winamp && pal.banner.is_none() {
             let area = r
                 .with_min_x(toggle.right() + 10.)
                 .with_max_x(start)
@@ -1066,8 +1073,17 @@ impl App {
         field(p, guide, edge, bg);
         let label_x = guide.left() + if sidebar { 7. } else { 0. };
         Glyph::Talk.paint(p, pos2(label_x + 19., y), 18., fg);
-        let name = pal.id.guide().name();
-        left(p, label_x + 36., y, name, sans(14.), fg);
+        let name = pal.guide.name();
+        let available = guide.right() - label_x - 42.;
+        let width = p.layout_no_wrap(name.into(), sans(14.), fg).size().x;
+        fit(
+            p,
+            rect(label_x + 36., y - 10., available, 20.),
+            name,
+            sans((14. * (available / width).min(1.)).max(11.)),
+            fg,
+            false,
+        );
         if talk
             .on_hover_text(format!("Show or hide {name}  [B]"))
             .clicked()
@@ -1424,7 +1440,10 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let pal = palette(ui.ctx());
         let ctx = ui.ctx().clone();
-        self.byte.set_guide(pal.id.guide());
+        self.byte.set_guide(pal.guide.clone());
+        if self.dialog != Some(Dialog::Settings) {
+            self.theme_picker = None;
+        }
         self.byte.swarm_input_changed = false;
         let shareable = self.can_mirror();
         chart::marker::reset(&ctx);
@@ -1603,13 +1622,13 @@ impl eframe::App for App {
         self.mirror(&ctx, shareable);
         // The picker is painted after the dashboard. Redraw them as one
         // frame with matching visuals, preserving input, history and focus.
-        if self.theme != pal.id {
+        if !self.theme.same(&pal) {
             self.theme.install(&ctx);
             ctx.request_discard("Changed MacRes theme");
         }
     }
     fn clear_color(&self, _: &Visuals) -> [f32; 4] {
-        self.theme.palette().base.to_normalized_gamma_f32()
+        self.theme.base.to_normalized_gamma_f32()
     }
 }
 

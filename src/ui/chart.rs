@@ -350,12 +350,12 @@ enum TraceStyle {
 }
 
 impl TraceStyle {
-    fn for_series(skin: Skin, mirrored: bool, count: usize, index: usize) -> Self {
+    fn for_series(graphs: GraphStyle, mirrored: bool, count: usize, index: usize) -> Self {
         if count > 1 && !mirrored {
             // Overlays always keep curves. Fill only the first reading.
             return if index == 0 { Self::Area } else { Self::Line };
         }
-        match skin.graph_style() {
+        match graphs {
             GraphStyle::Curve => Self::Area,
             GraphStyle::Levels => Self::Levels,
         }
@@ -368,7 +368,7 @@ impl TraceStyle {
 
 #[derive(Clone, Copy, PartialEq)]
 struct Plot {
-    skin: Skin,
+    bright: Color32,
     area: Rect,
     scale: f32,
     previous_scale: f32,
@@ -556,7 +556,7 @@ impl Plot {
         {
             let marker = Rect::from_center_size(pt, vec2(4.0, 4.0));
             mesh.add_colored_rect(marker, self.color);
-            mesh.add_colored_rect(marker.shrink(1.0), self.skin.palette().bright);
+            mesh.add_colored_rect(marker.shrink(1.0), self.bright);
         }
         mesh
     }
@@ -571,7 +571,7 @@ pub(super) fn group_curve(
     points: impl Iterator<Item = Option<Pos2>>,
 ) {
     let plot = Plot {
-        skin: palette(p.ctx()).id,
+        bright: palette(p.ctx()).bright,
         area,
         color,
         scale: 1.,
@@ -621,7 +621,7 @@ fn draw_trace(
         previous_scale = c.plot.previous_scale;
     }
     let plot = Plot {
-        skin: palette(p.ctx()).id,
+        bright: palette(p.ctx()).bright,
         area: r,
         scale: top,
         previous_scale,
@@ -974,7 +974,7 @@ fn paint_graph(
             t,
             top,
             mirrored && i == 1,
-            TraceStyle::for_series(pal.id, mirrored, traces.len(), i),
+            TraceStyle::for_series(pal.graphs, mirrored, traces.len(), i),
         );
         if let Some(spike) = t.data.spike
             && peak.is_none_or(|(prior, _)| spike.value > prior.stats().max)
@@ -1105,14 +1105,23 @@ mod tests {
                 Skin::Winamp => TraceStyle::Levels,
                 _ => TraceStyle::Area,
             };
-            assert_eq!(TraceStyle::for_series(skin, false, 1, 0), base);
+            assert_eq!(
+                TraceStyle::for_series(skin.graph_style(), false, 1, 0),
+                base
+            );
             for i in 0..2 {
-                assert_eq!(TraceStyle::for_series(skin, true, 2, i), base);
+                assert_eq!(TraceStyle::for_series(skin.graph_style(), true, 2, i), base);
             }
             for n in [2, 3] {
-                assert_eq!(TraceStyle::for_series(skin, false, n, 0), TraceStyle::Area);
+                assert_eq!(
+                    TraceStyle::for_series(skin.graph_style(), false, n, 0),
+                    TraceStyle::Area
+                );
                 for i in 1..n {
-                    assert_eq!(TraceStyle::for_series(skin, false, n, i), TraceStyle::Line);
+                    assert_eq!(
+                        TraceStyle::for_series(skin.graph_style(), false, n, i),
+                        TraceStyle::Line
+                    );
                 }
             }
         }
@@ -1121,7 +1130,7 @@ mod tests {
     #[test]
     fn both_halves_of_a_split_peak_select_the_same_reading_without_crossing_gaps() {
         let plot = Plot {
-            skin: Skin::Winamp,
+            bright: Skin::Winamp.palette().bright,
             area: rect(0., 0., 114., 85.), // 20 columns of 12 seconds each
             scale: 100.,
             previous_scale: 100.,
@@ -1194,7 +1203,7 @@ mod tests {
                     assert!(x_pos(area, time.age(first + 2), time.seconds) < seam - 4.);
                     assert!(x_pos(area, time.age(117), time.seconds) > seam + 4.);
                     let plot = Plot {
-                        skin: Skin::Night,
+                        bright: Skin::Night.palette().bright,
                         area,
                         scale: 120.,
                         previous_scale: 120.,
@@ -1232,7 +1241,7 @@ mod tests {
             p.1 = None;
         }
         let plot = Plot {
-            skin: Skin::Night,
+            bright: Skin::Night.palette().bright,
             area,
             scale: 50.,
             previous_scale: 50.,
@@ -1255,7 +1264,7 @@ mod tests {
         let pal = Skin::Night.palette();
         let area = rect(0., 0., 304., 68.);
         let plot = Plot {
-            skin: Skin::Night,
+            bright: Skin::Night.palette().bright,
             area,
             scale: 100.,
             previous_scale: 100.,
@@ -1372,7 +1381,7 @@ mod tests {
                 1.,
             );
             let plot = Plot {
-                skin: Skin::Night,
+                bright: Skin::Night.palette().bright,
                 area,
                 scale: 50.,
                 previous_scale: 50.,
@@ -1538,7 +1547,7 @@ mod tests {
             let points = (0..=n).map(|i| ((n - i) as f32 * 0.5, Some(10.))).collect();
             let mut trace = test_trace(Metric::Memory, points, seconds as f32, seconds as f32, 1.);
             let plot = Plot {
-                skin: Skin::Night,
+                bright: Skin::Night.palette().bright,
                 area: rect(0., 0., 304., 96.),
                 scale: 100.,
                 previous_scale: 100.,

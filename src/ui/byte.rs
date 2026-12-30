@@ -3,7 +3,8 @@
 mod containers;
 mod patterns;
 mod persona;
-pub(crate) use persona::Persona;
+pub(crate) use persona::{Guide, Persona};
+use std::sync::Arc;
 mod scene;
 mod spike;
 pub(super) mod swarm;
@@ -18,7 +19,6 @@ use std::time::{Duration, Instant};
 use voice::{Ask, Speech, amount, elapsed, wh};
 
 pub use crate::patterns::WINDOWS;
-const ANIMATION: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/byte.rgba"));
 
 pub fn input_id() -> Id {
     Id::unique("byte-question")
@@ -73,7 +73,7 @@ fn process_key(f: &ProcessFinding) -> ProcessKey {
 }
 
 pub struct Byte {
-    guide: Persona,
+    guide: Arc<Guide>,
     pub enabled: bool,
     pub(super) archive_enabled: bool,
     pub(super) swarm_input_changed: bool,
@@ -115,9 +115,9 @@ const CHATTER: [Option<Ask>; 10] = [
 
 impl Byte {
     pub fn new(ctx: &Context, enabled: bool, window: u64) -> Self {
-        let guide = palette(ctx).id.guide();
+        let guide = palette(ctx).guide.clone();
         Self {
-            guide,
+            guide: guide.clone(),
             enabled,
             archive_enabled: false,
             swarm_input_changed: false,
@@ -137,7 +137,7 @@ impl Byte {
             talk: Conversation::Auto,
             next: 0,
             turn: 0.,
-            speech: voice::answer(guide, Ask::Recap, &Report::default(), None),
+            speech: voice::answer(&guide, Ask::Recap, &Report::default(), None),
             reset_scroll: true,
             lead: None,
         }
@@ -235,7 +235,7 @@ impl Byte {
         });
     }
 
-    pub(super) fn set_guide(&mut self, guide: Persona) {
+    pub(super) fn set_guide(&mut self, guide: Arc<Guide>) {
         if self.guide == guide {
             return;
         }
@@ -246,7 +246,7 @@ impl Byte {
             && let Some(id) = self.speech.focus
             && let Some(f) = self.report.findings.iter().find(|f| key(f) == id)
         {
-            self.speech = voice::highlight(guide, f);
+            self.speech = voice::highlight(self.guide.voice(), f);
         } else {
             self.speak(self.talk);
         }
@@ -269,15 +269,15 @@ impl Byte {
         }
         if let Some(state) = &self.swarm {
             self.speech = match choice {
-                Conversation::Swarm(q) => state.answer(self.guide, q),
-                _ => state.auto(self.guide, self.next),
+                Conversation::Swarm(q) => state.answer(self.guide.voice(), q),
+                _ => state.auto(self.guide.voice(), self.next),
             };
             return;
         }
         self.speech = match choice {
-            Conversation::Greeting | Conversation::Tasks | Conversation::Swarm(_) => voice::answer(self.guide, Ask::Recap, &self.report, None),
+            Conversation::Greeting | Conversation::Tasks | Conversation::Swarm(_) => voice::answer(&self.guide, Ask::Recap, &self.report, None),
             Conversation::Auto => match CHATTER[self.next % CHATTER.len()] {
-                Some(ask) => voice::answer(self.guide, ask, &self.report, None),
+                Some(ask) => voice::answer(&self.guide, ask, &self.report, None),
                 None => patterns::answer(Query::Patterns, self.process_report(), self.next / 5),
             },
             Conversation::NoProcessMatch => Speech {
@@ -293,17 +293,17 @@ impl Byte {
                     focus: None, pose: 0,
                 }),
             Conversation::Question(ask) => {
-                voice::answer(self.guide, ask, &self.report, self.containers.as_ref())
+                voice::answer(&self.guide, ask, &self.report, self.containers.as_ref())
             }
             Conversation::Selected(topic, change) => self
                 .report
                 .findings
                 .iter()
                 .find(|f| key(f) == (topic, change))
-                .map(|f| voice::highlight(self.guide, f))
+                .map(|f| voice::highlight(self.guide.voice(), f))
                 .unwrap_or_else(|| {
                     voice::answer(
-                        self.guide,
+                        &self.guide,
                         if change {
                             Ask::Change
                         } else {
@@ -385,7 +385,7 @@ impl Byte {
             } else if let Some(id) = self.speech.focus
                 && let Some(f) = self.report.findings.iter().find(|f| key(f) == id)
             {
-                self.speech = voice::highlight(self.guide, f);
+                self.speech = voice::highlight(self.guide.voice(), f);
             } else if previous < 8.0
                 || elapsed > 7.5
                 || !self.next.is_multiple_of(CHATTER.len())
@@ -483,10 +483,10 @@ impl Byte {
         );
         let point = super::chart::marker::current(ui.ctx()).filter(|p| !p.foreground);
         let heading = point.map(|mark| spike::caption(mark, paused));
-        left(
+        let caption_x = title.right() + 11.;
+        fit(
             &p,
-            title.right() + 11.,
-            y + 1.,
+            rect(caption_x, y - 9., r.right() - 42. - caption_x, 20.),
             heading.as_deref().unwrap_or(if self.wants_tasks() {
                 if self.swarm.is_some() {
                     "Tasks · Swarm"
@@ -502,6 +502,7 @@ impl Byte {
             }),
             sans(13.0),
             pal.muted,
+            false,
         );
         let close = rect(r.right() - 40., y - 15., 30., 30.);
         let response = click(ui, close, "hide-byte");
@@ -1114,7 +1115,7 @@ impl Byte {
                     (
                         Conversation::Selected(topic, change),
                         res,
-                        color(pal, topic),
+                        color(&pal, topic),
                         title,
                         detail,
                         stamp,

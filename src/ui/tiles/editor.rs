@@ -170,7 +170,7 @@ impl Tiles {
             }
             ui.separator();
             if ui
-                .button(format!("Hide {}", kind.style(palette(ui.ctx())).0))
+                .button(format!("Hide {}", kind.style(&palette(ui.ctx())).0))
                 .clicked()
             {
                 next.hide(i);

@@ -104,12 +104,16 @@ fn report_footers_follow_the_theme_across_history_and_frozen_tasks() {
 
     let check = |app: &mut crate::ui::App, edge: f32| {
         let frame = render(&ctx, app, size, vec![]);
-        let (_, r) = check_avatar(&ctx, &frame, app.theme, edge);
+        let (_, r) = check_avatar(&ctx, &frame, app.theme.id, edge);
         assert!(r.center().y > size.y * 0.6, "expected the footer portrait");
     };
-    for theme in Skin::ALL {
+    let designs = Skin::ALL
+        .into_iter()
+        .map(Skin::design)
+        .chain([crate::ui::tests::guide_navigation::aurora()]);
+    for theme in designs {
         app.theme = theme;
-        theme.install(&ctx);
+        app.theme.install(&ctx);
         // The guide follows theme changes even while the readings are frozen.
         if app.report.is_tasks() {
             check(&mut app, 40.);

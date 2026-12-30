@@ -488,7 +488,7 @@ impl Byte {
         }
 
         let mut picked = None;
-        let readings = state.readings(pal);
+        let readings = state.readings(&pal);
         let row_h = ((r.bottom() - header.bottom()) / readings.len() as f32).min(56.);
         for (i, (label, icon, color, q, value)) in readings.into_iter().enumerate() {
             let row = rect(
@@ -527,7 +527,7 @@ impl Byte {
                 picked = Some(q);
             }
             if response.hovered() {
-                response.on_hover_text(state.answer(self.guide, q).text);
+                response.on_hover_text(state.answer(self.guide.voice(), q).text);
             }
         }
         if let Some(q) = picked {

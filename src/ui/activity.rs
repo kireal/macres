@@ -22,7 +22,7 @@ fn tint(pal: &Palette, kind: Activity) -> Color32 {
 pub(super) fn tag(p: &Painter, right: f32, y: f32, work: Work) -> f32 {
     let pal = palette(p.ctx());
     let (label, color) = match work {
-        Work::One(a) => (a.label(), tint(pal, a)),
+        Work::One(a) => (a.label(), tint(&pal, a)),
         Work::Mixed => ("Mixed", pal.warning),
         Work::Unknown => return right,
     };

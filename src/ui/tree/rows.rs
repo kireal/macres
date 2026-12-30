@@ -169,7 +169,7 @@ pub(super) fn section(
         if frozen {
             pal.warning
         } else {
-            machine.state.1.color(pal)
+            machine.state.1.color(&pal)
         },
     );
     fit(

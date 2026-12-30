@@ -155,7 +155,7 @@ impl Dashboard<'_> {
 
     fn instrument(&self, ui: &Ui, r: Rect, kind: Instrument) -> bool {
         let pal = palette(ui.ctx());
-        let (title, glyph, accent) = kind.style(pal);
+        let (title, glyph, accent) = kind.style(&pal);
         let response = click(ui, r, ("panel", kind));
         let p = ui.painter().with_clip_rect(r.expand(2.0));
         let hovered = response.hovered() || response.has_focus();
@@ -423,7 +423,7 @@ impl Dashboard<'_> {
                 y,
                 fmt::percent(Some(data.cores[i])),
                 mono(12.5),
-                core_color(pal, data.cores[i]),
+                core_color(&pal, data.cores[i]),
             );
         } else {
             left(p, r.left(), y, "Load per core", sans(13.), pal.text);
@@ -830,7 +830,7 @@ pub fn core_grid(
             10.5
         };
         let level = previous.get(i).map_or(pct, |&v| lerp(v..=pct, tween));
-        let color = core_color(pal, level);
+        let color = core_color(&pal, level);
         let number = left(
             &p,
             x,
@@ -952,7 +952,7 @@ fn core_meters(
         let left = snap(x + inset(i - col, col));
         let right = snap(x + pitch - inset(i - col, col + 1));
         let level = previous.get(i).map_or(value, |&v| lerp(v..=value, tween));
-        let color = core_color(pal, level);
+        let color = core_color(&pal, level);
         let off = if active { pal.readout_edge } else { pal.line };
         let bottom = y + height;
         if pal.id.light() && right - left >= 6. && height >= 5. {

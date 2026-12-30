@@ -47,6 +47,11 @@ cp native/Info.plist "$app/Contents/"
 cp LICENSE THIRD-PARTY.txt "$resources/"
 mkdir -p "$resources/skills"
 cp -R .agents/skills/macres-theme "$resources/skills/"
+for path in themes/*/theme.json; do
+  dir="$(dirname "$path")"
+  mkdir -p "$resources/$dir"
+  cp "$path" "$dir"/*.png "$resources/$dir/"
+done
 cp target/release/macres "$app/Contents/MacOS/MacRes"
 bash scripts/iconset.sh "$stage/MacRes.iconset"
 iconutil -c icns "$stage/MacRes.iconset" -o "$resources/MacRes.icns"

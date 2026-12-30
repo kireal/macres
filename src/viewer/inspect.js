@@ -4,31 +4,57 @@ const inspector = (() => {
   "use strict";
   const $ = id => document.getElementById(id);
   const page = $("inspect"), cards = $("cards");
-  // Only apply a curated theme. The Mac supplies an ID, never CSS or a URL.
-  const guides = {
-    night:   {name:"Byte", role:"Activity guide", recap:"Recap", intro:"", peak:" jumped to ",
-      waiting:"Hi, I’m Byte! I’m taking my first readings."},
-    expanse: {name:"Vega", role:"Flight navigator", recap:"Briefing", intro:"Systems check. ", peak:" spike detected at ",
-      waiting:"Vega on station. Waiting for the first readings before I report on this Mac."},
-    winamp:  {name:"Riff", role:"Studio DJ", recap:"Highlights", intro:"Here’s the mix. ", peak:" hit a high of ",
-      waiting:"Hey, I’m Riff. Give me a moment to get these meters moving."},
-    macos:   {name:"Mica", role:"Desk companion", recap:"Summary", intro:"Here’s what I noticed. ", peak:" climbed to ",
-      waiting:"Hello, I’m Mica. I’m settling in while your Mac takes its first readings."},
-    studio:  {name:"Quill", role:"Librarian", recap:"Overview", intro:"Here’s the overview. ", peak:" peaked at ",
-      waiting:"Quill here. I’ll have an overview when the first readings arrive."}
+  const presets=Object.fromEntries(MacResPresets.map(pack=>[pack.id,pack]));
+  const voices={
+    byte:  {recap:"Recap", intro:"", peak:" jumped to "},
+    vega:  {recap:"Briefing", intro:"Systems check. ", peak:" spike detected at "},
+    riff:  {recap:"Highlights", intro:"Here’s the mix. ", peak:" hit a high of "},
+    mica:  {recap:"Summary", intro:"Here’s what I noticed. ", peak:" climbed to "},
+    quill: {recap:"Overview", intro:"Here’s the overview. ", peak:" peaked at "}
   };
-  let guide = guides.night;
-  function appearance(id) {
+  let guide;
+  const artwork=[];
+  function preview(bytes, fallback) {
+    if (!Array.isArray(bytes) || !bytes.length || bytes.length>262144) return fallback;
+    const url=URL.createObjectURL(new Blob([Uint8Array.from(bytes)],{type:"image/png"}));
+    artwork.push(url);
+    return 'url("'+url+'")';
+  }
+  function appearance(id, revision="", local) {
     const root=document.documentElement;
-    const theme=Object.hasOwn(guides,id)?id:"night";
-    if (root.dataset.theme===theme) return;
+    const theme=Object.hasOwn(presets,id)?id:"night";
+    if (root.dataset.theme===theme && (root.dataset.revision||"")===revision) return;
+    const base=presets[theme];
+    // Only public, bundled artwork has a route. An authenticated snapshot
+    // supplies hex values, plain text and decoded image previews for a pack.
+    for (const url of artwork.splice(0)) URL.revokeObjectURL(url);
     root.dataset.theme=theme;
-    guide=guides[theme];
+    if (local) root.dataset.revision=revision;
+    else delete root.dataset.revision;
+    root.dataset.graphs=local?.graphs||base.graphs;
+    const portrait=local?.guide || base.guide;
+    const source=MacResPresets.find(p=>p.guide.voice===portrait.voice) || base;
+    guide={...voices[source.guide.voice], ...portrait};
+    if (!local) guide.waiting=guide.waiting.replaceAll("{name}",guide.name);
+    for (const role of Object.keys(base.colors)) {
+      const color=local?.colors[role];
+      root.style.setProperty("--"+role.replaceAll("_","-"),
+        /^#[0-9a-f]{6}$/i.test(color)?color:base.colors[role]);
+    }
+    const stock=name=>'url("/'+name+'")';
+    const sky=base.header?stock(base.header):theme==="winamp"?"linear-gradient(to bottom,#424259,var(--header))":"none";
+    root.style.setProperty("--sky",preview(local?.header,sky));
+    root.style.setProperty("--portrait",preview(local?.portrait,stock(source.guide.portrait)));
+    root.style.setProperty("--mark",preview(local?.mark,"var(--portrait)"));
+    root.dataset.frames=String(guide.frames);
+    root.toggleAttribute("data-mark",!!local?.mark);
+    root.toggleAttribute("data-header",!!local?.header);
     $("guide").textContent=theme==="macos" || theme==="studio"?guide.name:guide.name.toUpperCase();
     page.querySelector(".scene").setAttribute("aria-label",guide.name);
     $("prompts").firstElementChild.textContent=guide.recap;
     document.querySelector('meta[name="theme-color"]').content=getComputedStyle(root).getPropertyValue("--header").trim();
   }
+  appearance("night");
   const spec = {
     cpu: ["CPU", [1], "%", "M5 5h14v14H5z M9 9h6v6H9z M8 2v3m4-3v3m4-3v3M8 19v3m4-3v3m4-3v3M2 8h3m-3 4h3m-3 4h3m14-8h3m-3 4h3m-3 4h3"],
     memory: ["Memory", [2], "%", "M2 5h20v12H2z M6 9v4m4-4v4m4-4v4m4-4v4M5 17v3m5-3v3m4-3v3m5-3v3"],
@@ -567,7 +593,7 @@ const inspector = (() => {
   }
   function update(next) {
     const first=!data;
-    appearance(next.theme);
+    appearance(next.theme, next.theme_revision, next.appearance);
     // A saved slot can move or be reused. Follow only the same in-memory
     // peer and leave the detail if it was removed, regardless of its label.
     const selected=!first && machine>0;

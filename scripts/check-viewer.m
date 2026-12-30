@@ -50,7 +50,11 @@ int main(void) {
             readFile(@"src/viewer/viewer.css"), readFile(@"src/viewer/inspect.css")];
         NSString *html = [readFile(@"src/viewer/index.html")
             stringByReplacingOccurrencesOfString:@"<head>" withString:head];
-        NSString *script = [NSString stringWithFormat:@"%@\n%@\n%@",
+        NSMutableArray *packs = [NSMutableArray array];
+        for (NSString *name in @[@"night", @"expanse", @"winamp", @"macos", @"studio"])
+            [packs addObject:readFile([NSString stringWithFormat:@"themes/%@/theme.json", name])];
+        NSString *script = [NSString stringWithFormat:@"const MacResPresets=[%@];\n%@\n%@\n%@",
+            [packs componentsJoinedByString:@","],
             readFile(@"src/viewer/charts.js"), readFile(@"src/viewer/inspect.js"),
             readFile(@"scripts/viewer-cases.js")];
         WKWebViewConfiguration *config = [WKWebViewConfiguration new];

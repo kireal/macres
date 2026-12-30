@@ -22,6 +22,21 @@ const SCRIPTS: &str = concat!(
     "\n",
     include_str!("viewer.js")
 );
+// Built-ins are public. Local designs are attached only to the authenticated
+// dashboard, with previews made from pixels on the serving worker.
+pub(super) fn scripts() -> &'static str {
+    static JS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    JS.get_or_init(|| {
+        let presets = crate::ui::Skin::ALL.map(|skin| {
+            let pack = crate::ui::theme::pack::preset(skin);
+            serde_json::from_slice::<serde_json::Value>(pack.file("theme.json").unwrap())
+                .expect("validated preset")
+        });
+        let json = serde_json::to_string(&presets).expect("public themes");
+        format!("const MacResPresets={json};\n{SCRIPTS}")
+    })
+}
+
 const TIMEOUT: Duration = Duration::from_secs(2);
 const HEADERS: &str = "Connection: close\r\nCache-Control: private, no-store\r\n\
 X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n\
@@ -30,20 +45,23 @@ Cross-Origin-Opener-Policy: same-origin\r\n\
 Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; \
 img-src 'self' blob:; font-src 'self'; manifest-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'\r\n";
 
-// Fixed build-time artwork only. No request path is opened on disk.
+// Only the public art in the five bundled packs. User paths and local
+// artwork are never looked up from a request.
 fn artwork(path: &str) -> Option<&'static [u8]> {
-    Some(match path {
-        "/icon.png" => crate::APP_ICON,
-        "/skyline.png" => include_bytes!(concat!(env!("OUT_DIR"), "/skyline.png")),
-        "/orbit.png" => include_bytes!(concat!(env!("OUT_DIR"), "/orbit.png")),
-        "/coast.png" => include_bytes!(concat!(env!("OUT_DIR"), "/coast.png")),
-        "/byte.png" => include_bytes!(concat!(env!("OUT_DIR"), "/byte.png")),
-        "/vega.png" => include_bytes!(concat!(env!("OUT_DIR"), "/vega.png")),
-        "/riff.png" => include_bytes!(concat!(env!("OUT_DIR"), "/riff.png")),
-        "/mica.png" => include_bytes!(concat!(env!("OUT_DIR"), "/mica.png")),
-        "/quill.png" => include_bytes!(concat!(env!("OUT_DIR"), "/quill.png")),
+    use crate::ui::{Skin, theme::pack};
+    let (skin, name) = match path {
+        "/icon.png" => return Some(crate::APP_ICON),
+        "/skyline.png" => (Skin::Night, "skyline.png"),
+        "/orbit.png" => (Skin::Expanse, "orbit.png"),
+        "/coast.png" => (Skin::MacOS, "coast.png"),
+        "/byte.png" => (Skin::Night, "byte.png"),
+        "/vega.png" => (Skin::Expanse, "vega.png"),
+        "/riff.png" => (Skin::Winamp, "riff.png"),
+        "/mica.png" => (Skin::MacOS, "mica.png"),
+        "/quill.png" => (Skin::Studio, "quill.png"),
         _ => return None,
-    })
+    };
+    pack::preset(skin).file(name)
 }
 
 pub(super) struct Http {
@@ -134,7 +152,7 @@ impl Http {
                 include_bytes!("index.html"),
             ),
             Some("/viewer.css") => ("200 OK", "text/css", STYLES.as_bytes()),
-            Some("/viewer.js") => ("200 OK", "text/javascript", SCRIPTS.as_bytes()),
+            Some("/viewer.js") => ("200 OK", "text/javascript", scripts().as_bytes()),
             Some("/app.webmanifest") => (
                 "200 OK",
                 "application/manifest+json",
@@ -165,9 +183,10 @@ impl Http {
                         extra = format!("X-MacRes-After-Ms: {ms}\r\n");
                         payload = Some((permission, data));
                         let data = &payload.as_ref().unwrap().1;
+                        let data = data.for_client(theme_revision(raw));
                         let mut bytes = data.raw.as_slice();
                         if route == "/inspect" {
-                            extra.push_str("Vary: Accept-Encoding\r\n");
+                            extra.push_str("Vary: Accept-Encoding, X-MacRes-Theme\r\n");
                             if accepts_gzip(raw)
                                 && let Some(compressed) = data.gzip()
                             {
@@ -292,6 +311,14 @@ fn unique<'a>(prior: Option<&str>, value: &'a str) -> Option<&'a str> {
 fn left(end: Instant) -> io::Result<Duration> {
     end.checked_duration_since(Instant::now())
         .ok_or(io::ErrorKind::TimedOut.into())
+}
+
+fn theme_revision(request: &str) -> Option<&str> {
+    request.lines().skip(1).find_map(|line| {
+        let (key, value) = line.split_once(':')?;
+        key.eq_ignore_ascii_case("x-macres-theme")
+            .then(|| value.trim())
+    })
 }
 
 // Browsers normally offer bare tokens. Fall back to identity for

@@ -2,7 +2,7 @@
 use super::{App, Pane, Preferences};
 use crate::control::{
     Command, Reply,
-    settings::{Monitor, Operation, Request, Status, View},
+    settings::{Custom, Monitor, Operation, Request, Status, View},
 };
 use eframe::egui::Context;
 
@@ -34,9 +34,9 @@ impl App {
                 .command(ctx, r, !self.can_mirror())
                 .map(Reply::Viewer),
             Command::Settings(r) => {
-                let before = self.theme;
+                let before = self.theme.clone();
                 let result = self.update_settings(r, Preferences::save_settings)?;
-                if self.theme != before {
+                if !self.theme.same(&before) {
                     self.theme.install(ctx);
                 }
                 Ok(Reply::Settings(result))
@@ -46,7 +46,8 @@ impl App {
 
     fn current_settings(&self) -> Status {
         Status {
-            theme: Some(self.theme),
+            theme: Some(self.theme.key),
+            custom: Custom::for_design(&self.theme),
             interval_ms: self.schedule.millis,
             monitor: if self.swarm.background {
                 Monitor::Always
@@ -88,8 +89,17 @@ impl App {
                 "Resolve the unsaved change in Settings → History before editing monitoring.",
             );
         }
+        // Resolve the complete pack before touching any preference or live
+        // control. Re-applying the same ID also picks up PNG-only edits.
+        let target = request
+            .theme
+            .map(|key| key.load())
+            .transpose()
+            .map_err(|_| "Cannot load this theme. Check it with macres theme validate.")?;
+        let appearance = target.as_ref().unwrap_or(&self.theme);
         let mut next = Status {
-            theme: request.theme.or(current.theme),
+            theme: Some(appearance.key),
+            custom: Custom::for_design(appearance),
             interval_ms: request.interval_ms.unwrap_or(current.interval_ms),
             monitor: request.monitor.unwrap_or(current.monitor),
             recording: request.recording.unwrap_or(current.recording),
@@ -105,7 +115,7 @@ impl App {
             if let Some(theme) = request.theme
                 && !next.would_change
             {
-                next.would_change = theme != super::Skin::saved()?;
+                next.would_change = theme != super::ThemeKey::saved()?;
             }
             next.dry_run = true;
             return Ok(next);
@@ -129,8 +139,11 @@ impl App {
             self.confirm_clear = false;
         }
         self.swarm.background = next.monitor == Monitor::Always;
-        if let Some(theme) = request.theme {
-            self.theme = theme;
+        if let Some(theme) = target {
+            if !self.theme.same(&theme) {
+                self.theme = theme;
+                self.theme_picker = None;
+            }
             self.theme_error = None;
         }
         self.swarm.local_containers = next.local_containers;
@@ -152,7 +165,7 @@ mod tests {
         assert!(!before.byte);
         let mut request = Request {
             settings: Operation::Configure,
-            theme: Some(crate::ui::Skin::MacOS),
+            theme: Some(crate::ui::Skin::MacOS.into()),
             interval_ms: Some(5000),
             view: Some(View::Swarm),
             monitor: Some(Monitor::Always),
@@ -165,14 +178,14 @@ mod tests {
             .update_settings(request, |_| panic!("preview must be read-only"))
             .unwrap();
         assert!(result.would_change && !result.changed && result.paused && result.local_containers);
-        assert_eq!(result.theme, Some(crate::ui::Skin::MacOS));
+        assert_eq!(result.theme, Some(crate::ui::Skin::MacOS.into()));
         assert_eq!(app.current_settings(), before);
         request.dry_run = false;
         assert!(app.update_settings(request, |_| Err("busy")).is_err());
         assert_eq!(app.current_settings(), before);
         let result = app.update_settings(request, |_| Ok(true)).unwrap();
         assert!(result.changed && result.paused && result.byte);
-        assert_eq!(app.theme, crate::ui::Skin::MacOS);
+        assert_eq!(app.theme.key, crate::ui::Skin::MacOS.into());
         assert_eq!(app.current_settings().view, View::Swarm);
         assert_eq!(app.schedule.millis, 5000);
         assert!(app.swarm.background && app.swarm.local_containers);

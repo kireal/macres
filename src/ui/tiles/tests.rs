@@ -168,7 +168,7 @@ fn move_controls_skip_hidden_tiles_and_themes_preserve_the_order_and_sizes() {
     for theme in Skin::ALL {
         app.dialog = Some(Dialog::Settings);
         click_label(&ctx, &mut app, size, theme.name());
-        assert_eq!(app.theme, theme);
+        assert_eq!(app.theme.key, theme.into());
         app.dialog = None;
         let frame = render(&ctx, &mut app, size, vec![]);
         assert_eq!(labels(&frame).filter(|(s, _)| *s == "Size").count(), 4);
@@ -295,7 +295,7 @@ fn editing_leaves_room_for_processes_and_all_restore_buttons_after_zoom() {
             .filter(|(_, r)| (r.center().y - toolbar.center().y).abs() < 2.)
             .collect();
         for tile in app.tiles.0 {
-            let title = tile.kind.style(palette(&ctx)).0;
+            let title = tile.kind.style(&palette(&ctx)).0;
             let r = names.iter().find(|(s, _)| *s == title).unwrap().1;
             assert!(r.left() > toolbar.right() && r.right() < size.x);
         }
@@ -484,7 +484,7 @@ fn preview_controls_and_values_fit_all_themes_and_tile_counts() {
     app.sample.host.disk.read_bps = (1 << 30) - 1;
     app.history.push(std::time::Instant::now(), &app.sample);
     for theme in Skin::ALL {
-        app.theme = theme;
+        app.theme = theme.design();
         theme.install(&ctx);
         for count in 0..=6 {
             let mut layout = Tiles::parse("network:S,cpu:L,memory:L,disk:S,power:L,gpu:L").unwrap();

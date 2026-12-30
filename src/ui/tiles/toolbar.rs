@@ -84,7 +84,7 @@ impl Editor {
             .enumerate()
             .filter(|(_, t)| !t.visible)
         {
-            let name = tile.kind.style(pal).0;
+            let name = tile.kind.style(&pal).0;
             if std::mem::take(&mut self.focus_add) {
                 ui.memory_mut(|m| m.request_focus(ui.scope_id().with(name)));
             }
@@ -134,7 +134,7 @@ impl Editor {
                         cell.width() * 0.06,
                         cell.height() * 0.06,
                     ),
-                    kind.style(pal).2,
+                    kind.style(&pal).2,
                 );
             }
             for n in 0..if kinds.len() > 3 { 1 } else { 3 } {
@@ -146,7 +146,7 @@ impl Editor {
                 0 => "Hide all tiles".to_owned(),
                 _ => kinds
                     .iter()
-                    .map(|k| k.style(pal).0)
+                    .map(|k| k.style(&pal).0)
                     .collect::<Vec<_>>()
                     .join(" · "),
             };

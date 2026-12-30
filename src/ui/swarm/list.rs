@@ -388,7 +388,7 @@ impl View {
         let p = ui.painter();
         fill(p, r, pal.raised);
         for (col, cell) in Column::ALL.into_iter().zip(layout(r)) {
-            let (label, icon, color, hint) = col.info(pal);
+            let (label, icon, color, hint) = col.info(&pal);
             let response = click(ui, cell, ("swarm-column", col));
             let selected = col == self.column;
             let y = r.center().y;
@@ -470,7 +470,7 @@ impl View {
         let description = name.translate(vec2(0., 20.));
         let now = Instant::now();
         let (label, color) = peer.map_or(local, |p| p.state(now, self.paused));
-        let color = color.color(pal);
+        let color = color.color(&pal);
         fill(
             p,
             rect(description.left(), description.center().y - 3., 6., 6.),

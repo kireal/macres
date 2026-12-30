@@ -441,7 +441,7 @@ impl Table {
                 for &(col, header) in &columns {
                     let cell = rect(header.left(), y, header.width(), row_h);
                     if col == Column::Name {
-                        name_cell(&p, cell, row, icons, pal);
+                        name_cell(&p, cell, row, icons, &pal);
                     } else if self.grouped && col == Column::Pid {
                         right(
                             &p,
@@ -452,7 +452,7 @@ impl Table {
                             if row.count > 1 { pal.accent } else { pal.muted },
                         );
                     } else {
-                        value_cell(&p, cell, row, col, small, col == self.sort.column, pal);
+                        value_cell(&p, cell, row, col, small, col == self.sort.column, &pal);
                     }
                 }
                 if res.clicked() {

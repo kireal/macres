@@ -256,6 +256,32 @@
     check(find("#speech").textContent.includes(name) && find(".scene").dataset.pose==="2",
       theme+" guide introduces itself before sampling");
   }
+  const custom={
+    graphs:"levels", colors:{accent:"#53f9c2",secondary:"url(never)"},
+    guide:{name:"Lumi",role:"Arctic lookout",voice:"vega",waiting:"Waiting.",frames:1},
+    portrait:[137,80,78,71],header:[137,80,78,71]
+  };
+  show({...themed,theme:"night",theme_revision:"one",appearance:custom});
+  const scene=find(".scene");
+  const localImage=getComputedStyle(scene).backgroundImage;
+  check(find("#guide").textContent==="LUMI" && localImage.includes("blob:") &&
+    getComputedStyle(find("header strong"),"::before").backgroundImage===localImage &&
+    getComputedStyle(scene).backgroundSize==="cover","static local portrait and header mark");
+  check(find("#topic").textContent==="Arctic lookout" && find('[data-answer="recap"]').textContent==="Briefing",
+    "local role with inherited voice");
+  const bars=MacResCharts.prepare(chart, a.plot, a.plot.points, 60, 7500);
+  check(!!bars.bitmap && chart.paint.colors[0]==="#53f9c2","local palette and levels on the night base");
+  check(document.documentElement.style.getPropertyValue("--secondary")==="#ba98ff","only hex roles apply");
+  show({...themed,theme:"night",theme_revision:"one"});
+  check(getComputedStyle(scene).backgroundImage===localImage,"retains the loaded revision");
+  show({...themed,theme:"night",theme_revision:"two",appearance:{...custom,graphs:"curve",colors:{accent:"#ffcc80"}}});
+  const curves=MacResCharts.prepare(chart, a.plot, a.plot.points, 60, 7500);
+  check(!curves.bitmap && chart.paint.colors[0]==="#ffcc80","live local edits invalidate chart caches");
+  inspector.clear();
+  check(!document.documentElement.dataset.revision && !getComputedStyle(scene).backgroundImage.includes("blob:"),
+    "privacy clears the local art and revision");
+  show({...themed,theme:"night",scope:"local"});
+  checkGuide(guides[4]);
   // Change appearance while a detail, a remote host or Replay is already open.
   // Each path must update both the portrait and labels without losing its place.
   click(".cpu .heading");

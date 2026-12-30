@@ -730,7 +730,7 @@ fn cells(p: &Painter, r: Rect, row: &Container, columns: &[(Column, Rect); 9], s
                 _ => (
                     row.status.as_str(),
                     sans(size),
-                    status_color(pal, &row.status),
+                    status_color(&pal, &row.status),
                 ),
             };
             fit(p, cell, shown(text), font, ink, false);

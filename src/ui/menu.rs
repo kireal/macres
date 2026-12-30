@@ -40,7 +40,7 @@ pub(super) fn guide(name: &str) {
     unsafe extern "C" {
         fn mr_guide_name(name: *const std::ffi::c_char);
     }
-    let name = std::ffi::CString::new(name).expect("static guide name");
+    let name = std::ffi::CString::new(name).expect("validated guide name");
     // SAFETY: installed on the main thread. AppKit copies the name here.
     unsafe { mr_guide_name(name.as_ptr()) }
 }

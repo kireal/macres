@@ -125,7 +125,8 @@ const MacResCharts = (() => {
   // change requires rebuilding them.
   function prepare(model,plot,rows,seconds,gap) {
     const {canvas,cols,cache}=model;
-    const theme=document.documentElement.dataset.theme;
+    const display=document.documentElement.dataset;
+    const theme=display.revision || display.theme;
     const rect=canvas.getBoundingClientRect(), w=rect.width, h=rect.height;
     if (w<=0 || h<=0) return;
     const dpr=Math.min(2,window.devicePixelRatio||1);
@@ -148,7 +149,7 @@ const MacResCharts = (() => {
     // Only opposite directions can share a meter. Keep overlaid series
     // and the shared-scale cross-host replay lanes as curves.
     const pair=cols.length===2 && ((cols[0]===3 && cols[1]===4) || (cols[0]===5 && cols[1]===6));
-    const led=theme==="winamp" && plot.sharedMax==null && (pair || cols.length===1);
+    const led=display.graphs==="levels" && plot.sharedMax==null && (pair || cols.length===1);
     const mirrored=led && pair;
     const base=mirrored?h/2:h-2;
     const y=(v,col)=>{
@@ -166,7 +167,7 @@ const MacResCharts = (() => {
       const py=Math.round(base*i/4)+.5;
       grid.moveTo(0,py); grid.lineTo(w,py);
     }
-    if (theme!=="studio") {
+    if (display.theme!=="studio") {
       for (let i=1;i<6;i++) {
         const px=Math.round(w*i/6)+.5;
         grid.moveTo(px,0); grid.lineTo(px,h);

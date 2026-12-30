@@ -201,7 +201,7 @@ impl Panel {
                     fill(
                         p,
                         rect(area.left() + 10., top.center().y - 3., 6., 6.),
-                        m.state.1.color(pal),
+                        m.state.1.color(&pal),
                     );
                     fit(
                         p,

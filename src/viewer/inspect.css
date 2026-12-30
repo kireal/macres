@@ -1,43 +1,7 @@
 /* Jersey 10, distributed under the SIL Open Font License in /font-license.txt. */
 @font-face { font-family: Jersey; src: url("/pixel.ttf") format("truetype"); font-display: swap; }
-/* The native palette test keeps these named roles in sync with the app. */
-:root {
-  --base:#090e1a; --header:#0c1221; --panel:#111a2c; --raised:#19253b; --inset:#0c1424; --edge:#2c405b; --line:#213049;
-  --bright:#eff6ff; --text:#d5e1f2; --muted:#97aac4; --accent:#59efb4; --secondary:#ba98ff; --memory:#6aaaff; --positive:#59efb4;
-  --warning:#ffca66; --network:#50e1ee; --danger:#ff8e74; --upload:#f48aba; --hover:#1b2b42; --readout-edge:#415875;
-  --active-bg:#163a3a; --active-edge:#317869; --alt-bg:#272342; --alt-edge:#63528e; --bubble-bg:#212442; --bubble-edge:#554f80;
-  --portrait:url("/byte.png"); --sky:url("/skyline.png");
-}
-:root[data-theme="expanse"] {
-  --base:#050c11; --header:#091219; --panel:#0d1a22; --raised:#152b37; --inset:#071219; --edge:#2b495a; --line:#1c3440;
-  --bright:#eaf8fe; --text:#cfe5ec; --muted:#91b1bf; --accent:#62dfff; --secondary:#ffa05a; --memory:#83aeff; --positive:#65eace;
-  --warning:#ffcd69; --network:#52e6c3; --danger:#ff8074; --upload:#d7abff; --hover:#183340; --readout-edge:#4d7b8b;
-  --active-bg:#103643; --active-edge:#33869c; --alt-bg:#362721; --alt-edge:#935833; --bubble-bg:#192932; --bubble-edge:#455d68;
-  --portrait:url("/vega.png"); --sky:url("/orbit.png");
-}
-:root[data-theme="winamp"] {
-  --base:#191925; --header:#29293d; --panel:#252536; --raised:#39394f; --inset:#080b10; --edge:#56566e; --line:#3e3e53;
-  --bright:#fff4ce; --text:#e6e5ee; --muted:#b8bacf; --accent:#71ff40; --secondary:#66f4de; --memory:#90bcff; --positive:#71ff40;
-  --warning:#ffd34f; --network:#c5f85d; --danger:#ff935d; --upload:#ff93c1; --hover:#34354a; --readout-edge:#86859b;
-  --active-bg:#0c1b15; --active-edge:#67965a; --alt-bg:#0c1e24; --alt-edge:#52887f; --bubble-bg:#10141d; --bubble-edge:#494e5c;
-  --portrait:url("/riff.png"); --sky:linear-gradient(to bottom,#424259,#29293d);
-}
-:root[data-theme="macos"] {
-  --base:#eff1f5; --header:#f7f8fb; --panel:#ffffff; --raised:#f0f2f6; --inset:#f7f8fb; --edge:#d5d9e1; --line:#e5e9ef;
-  --bright:#191c25; --text:#292e39; --muted:#515b6c; --accent:#005cc5; --secondary:#7741b9; --memory:#08774d; --positive:#0b784a;
-  --warning:#985300; --network:#007386; --danger:#bd392d; --upload:#b02d68; --hover:#eef3fb; --readout-edge:#a4afbf;
-  --active-bg:#e5f0ff; --active-edge:#a0c7f9; --alt-bg:#f0e9fd; --alt-edge:#ccb9e9; --bubble-bg:#f5f2fc; --bubble-edge:#dcd6ed;
-  --portrait:url("/mica.png"); --sky:url("/coast.png");
-  color-scheme:light;
-}
-:root[data-theme="studio"] {
-  --base:#f6f6f7; --header:#ececee; --panel:#ffffff; --raised:#f0f0f3; --inset:#f9f9fb; --edge:#dedee3; --line:#e7e7eb;
-  --bright:#232329; --text:#36363d; --muted:#5e5e68; --accent:#424bd1; --secondary:#8143ac; --memory:#006f66; --positive:#006f66;
-  --warning:#945400; --network:#09699b; --danger:#b0364e; --upload:#983d8b; --hover:#f2f2fa; --readout-edge:#babac5;
-  --active-bg:#e6e7fc; --active-edge:#babef6; --alt-bg:#f2eafa; --alt-edge:#d7bbeb; --bubble-bg:#f5f5fc; --bubble-edge:#e0e0f5;
-  --portrait:url("/quill.png"); --sky:none;
-  color-scheme:light;
-}
+/* Colors and guide artwork come from the same manifests as the Mac. */
+:root:is([data-theme="macos"],[data-theme="studio"]) { color-scheme:light; }
 :root {
   --mono:ui-monospace,"SF Mono",Menlo,monospace; --gap:12px;
   background:var(--base); color:var(--text); font-variant-numeric:tabular-nums;
@@ -53,9 +17,13 @@ header strong { display:flex; align-items:center; font:32px/1 Jersey,monospace; 
 [data-theme] header strong img { display:none; }
 [data-theme] header strong::before {
   content:""; width:min(1.6em,32px); aspect-ratio:1; border-radius:25%; margin-right:.4em;
-  background:var(--portrait) center top/auto 500% no-repeat;
+  background:var(--mark) center top/auto 500% no-repeat;
 }
 [data-theme="winamp"] header { background-size:100% 100%; }
+[data-header] header { background-size:auto 100%; image-rendering:auto; }
+[data-frames="1"] .scene, :is([data-frames="1"],[data-mark]) header strong::before {
+  background-size:cover; background-position:center; image-rendering:auto;
+}
 header img { margin-right:8px; image-rendering:auto; }
 header small { color:var(--muted); white-space:nowrap; font-size:12px; }
 header output { white-space:nowrap; font-size:12px; }

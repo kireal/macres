@@ -131,7 +131,7 @@ impl App {
                 pos2(x, mid),
                 Vec2::splat(if width < 150. { 30. } else { 36. }),
             ),
-            pal,
+            &pal,
         );
         if !rail {
             left(p, x + 23., mid - 8., "MacRes", sans(17.5), pal.bright);
@@ -140,7 +140,7 @@ impl App {
         let combined = self.table.pane == Pane::Swarm && self.swarm.combined();
         let mut bar = Sidebar {
             ui,
-            pal,
+            pal: &pal,
             area: r.shrink2(vec2(if rail { 7. } else { 10. }, 0.)),
             y: mid + if compact { 29. } else { 40. },
             compact,
@@ -179,7 +179,7 @@ impl App {
             bar.y += 25.;
         }
         for (i, kind) in Instrument::ALL.into_iter().enumerate() {
-            let (name, glyph, _) = kind.style(pal);
+            let (name, glyph, _) = kind.style(&pal);
             if bar.link(
                 name,
                 glyph,
@@ -236,7 +236,7 @@ impl App {
                 .with_max_y(r.bottom() - 16.);
             p.rect_filled(status, 11., blend(pal.header, pal.text, 0.048));
             let y = status.top() + 20.;
-            p.circle_filled(pos2(status.left() + 14., y), 3.5, tone.color(pal));
+            p.circle_filled(pos2(status.left() + 14., y), 3.5, tone.color(&pal));
             let state = format!("{}{}", &state[..1], state[1..].to_ascii_lowercase());
             left(p, status.left() + 24., y, state, sans(13.), pal.bright);
             left(
@@ -285,14 +285,14 @@ impl App {
         left(p, x, y + 17., desc, sans(12.5), pal.muted);
         if r.left() <= RAIL {
             let (tone, state) = self.dashboard_status(ui.ctx());
-            p.circle_filled(pos2(title.right() + 21., y - 7.), 3.5, tone.color(pal));
+            p.circle_filled(pos2(title.right() + 21., y - 7.), 3.5, tone.color(&pal));
             left(
                 p,
                 title.right() + 30.,
                 y - 7.,
                 state,
                 sans(12.),
-                tone.color(pal),
+                tone.color(&pal),
             );
         }
         super::title_drag(ui, r.with_max_x(r.right() - 274.), 0);

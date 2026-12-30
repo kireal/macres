@@ -578,7 +578,7 @@ fn theme_switches_apply_while_paused_without_resetting_the_window_or_other_conte
             Skin::Night,
         ] {
             click_label(&ctx, &mut app, size, theme.name());
-            assert_eq!(app.theme, theme);
+            assert_eq!(app.theme.key, theme.into());
             assert_eq!(palette(&ctx).id, theme);
             assert_eq!(palette(&other).id, Skin::Night);
             assert_eq!(app.dialog, Some(Dialog::Settings));
@@ -619,7 +619,7 @@ fn switching_theme_repaints_every_dashboard_trace_on_the_same_history() {
             Skin::Expanse,
             Skin::Night,
         ] {
-            app.theme = skin;
+            app.theme = skin.design();
             skin.install(&ctx);
             let frame = render(&ctx, &mut app, size, vec![]);
             let mut expected = if skin == Skin::Winamp {
@@ -655,7 +655,7 @@ fn all_dialogs_and_empty_frames_generate_finite_geometry() {
 
 fn check_geometry(theme: Skin) {
     let (ctx, mut app) = fixture();
-    app.theme = theme;
+    app.theme = theme.design();
     theme.install(&ctx);
     for size in [vec2(960., 630.), vec2(1350., 790.), vec2(1760., 930.)] {
         for dialog in [
@@ -920,7 +920,7 @@ fn bottom_charts_use_the_panel_width_and_header_values_do_not_collide() {
 fn check_chart_headers(theme: Skin) {
     let pal = theme.palette();
     let (ctx, mut app) = fixture();
-    app.theme = theme;
+    app.theme = theme.design();
     theme.install(&ctx);
     populate(&mut app, 60);
     app.sample.power.cpu_watts = Some(153.7);
@@ -1058,7 +1058,7 @@ fn portraits_introduce_each_guide_and_return_to_updates_with_motion_off() {
         // The compact guide spends its first frame measuring the modal.
         render(&ctx, &mut app, size, vec![]);
         for theme in Skin::ALL {
-            app.theme = theme;
+            app.theme = theme.design();
             theme.install(&ctx);
             let guide = theme.guide();
             let idle = render(&ctx, &mut app, size, vec![]);

@@ -102,61 +102,27 @@ fn one_public_hostname_and_no_wildcards_urls_or_ports() {
 #[test]
 fn explore_colors_and_portraits_match_the_native_guide() {
     use crate::ui::Skin;
-    let stylesheet = include_str!("inspect.css");
-    for skin in Skin::ALL {
-        let selector = if skin == Skin::Night {
-            ":root {".to_owned()
-        } else {
-            format!(":root[data-theme=\"{}\"] {{", skin.key())
-        };
-        let rules = stylesheet
-            .split_once(&selector)
-            .unwrap()
-            .1
-            .split('}')
-            .next()
-            .unwrap();
-        let palette = skin.palette();
-        macro_rules! roles {
-            ($($role:ident),*) => {
-                $(
-                    let c = palette.$role;
-                    let key = stringify!($role).replace('_', "-");
-                    let css = format!("--{key}:#{:02x}{:02x}{:02x};", c.r(), c.g(), c.b());
-                    assert!(rules.contains(&css), "{skin:?} missing {css}");
-                )*
+    let header = http::scripts().split_once(";\n").unwrap().0;
+    let presets: Vec<serde_json::Value> =
+        serde_json::from_str(header.strip_prefix("const MacResPresets=").unwrap()).unwrap();
+    assert_eq!(presets.len(), Skin::ALL.len());
+    for (skin, manifest) in Skin::ALL.into_iter().zip(presets) {
+        assert_eq!(manifest["id"], skin.key());
+        assert_eq!(manifest["guide"]["name"], skin.guide().name());
+        assert_eq!(manifest["guide"]["role"], skin.guide().role());
+        assert_eq!(
+            manifest["graphs"],
+            serde_json::to_value(skin.design().graphs).unwrap()
+        );
+        assert_eq!(
+            manifest["colors"],
+            serde_json::json!(skin.palette().hex_colors())
+        );
+        for slot in [&manifest["guide"]["portrait"], &manifest["header"]] {
+            if let Some(name) = slot.as_str() {
+                assert!(crate::ui::theme::pack::preset(skin).file(name).is_some());
             }
         }
-        roles!(
-            base,
-            header,
-            panel,
-            raised,
-            inset,
-            edge,
-            line,
-            bright,
-            text,
-            muted,
-            accent,
-            secondary,
-            memory,
-            positive,
-            warning,
-            network,
-            danger,
-            upload,
-            hover,
-            readout_edge,
-            active_bg,
-            active_edge,
-            alt_bg,
-            alt_edge,
-            bubble_bg,
-            bubble_edge
-        );
-        let guide = skin.guide().name().to_ascii_lowercase();
-        assert!(rules.contains(&format!("--portrait:url(\"/{guide}.png\")")));
     }
 }
 
@@ -400,7 +366,7 @@ fn dashboard_is_demand_driven_shared_and_revoked_independently_of_gpu_capture() 
         "[100,45,29],".repeat(800).trim_end_matches(',')
     );
     let sample = sample.as_bytes();
-    server.provide_dashboard(|| Some(sample.to_vec()));
+    server.provide_dashboard(|| Some((sample.to_vec(), crate::ui::Skin::Night.design())));
     let reply = client.join().unwrap();
     assert!(reply.starts_with(b"HTTP/1.1 200 OK"));
     assert!(String::from_utf8_lossy(&reply).contains("Content-Type: application/json\r\n"));
@@ -444,6 +410,53 @@ fn dashboard_is_demand_driven_shared_and_revoked_independently_of_gpu_capture() 
     refresh(&mut server, false);
     server.provide_dashboard(|| panic!("delivered dashboard from a private view"));
     assert!(client.join().unwrap().starts_with(b"HTTP/1.1 204"));
+}
+
+#[test]
+fn local_theme_art_is_bounded_authenticated_and_only_sent_when_new() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/theme-packs/aurora");
+    let theme = Arc::new(crate::ui::theme::pack::Source::open(&root).unwrap().design);
+    let revision = theme.local_revision().unwrap();
+    let mut server = Server::start(0, Context::default(), None).unwrap();
+    let port = server.port();
+    let req = request(&server).replace("/frame", "/inspect");
+    refresh(&mut server, true);
+    let query = req.clone();
+    let client = thread::spawn(move || call(port, &query));
+    let end = Instant::now() + Duration::from_secs(2);
+    while !server.exploring() {
+        assert!(Instant::now() < end);
+        thread::sleep(Duration::from_millis(2));
+    }
+    let sample = serde_json::json!({"theme":"night", "theme_revision":revision}).to_string();
+    server.provide_dashboard(|| Some((sample.as_bytes().to_vec(), theme)));
+    let first = client.join().unwrap();
+    assert!(first.starts_with(b"HTTP/1.1 200 OK"));
+    let text = std::str::from_utf8(&first)
+        .unwrap()
+        .split_once("\r\n\r\n")
+        .unwrap()
+        .1;
+    assert!(text.len() < 1024 * 1024);
+    assert!(!text.contains(".png") && !text.contains("aurora") && !text.contains("MacRes/Themes"));
+    let response: serde_json::Value = serde_json::from_str(text).unwrap();
+    let appearance = &response["appearance"];
+    assert_eq!(appearance["graphs"], "levels");
+    assert_eq!(appearance["guide"]["name"], "Lumi");
+    assert_eq!(appearance["guide"]["voice"], "vega");
+    assert_eq!(appearance["colors"]["accent"], "#53f9c2");
+    for (key, size) in [("header", [400, 52]), ("portrait", [160, 56])] {
+        let png: Vec<u8> = serde_json::from_value(appearance[key].clone()).unwrap();
+        let icon = eframe::icon_data::from_png_bytes(&png).unwrap();
+        assert_eq!([icon.width, icon.height], size);
+    }
+    let cached = req.replace("Host:", &format!("X-MacRes-Theme: {revision}\r\nHost:"));
+    assert!(call(port, &cached).ends_with(sample.as_bytes()));
+    assert!(call(port, &req.replace(&server.http.key, "")).starts_with(b"HTTP/1.1 403"));
+    assert!(call(port, &req.replace("/inspect", "/lumi.png")).starts_with(b"HTTP/1.1 404"));
+    refresh(&mut server, false);
+    let paused = call(port, &req);
+    assert!(paused.starts_with(b"HTTP/1.1 204") && paused.ends_with(b"\r\n\r\n"));
 }
 
 #[test]

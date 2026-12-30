@@ -1,7 +1,9 @@
-//! A small local surface for people and skills. Theme discovery is independent
-//! of the user profile. A failed live update never falls back to a file edit.
+//! Local control for people and skills. A failed live update never falls
+//! back to editing preferences under the running app.
+mod library;
 use super::{Command, Reply, directory, exchange, settings};
-use crate::ui::Skin;
+use crate::ui::{Skin, ThemeKey};
+use library::{Edit, catalog};
 use serde_json::json;
 use std::{io, path::Path};
 
@@ -10,6 +12,14 @@ pub(super) const USAGE: &str = "MacRes · themes and companions
   macres theme list [--json]
   macres theme status [--json]
   macres theme set ID [--dry-run] [--json]
+  macres theme new ID [--base BUILTIN] [--out NEW_FOLDER] [--json]
+  macres theme validate ID|./FOLDER|FILE.json [--json]
+  macres theme install FOLDER|FILE.json [--dry-run] [--json]
+
+New copies the chosen preset and its PNGs under ~/Library/Application Support/MacRes/Themes/ID
+or in a new folder supplied with --out. Install copies only the manifest and referenced
+PNGs. Neither command overwrites a folder or switches the current theme.
+Use set again after edits to reload the file and its images.
 
 Use an ID, quoted theme name or companion name from the list.
 Set applies now and saves for the next launch. If MacRes is closed,
@@ -24,39 +34,12 @@ fn unavailable() -> Error {
     (3, UNAVAILABLE.into())
 }
 
-fn catalog(as_json: bool) -> String {
-    if as_json {
-        let themes = Skin::ALL.map(|skin| {
-            json!({"key":skin.key(), "name":skin.name(), "guide":skin.guide().name(),
-                "role":skin.guide().role()})
-        });
-        return json!({"schema_version":1, "command":"list", "version":env!("CARGO_PKG_VERSION"),
-            "default":Skin::default(), "themes":themes})
-        .to_string();
-    }
-    Skin::ALL
-        .map(|skin| {
-            let default = if skin == Skin::default() {
-                " (default)"
-            } else {
-                ""
-            };
-            format!(
-                "{:<10} {:<16} {} · {}{default}",
-                skin.key(),
-                skin.name(),
-                skin.guide().name(),
-                skin.guide().role()
-            )
-        })
-        .join("\n")
-}
-
 #[derive(Debug, PartialEq, Eq)]
 enum Action {
     List,
     Status,
-    Set(Skin, bool),
+    Set(ThemeKey, bool),
+    Edit(Edit),
 }
 
 fn parse(args: &[String]) -> Result<Action, &'static str> {
@@ -69,14 +52,7 @@ fn parse(args: &[String]) -> Result<Action, &'static str> {
         None | Some("status") => Action::Status,
         Some("set") => {
             let value = args.next().ok_or(Skin::USAGE)?;
-            let skin = Skin::ALL
-                .into_iter()
-                .find(|skin| {
-                    [skin.key(), skin.name(), skin.guide().name()]
-                        .iter()
-                        .any(|name| name.eq_ignore_ascii_case(value))
-                })
-                .ok_or(Skin::USAGE)?;
+            let skin = library::select(value)?;
             let dry_run = match args.next() {
                 None => false,
                 Some("--dry-run") => true,
@@ -84,7 +60,10 @@ fn parse(args: &[String]) -> Result<Action, &'static str> {
             };
             Action::Set(skin, dry_run)
         }
-        _ => return Err("Choose macres theme list, status or set."),
+        Some(cmd @ ("new" | "validate" | "install")) => {
+            return Edit::parse(cmd, args).map(Action::Edit);
+        }
+        _ => return Err("Unknown theme command. Run macres theme --help."),
     };
     if args.next().is_some() {
         return Err("Unexpected theme option. Run macres theme --help.");
@@ -103,9 +82,9 @@ fn reply(answer: super::Answer) -> Result<settings::Status, Error> {
 
 // Only a missing listener on a read-only probe may select next-launch mode.
 // Check the endpoint lock as well, since the owner may still be starting up.
-fn active(dir: &Path) -> Result<Option<Skin>, Error> {
+fn active(dir: &Path) -> Result<Option<settings::Status>, Error> {
     match exchange(dir, &Command::Settings(settings::Request::default())) {
-        Ok(answer) => Ok(reply(answer)?.theme),
+        Ok(answer) => Ok(Some(reply(answer)?)),
         Err(e)
             if matches!(
                 e.kind(),
@@ -130,48 +109,85 @@ pub(super) fn run(args: &[String], as_json: bool) -> Result<String, Error> {
     if action == Action::List {
         return Ok(catalog(as_json));
     }
+    if let Action::Edit(edit) = action {
+        return edit.run(as_json);
+    }
     let dir = directory().map_err(|_| unavailable())?;
     let live = active(&dir)?;
-    let mut saved = Skin::saved().map_err(|e| (3, e.to_owned()))?;
-    let current = live.unwrap_or(saved);
+    let mut saved = ThemeKey::saved().map_err(|e| (3, e.to_owned()))?;
     let mut changed = false;
     let mut would_change = false;
-    let (command, theme, dry_run) = if let Action::Set(target, preview) = action {
-        if live.is_some() {
-            let request = settings::Request {
-                settings: settings::Operation::Configure,
-                theme: Some(target),
-                dry_run: preview,
-                ..Default::default()
-            };
-            let state =
-                reply(exchange(&dir, &Command::Settings(request)).map_err(|_| unavailable())?)?;
-            if state.theme != Some(target) || state.dry_run != preview {
-                return Err(unavailable());
+    let mut fallback = false;
+    let (command, theme, dry_run, name, guide, revision) =
+        if let Action::Set(target, preview) = action {
+            let design = target.load().map_err(|e| (1, e))?;
+            if live.is_some() {
+                let request = settings::Request {
+                    settings: settings::Operation::Configure,
+                    theme: Some(target),
+                    dry_run: preview,
+                    ..Default::default()
+                };
+                let state =
+                    reply(exchange(&dir, &Command::Settings(request)).map_err(|_| unavailable())?)?;
+                if state.theme != Some(target)
+                    || state.dry_run != preview
+                    || state.custom != settings::Custom::for_design(&design)
+                {
+                    return Err(unavailable());
+                }
+                changed = state.changed;
+                would_change = state.would_change;
+            } else if preview {
+                would_change = target != saved;
+            } else {
+                changed = target.save().map_err(|e| (2, e.to_owned()))?;
+                would_change = changed;
             }
-            changed = state.changed;
-            would_change = state.would_change;
-        } else if preview {
-            would_change = target != saved;
+            if !preview {
+                saved = ThemeKey::saved().map_err(|_| unavailable())?;
+                if saved != target {
+                    return Err(unavailable());
+                }
+            }
+            (
+                "set",
+                target,
+                preview,
+                design.name.clone(),
+                design.guide.name.clone(),
+                settings::Custom::for_design(&design).map(|d| d.revision),
+            )
+        } else if let Some(state) = &live {
+            let (name, guide) = state.labels().ok_or_else(unavailable)?;
+            (
+                "status",
+                state.theme.ok_or_else(unavailable)?,
+                false,
+                name.into(),
+                guide.into(),
+                state.custom.as_ref().map(|d| d.revision.clone()),
+            )
         } else {
-            changed = target.save().map_err(|e| (2, e.to_owned()))?;
-            would_change = changed;
-        }
-        if !preview {
-            saved = Skin::saved().map_err(|_| unavailable())?;
-            if saved != target {
-                return Err(unavailable());
-            }
-        }
-        ("set", target, preview)
-    } else {
-        ("status", current, false)
-    };
+            let design = saved.load().unwrap_or_else(|_| {
+                fallback = true;
+                Skin::default().design()
+            });
+            (
+                "status",
+                design.key,
+                false,
+                design.name.clone(),
+                design.guide.name.clone(),
+                settings::Custom::for_design(&design).map(|d| d.revision),
+            )
+        };
     if as_json {
         return Ok(json!({
-            "schema_version":1, "command":command, "theme":theme, "name":theme.name(),
-            "guide":theme.guide().name(), "running":live.is_some(), "saved_theme":saved,
-            "changed":changed, "would_change":would_change, "dry_run":dry_run
+            "schema_version":1, "command":command, "theme":theme, "name":name,
+            "guide":guide, "running":live.is_some(), "saved_theme":saved,
+            "changed":changed, "would_change":would_change, "dry_run":dry_run,
+            "revision":revision,"fallback":fallback
         })
         .to_string());
     }
@@ -181,14 +197,12 @@ pub(super) fn run(args: &[String], as_json: bool) -> Result<String, Error> {
         "Next launch"
     };
     let prefix = if dry_run { "Preview · " } else { "" };
-    let mut out = format!(
-        "{prefix}{scope} · {} · {} ({})",
-        theme.name(),
-        theme.guide().name(),
-        theme.key()
-    );
+    let mut out = format!("{prefix}{scope} · {name} · {guide} ({})", theme.key());
     if theme != saved {
-        out.push_str(&format!(" · Saved {}", saved.name()));
+        out.push_str(&format!(" · Saved {}", saved.key()));
+    }
+    if fallback {
+        out.push_str(" (unavailable)");
     }
     Ok(out)
 }
@@ -210,20 +224,24 @@ mod tests {
                     row[field].as_str().unwrap().into(),
                     "--dry-run".into(),
                 ];
-                assert_eq!(parse(&args), Ok(Action::Set(id, true)));
+                assert_eq!(parse(&args), Ok(Action::Set(id.into(), true)));
             }
         }
         for invalid in [
             "set",
             "set --dry-run",
             "set unknown",
+            "set terminal",
+            "set dash",
             "set night extra",
             "set macos --byte off",
             "list --dry-run",
             "status studio",
             "change quill",
-            "set terminal",
-            "set dash",
+            "new sky --base missing",
+            "validate ./sky extra",
+            "install ./sky --force",
+            "new sky --out x --out y",
         ] {
             assert!(
                 parse(

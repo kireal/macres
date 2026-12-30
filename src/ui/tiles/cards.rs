@@ -196,7 +196,7 @@ impl Editor {
 
 fn drag_label(ui: &Ui, pos: Pos2, kind: Instrument, label: &str) {
     let pal = palette(ui.ctx());
-    let (title, glyph, ink) = kind.style(pal);
+    let (title, glyph, ink) = kind.style(&pal);
     let p = ui
         .ctx()
         .layer_painter(LayerId::new(Order::Tooltip, Id::unique("tile-drag")));
@@ -274,7 +274,7 @@ impl Tile {
     fn preview(self, ui: &Ui, dashboard: &Dashboard<'_>, r: Rect, selected: bool, moving: bool) {
         let p = ui.painter();
         let pal = palette(ui.ctx());
-        let (title, glyph, ink) = self.kind.style(pal);
+        let (title, glyph, ink) = self.kind.style(&pal);
         let edge = if selected {
             ink
         } else if ui.rect_contains_pointer(r) {

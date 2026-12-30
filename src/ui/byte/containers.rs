@@ -328,7 +328,7 @@ mod tests {
         assert_eq!(span, None);
         assert!(matches!(ask, Ask::Containers(_)));
         voice::answer(
-            super::super::Persona::Byte,
+            &super::super::Guide::new(crate::ui::Skin::Night),
             ask,
             &Report::default(),
             Some(summary),
