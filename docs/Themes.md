@@ -29,7 +29,9 @@ Start with [Studio and Winamp Classic](themes/index.html#studio/dashboard/winamp
 
 Studio has a light gray sidebar, white cards and indigo controls. Open any instrument from the sidebar, even if you’ve hidden its tile. **Overview** returns to this Mac. **Swarm** shows the combined readings. **Report**, **History** and **Settings** open the same panels as their keyboard shortcuts.
 
-When the window gets narrower, the sidebar shows just the icons. Hover to see their names. If the charts need more space, MacRes moves the controls back into the top bar. Your tile sizes, hidden tiles, time window and sort order stay the same.
+Press **Control-B** or click the sidebar button at the left of the title bar to hide or show the sidebar. MacRes remembers this choice for Studio and themes based on it.
+
+When the window gets narrower, the sidebar shows just the icons. Hover to see their names. If the charts need more space, MacRes moves the controls back into the top bar. Widen the window to bring back the sidebar button. Your tile sizes, hidden tiles, time window and sort order stay the same.
 
 Quill is an owl who keeps track of busy periods and the apps that led them. Ask “Quill, top apps” or choose **Overview** in the guide for a summary. [Compare Studio with macOS](themes/index.html#studio/dashboard/macos) to see how Quill’s desk and Mica’s window differ.
 
