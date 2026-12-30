@@ -408,7 +408,9 @@ mod tests {
             Dialog::Swarm,
             Dialog::Settings,
             Dialog::Licenses,
-            Dialog::Recording,
+            Dialog::Recording {
+                from_settings: false,
+            },
             Dialog::Report,
             Dialog::Agents,
             Dialog::Fleets,

@@ -663,7 +663,9 @@ fn check_geometry(theme: Skin) {
             Some(Dialog::Settings),
             Some(Dialog::Guide),
             Some(Dialog::Licenses),
-            Some(Dialog::Recording),
+            Some(Dialog::Recording {
+                from_settings: false,
+            }),
             Some(Dialog::Viewer),
         ]
         .into_iter()
@@ -1643,7 +1645,9 @@ fn isolated_peak_speaks_in_dock_and_in_compact_card_without_changing_conversatio
 fn a_second_click_in_the_clear_history_slot_is_safe() {
     let (ctx, mut app) = fixture();
     let size = vec2(960., 630.);
-    app.dialog = Some(Dialog::Recording);
+    app.dialog = Some(Dialog::Recording {
+        from_settings: false,
+    });
     render(&ctx, &mut app, size, vec![]);
     let out = render(&ctx, &mut app, size, vec![]);
     let pos = labels(&out)

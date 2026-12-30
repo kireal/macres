@@ -51,6 +51,16 @@ fn licenses(ui: &mut Ui, r: Rect) {
 }
 
 impl App {
+    pub(super) fn open_history(&mut self) {
+        self.confirm_clear = false;
+        self.recorder.dismiss_clear_status();
+        // Remember the route on the sheet itself. A theme change while the
+        // sheet is open can add or remove the sidebar underneath it.
+        self.dialog = Some(Dialog::Recording {
+            from_settings: self.dialog == Some(Dialog::Settings),
+        });
+    }
+
     pub(super) fn dialogs(&mut self, ctx: &egui::Context) {
         let pal = palette(ctx);
         let Some(dialog) = self.dialog.clone() else {
@@ -139,7 +149,7 @@ impl App {
                 Glyph::Time,
                 pal.accent,
             ),
-            Dialog::Recording => (
+            Dialog::Recording { .. } => (
                 vec2(688., 538.).min(dims),
                 "HISTORY",
                 Glyph::Time,
@@ -292,7 +302,7 @@ impl App {
                             self.show_report(ui, content, y);
                         }
                     }
-                    Dialog::Recording => self.recording(ui, content),
+                    Dialog::Recording { .. } => self.recording(ui, content),
                     Dialog::Viewer => self.viewer.settings(ui, content),
                     Dialog::Settings => {
                         if action(
@@ -310,9 +320,7 @@ impl App {
                             "History",
                             Glyph::Time,
                         ) {
-                            self.confirm_clear = false;
-                            self.recorder.dismiss_clear_status();
-                            self.dialog = Some(Dialog::Recording);
+                            self.open_history();
                         }
                         if action(
                             ui,
@@ -420,7 +428,11 @@ impl App {
         if modal.should_close() {
             self.dialog = matches!(
                 dialog,
-                Dialog::Licenses | Dialog::Recording | Dialog::Viewer
+                Dialog::Licenses
+                    | Dialog::Recording {
+                        from_settings: true
+                    }
+                    | Dialog::Viewer
             )
             .then_some(Dialog::Settings);
         }

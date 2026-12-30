@@ -278,7 +278,7 @@ Choose **Disconnect** to stop monitoring a host for the session or **Connect** t
 
 ### Connections and recording
 
-**Settings → History** has two independent controls.
+Open **Settings → History** in any theme, or choose **History** in the Studio sidebar. Closing History returns you to Settings or the dashboard, whichever you came from. Both routes offer the same two controls.
 
 - **Monitor saved hosts** defaults to **Only in Swarm**. Closing the Swarm view ends its connections. Choose **While MacRes is open** to start SSH automatically and continue in other views, including when the app is hidden. The Mac must stay awake.
 - **Record on this Mac** defaults to **Load only**. Choose **Load + processes** to save sampled top process names for seven days. **Off** stops new recording. Existing records remain until their retention period expires or you choose **Clear history → Delete all**. The [CLI guide](CLI.md) explains what is stored and how to query it.

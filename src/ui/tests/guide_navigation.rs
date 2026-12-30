@@ -300,6 +300,80 @@ fn clicking_the_guide_button_opens_the_selected_portrait_in_compact_windows() {
 }
 
 #[test]
+fn closing_history_returns_to_its_opener_across_themes_and_scopes() {
+    let (ctx, mut app) = fixture();
+    let size = vec2(1370., 840.);
+    app.private = true;
+    app.schedule.paused = true;
+    let root = ViewportId::ROOT.root_ui_id();
+    for combined in [false, true] {
+        app.set_dashboard(combined);
+        for via_settings in [false, true] {
+            for close in ["button", "escape", "outside"] {
+                app.theme = Skin::Studio.design();
+                app.theme.install(&ctx);
+                render(&ctx, &mut app, size, vec![]);
+                if via_settings {
+                    click_label(&ctx, &mut app, size, "Settings");
+                    click_label(&ctx, &mut app, size, "History");
+                } else {
+                    let link = ctx
+                        .read_response(root.with(("studio-link", Glyph::Time)))
+                        .unwrap();
+                    click_at(&ctx, &mut app, size, link.rect.center());
+                }
+                // A live switch while History is open must not change its destination.
+                if close == "escape" {
+                    app.theme = Skin::Night.design();
+                    app.theme.install(&ctx);
+                }
+                render(&ctx, &mut app, size, vec![]);
+                let frame = render(&ctx, &mut app, size, vec![]);
+                let title = labels(&frame)
+                    .find(|(s, _)| *s == "HISTORY")
+                    .expect("History open")
+                    .1;
+                match close {
+                    "button" => {
+                        // The close icon is opposite the title in this centered sheet.
+                        let x = size.x - title.left() + 20.;
+                        click_at(&ctx, &mut app, size, pos2(x, title.center().y));
+                    }
+                    "escape" => {
+                        render(&ctx, &mut app, size, vec![key(Key::Escape)]);
+                    }
+                    _ => click_at(&ctx, &mut app, size, pos2(3., 3.)),
+                }
+                assert_eq!(
+                    app.dialog,
+                    via_settings.then_some(Dialog::Settings),
+                    "close={close} via_settings={via_settings} swarm={combined}"
+                );
+                assert_eq!(app.swarm.combined(), combined);
+                assert!(app.schedule.paused);
+                if via_settings {
+                    render(&ctx, &mut app, size, vec![]);
+                    render(&ctx, &mut app, size, vec![key(Key::Escape)]);
+                    assert!(app.dialog.is_none());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn launching_history_directly_does_not_open_settings_on_exit() {
+    let (ctx, mut app) = launch_fixture(true, "history");
+    let size = vec2(1100., 720.);
+    for _ in 0..2 {
+        render(&ctx, &mut app, size, vec![]);
+    }
+    assert!(matches!(app.dialog, Some(Dialog::Recording { .. })));
+    render(&ctx, &mut app, size, vec![key(Key::Escape)]);
+    assert!(app.dialog.is_none());
+}
+
+#[test]
 fn studio_settings_routes_keep_the_active_guide() {
     let (ctx, mut app) = launch_fixture(true, "byte");
     app.private = true;
@@ -308,7 +382,12 @@ fn studio_settings_routes_keep_the_active_guide() {
     app.theme.install(&ctx);
     click_label(&ctx, &mut app, size, "Settings");
     for (label, target) in [
-        ("History", Dialog::Recording),
+        (
+            "History",
+            Dialog::Recording {
+                from_settings: true,
+            },
+        ),
         ("Viewer", Dialog::Viewer),
         ("Licenses", Dialog::Licenses),
         ("Swarm", Dialog::Swarm),

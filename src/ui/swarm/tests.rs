@@ -496,7 +496,9 @@ fn background_opt_in_preserves_connections_across_views_until_pause() {
     let (ctx, mut app) = fixture();
     let size = vec2(1320., 820.);
     app.swarm.peers = vec![host("desk", "Office")];
-    app.dialog = Some(Dialog::Recording);
+    app.dialog = Some(Dialog::Recording {
+        from_settings: false,
+    });
     assert!(!app.swarm.background);
     click_label(&ctx, &mut app, size, "While MacRes is open");
     click_label(&ctx, &mut app, size, "Load + processes");
@@ -522,7 +524,9 @@ fn background_opt_in_preserves_connections_across_views_until_pause() {
     app.schedule.paused = false;
     app.sync_swarm(&ctx);
     assert_eq!(app.swarm.peers[0].status, Status::Connecting);
-    app.dialog = Some(Dialog::Recording);
+    app.dialog = Some(Dialog::Recording {
+        from_settings: false,
+    });
     click_label(&ctx, &mut app, size, "Only in Swarm");
     assert!(!app.swarm.active && !app.swarm.background);
 }
@@ -922,7 +926,9 @@ fn dashboard_shares_bounded_display_data_and_respects_local_privacy() {
         Dialog::Settings,
         Dialog::Swarm,
         Dialog::Viewer,
-        Dialog::Recording,
+        Dialog::Recording {
+            from_settings: false,
+        },
         Dialog::Guide,
     ] {
         app.dialog = Some(dialog);

@@ -204,12 +204,10 @@ impl App {
             "History",
             Glyph::Time,
             None,
-            self.dialog == Some(Dialog::Recording),
+            matches!(self.dialog, Some(Dialog::Recording { .. })),
             "History and monitoring settings",
         ) {
-            self.confirm_clear = false;
-            self.recorder.dismiss_clear_status();
-            self.dialog = Some(Dialog::Recording);
+            self.open_history();
         }
         if bar.link(
             "Settings",
