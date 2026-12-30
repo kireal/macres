@@ -1770,6 +1770,11 @@ fn isolated_peak_speaks_in_dock_and_in_compact_card_without_changing_conversatio
                 labels(&shown).any(|(s, _)| s == chart::hover_age(age)),
                 "no readout for {label} at {width}"
             );
+            // Check the value in the readout as well as the existing badge.
+            assert!(
+                labels(&shown).filter(|(s, _)| *s == label).count()
+                    > labels(&plain).filter(|(s, _)| *s == label).count()
+            );
             assert!(marker::current(&ctx).is_none());
             assert!(!labels(&shown).any(|(s, _)| s.contains("Quiet periods")));
         }

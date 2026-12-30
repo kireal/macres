@@ -62,6 +62,14 @@ pub struct Request {
     pub dry_run: bool,
 }
 impl Request {
+    /// Apply to the live window and saved profile independently. Only a
+    /// change to the master switch has a default effect on visibility.
+    pub fn advisor_state(&self, active: bool, visible: bool) -> (bool, bool) {
+        let on = self.advisor.unwrap_or(active);
+        let panel = self.byte.unwrap_or(if on == active { visible } else { on });
+        (on, panel)
+    }
+
     pub fn persists(&self) -> bool {
         self.theme.is_some()
             || self.interval_ms.is_some()

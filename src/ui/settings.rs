@@ -73,7 +73,7 @@ impl App {
     fn update_settings(
         &mut self,
         ctx: &Context,
-        mut request: Request,
+        request: Request,
         configure: impl FnOnce(&Request) -> Result<bool, &'static str>,
     ) -> Result<Status, &'static str> {
         request.validate()?;
@@ -86,14 +86,9 @@ impl App {
         {
             return Err("Close the dialog in MacRes before changing the dashboard.");
         }
-        let advisor = request.advisor.unwrap_or(self.monitor.advising());
-        if !advisor && request.byte == Some(true) {
+        let (advisor, byte) = request.advisor_state(self.monitor.advising(), current.byte);
+        if !advisor && byte {
             return Err("Enable Advisor in Settings or use --advisor on to show the guide.");
-        }
-        // Show the guide on opt-in. Repeating --advisor on must respect a
-        // panel subsequently hidden with B.
-        if request.advisor.is_some() && request.byte.is_none() {
-            request.byte = Some(advisor && (!self.monitor.advising() || current.byte));
         }
         if (request.recording.is_some() || request.monitor.is_some())
             && self.monitoring_save.error().is_some()
@@ -118,7 +113,7 @@ impl App {
             recording: request.recording.unwrap_or(current.recording),
             view: request.view.unwrap_or(current.view),
             advisor: Some(advisor),
-            byte: request.byte.unwrap_or(current.byte),
+            byte,
             local_containers: request.local_containers.unwrap_or(current.local_containers),
             ..current
         };
@@ -192,12 +187,37 @@ mod tests {
         ] {
             let result = app
                 .update_settings(&ctx, request(advisor, byte), |edit| {
-                    assert_eq!(edit.byte, Some(visible));
+                    assert_eq!(edit.byte, byte);
                     Ok(true)
                 })
                 .unwrap();
             assert_eq!((result.advisor, result.byte), (Some(on), visible));
             assert_eq!((app.monitor.advising(), app.byte.panel_open), (on, visible));
+        }
+    }
+
+    #[test]
+    fn repeating_advisor_on_keeps_a_temporary_dashboard_override_out_of_preferences() {
+        for view in ["dashboard", "groups"] {
+            let (ctx, mut app) = crate::ui::tests::launch_fixture(true, view);
+            let mut saved = Preferences {
+                advisor: true,
+                byte: true,
+                ..Default::default()
+            };
+            let (active, visible) = saved.advisor_at_launch(view);
+            app.monitor.set_advisor(active);
+            app.byte.panel_open = visible;
+            let request = Request {
+                settings: Operation::Configure,
+                advisor: Some(true),
+                ..Default::default()
+            };
+            let result = app
+                .update_settings(&ctx, request, |edit| Ok(saved.apply_settings(edit)))
+                .unwrap();
+            assert!(!result.changed && !result.byte);
+            assert_eq!(saved.advisor_at_launch(""), (true, true));
         }
     }
 

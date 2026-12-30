@@ -310,12 +310,7 @@ impl Preferences {
         if let Some(v) = r.monitor {
             self.background_swarm = v == crate::control::settings::Monitor::Always;
         }
-        if let Some(v) = r.advisor {
-            self.advisor = v;
-        }
-        if let Some(v) = r.byte {
-            self.byte = v;
-        }
+        (self.advisor, self.byte) = r.advisor_state(self.advisor, self.byte);
         if let Some(v) = r.local_containers {
             self.local_containers = v;
         }
