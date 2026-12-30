@@ -342,6 +342,23 @@ fn interpolate(samples: &[Pos2], curve: &mut Vec<Pos2>) {
     }
 }
 
+/// Where the curve through these points crosses a column.
+fn crossing(samples: &[Pos2], x: f32) -> Option<Pos2> {
+    let at = samples.partition_point(|p| p.x <= x).checked_sub(1)?;
+    let a = samples[at];
+    let Some(&b) = samples.get(at + 1) else {
+        return Some(pos2(x, a.y));
+    };
+    let secant = slope(a, b);
+    let left = at
+        .checked_sub(1)
+        .map_or(0., |j| tangent(slope(samples[j], a), secant));
+    let right = samples
+        .get(at + 2)
+        .map_or(0., |&c| tangent(secant, slope(b, c)));
+    Some(cubic(a, b, left, right, (x - a.x) / (b.x - a.x)))
+}
+
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum TraceStyle {
     Line,
@@ -502,23 +519,12 @@ impl Plot {
         }
     }
 
-    fn mesh(self, t: &Trace, first: usize) -> Mesh {
-        let timeline = Timeline::new(t);
-        if self.style == TraceStyle::Levels {
-            return analyzer::levels(
-                self.area,
-                self.ppp,
-                self.color,
-                self.invert,
-                timeline.window(),
-                |i, v| self.normalized(&timeline, i, v),
-            );
-        }
-        let points = &t.data.points;
-        let mut mesh = Mesh::default();
-        let mut samples = Vec::with_capacity(points.len() - first + 2);
+    /// The points a curve passes through for a range of readings.
+    fn samples(self, timeline: &Timeline<'_>, range: std::ops::Range<usize>) -> Vec<Pos2> {
+        let points = &timeline.trace.data.points;
+        let mut samples = Vec::with_capacity(range.len() + 2);
         let r = self.area;
-        for (i, &(age, value)) in points.iter().enumerate().skip(first) {
+        for (i, &(age, value)) in points.iter().enumerate().take(range.end).skip(range.start) {
             // Connect the real readings on either side of a missed poll.
             // The source-filtered series keeps its timestamps and holes, so
             // neither statistics nor hover can present a made-up reading.
@@ -535,7 +541,7 @@ impl Plot {
             {
                 continue;
             }
-            let pt = self.position(&timeline, i, value);
+            let pt = self.position(timeline, i, value);
             if (samples.is_empty() || points[i - 1].1.is_none())
                 && let Some(start) = timeline.start_age(i)
             {
@@ -549,6 +555,33 @@ impl Plot {
                 samples.push(pos2(r.right() - 2.0, pt.y));
             }
         }
+        samples
+    }
+
+    /// Where the drawn curve crosses a column near reading `i`.
+    fn crossing(self, timeline: &Timeline<'_>, i: usize, x: f32) -> Option<Pos2> {
+        let end = timeline.trace.data.points.len();
+        crossing(
+            &self.samples(timeline, i.saturating_sub(4)..(i + 5).min(end)),
+            x,
+        )
+    }
+
+    fn mesh(self, t: &Trace, first: usize) -> Mesh {
+        let timeline = Timeline::new(t);
+        if self.style == TraceStyle::Levels {
+            return analyzer::levels(
+                self.area,
+                self.ppp,
+                self.color,
+                self.invert,
+                timeline.window(),
+                |i, v| self.normalized(&timeline, i, v),
+            );
+        }
+        let points = &t.data.points;
+        let mut mesh = Mesh::default();
+        let mut samples = self.samples(&timeline, first..points.len());
         self.stroke(&mut samples, &mut mesh);
         // A missing latest reading has no right endpoint to join to.
         if points.last().is_some_and(|p| p.1.is_some())
@@ -747,21 +780,29 @@ pub(super) fn hover_age(age: f32) -> String {
 /// Keep a visible gap distinct from the pointer leaving the plot.
 #[derive(Clone, Copy)]
 pub(super) enum Inspection {
-    Sample { index: usize, age: f32 },
-    Gap { age: f32 },
+    Sample {
+        index: usize,
+        /// Age of the reading, which identifies it in sibling traces.
+        age: f32,
+        /// Age at the pointer. It holds still while the chart scrolls.
+        pointer: f32,
+    },
+    Gap {
+        age: f32,
+    },
 }
 
 impl Inspection {
     pub(super) fn label(self) -> String {
         match self {
-            Self::Sample { age, .. } => hover_age(age),
+            Self::Sample { pointer, .. } => hover_age(pointer),
             Self::Gap { .. } => "No sample".into(),
         }
     }
 
     pub(super) fn value(self, trace: &Trace) -> Option<f32> {
         // Traces in a panel share timestamps, including empty readings.
-        let Self::Sample { index, age } = self else {
+        let Self::Sample { index, age, .. } = self else {
             return None;
         };
         let &(at, value) = trace.data.points.get(index)?;
@@ -779,9 +820,11 @@ impl Inspection {
                 .get(index)
                 .is_some_and(|p| p.1.is_none())
         {
+            let age = sibling.data.points[index].0;
             return Self::Sample {
                 index,
-                age: sibling.data.points[index].0,
+                age,
+                pointer: age,
             };
         }
         self
@@ -1053,19 +1096,40 @@ fn paint_graph(
         let age = age_at(g, cursor.x, Timeline::new(&traces[0]).seconds);
         return Some(Inspection::Gap { age });
     };
-    let selected = Inspection::Sample { index, age };
+    // Level columns stay put, so snap to the selected one. A curve scrolls
+    // between readings. Keep the line under the pointer and follow the curve.
+    let snapped = marker_hit.is_some() || plots[0].style.columns();
+    let selected = Inspection::Sample {
+        index,
+        age,
+        pointer: if snapped {
+            age
+        } else {
+            age_at(g, cursor.x, Timeline::new(&traces[0]).seconds)
+        },
+    };
     if marker_hit.is_some() {
         return Some(selected);
     }
-    vline(&p, pt.x, g.top(), g.height(), pal.text);
+    let x = if snapped { pt.x } else { cursor.x };
+    vline(&p, x, g.top(), g.height(), pal.text);
     for (plot, t) in plots.iter().zip(traces) {
         if let Some(v) = selected.value(t) {
             // Mixed GPU charts put load at the interval midpoint and memory
             // at the actual sample timestamp. Mark each on its own curve.
-            let pt = plot.position(&Timeline::new(t), index, v);
-            if g.contains(pt) {
-                fill(&p, rect(pt.x - 3.0, pt.y - 3.0, 7.0, 7.0), pal.inset);
-                fill(&p, rect(pt.x - 2.0, pt.y - 2.0, 5.0, 5.0), t.color);
+            let time = Timeline::new(t);
+            let pt = if snapped {
+                Some(plot.position(&time, index, v))
+            } else {
+                plot.crossing(&time, index, x)
+            };
+            if let Some(pt) = pt
+                && g.contains(pt)
+            {
+                // Match the pixel-aligned line, and let the height move freely.
+                let mark = Rect::from_center_size(pos2(x.round() + 0.5, pt.y), Vec2::splat(7.));
+                fill(&p, mark, pal.inset);
+                fill(&p, mark.shrink(1.), t.color);
             }
         }
     }
@@ -1181,6 +1245,84 @@ mod tests {
         assert_eq!(sample.value(&temp), None);
         assert_eq!(sample.label(), "1.0 s ago");
         assert_eq!(gap.with_sibling(&temp, &temp).label(), "No sample");
+    }
+
+    #[test]
+    fn hover_line_stays_under_the_pointer_while_the_curve_scrolls() {
+        let area = rect(0., 0., 604., 80.);
+        let pointer = pos2(431.3, 40.);
+        for metric in [Metric::Memory, Metric::Cpu] {
+            let points = (0..=60)
+                .rev()
+                .map(|i| (i as f32, Some((i * 37 % 95) as f32)))
+                .collect();
+            let mut trace = test_trace(metric, points, 60., 60., 1.);
+            let stats = &mut Arc::get_mut(&mut trace.data).unwrap().stats;
+            (stats.count, stats.max) = (61, 94.);
+            let mut line = vec![];
+            let mut labels = vec![];
+            for tween in [0., 0.2, 0.5, 0.8, 0.99] {
+                trace.tween = tween;
+                let ctx = Context::default();
+                Skin::Studio.install(&ctx);
+                let mut label = None;
+                let input = RawInput {
+                    screen_rect: Some(area),
+                    events: vec![Event::PointerMoved(pointer)],
+                    ..Default::default()
+                };
+                for _ in 0..2 {
+                    let out = ctx.run_ui(input.clone(), |ui| {
+                        label = draw_graph(ui, area, std::slice::from_ref(&trace), false, false)
+                            .map(Inspection::label);
+                    });
+                    line = out
+                        .shapes
+                        .iter()
+                        .filter_map(|s| match &s.shape {
+                            Shape::Rect(r) if r.rect.width() == 1. => Some(r.rect.left()),
+                            _ => None,
+                        })
+                        .collect();
+                }
+                assert_eq!(line, [431.], "{metric:?} at {tween}, {label:?}");
+                labels.push(label.unwrap());
+            }
+            assert!(labels.windows(2).all(|l| l[0] == l[1]), "{labels:?}");
+        }
+    }
+
+    #[test]
+    fn hover_marker_lies_on_the_drawn_curve() {
+        let area = rect(0., 0., 404., 90.);
+        let points = (0..=60)
+            .rev()
+            .map(|i| (i as f32, Some((i * 37 % 95) as f32)))
+            .collect();
+        let trace = test_trace(Metric::Cpu, points, 60., 60., 0.4);
+        let plot = Plot {
+            bright: Color32::WHITE,
+            area,
+            scale: 100.,
+            previous_scale: 100.,
+            ppp: 2.,
+            invert: false,
+            style: TraceStyle::Area,
+            color: Color32::RED,
+        };
+        let time = Timeline::new(&trace);
+        let mut curve = vec![];
+        interpolate(&plot.samples(&time, 0..61), &mut curve);
+        for x in (20..400).step_by(7).map(|x| x as f32 + 0.3) {
+            let (i, _) = plot.hit(&trace, pos2(x, 40.)).unwrap();
+            let y = plot.crossing(&time, i, x).unwrap().y;
+            let at = curve.partition_point(|p| p.x <= x);
+            let drawn = curve.get(at).map_or(curve[at - 1].y, |b| {
+                let a = curve[at - 1];
+                lerp(a.y..=b.y, (x - a.x) / (b.x - a.x))
+            });
+            assert!((drawn - y).abs() < 1.5, "{x}: {drawn} vs {y}");
+        }
     }
 
     #[test]
