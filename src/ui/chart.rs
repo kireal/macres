@@ -1160,11 +1160,16 @@ mod tests {
             .textures_delta
             .clear();
         assert!(series.upgrade().is_none());
+        // An authenticated mirror still needs the sampler while the desktop
+        // is covered, but it must not pin the previous desktop frame.
+        app.viewer.connect_test_client(&ctx);
         let last = draw(&first, 50.);
+        assert!(last.upgrade().is_some());
         let mut raw = RawInput::default();
         raw.viewports.entry(ViewportId::ROOT).or_default().occluded = Some(true);
         let mut frame = eframe::Frame::_new_kittest();
         let _ = ctx.run_logic(&raw, |ctx| app.logic(ctx, &mut frame));
+        assert!(app.swarm.mirrored);
         assert!(last.upgrade().is_none());
     }
 
