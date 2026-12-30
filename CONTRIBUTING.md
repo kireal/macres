@@ -57,7 +57,9 @@ After publication, verify the downloadable files, then follow the [tap’s relea
 
 ## Browser checks
 
-After [adding a theme](docs/Themes.md#extend-the-collection), run `python3 scripts/check-themes.py target/debug/macres .agents/skills/macres-theme` against a current debug build. It uses a disposable home directory and checks discovery, saved choices, previews and compatibility with older profiles and running apps.
+For a personal theme, [copy a pack](docs/Themes.md#extend-the-collection), edit its JSON and PNGs and run `macres theme validate ID`. No Rust toolchain is needed. The five folders under [themes](themes/) are the shipping examples. To reproduce the original drawings, use `cargo run --locked --example render-theme-art -- /path/to/new-folder` and compare with those PNGs.
+
+After changing pack support, run `python3 scripts/check-themes.py target/debug/macres .agents/skills/macres-theme` against a current debug build. It uses a disposable home directory and checks starter copies, validated imports, edited files, missing packs, saved choices, previews and compatibility with older profiles and running apps.
 
 Run `cargo test --locked guide_navigation -- ui::report::tests` to click through the native guide, settings, instruments, Swarm tabs and report footers with simulated readings. The checks inspect each rendered portrait, including its position, crop and theme. Run `cargo test --locked ui::tiles::tests` for layout editing, keyboard navigation and drag previews.
 

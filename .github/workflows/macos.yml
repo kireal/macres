@@ -121,6 +121,7 @@ jobs:
           - Winamp Classic shows CPU, GPU, memory, power, network and disk history as equalizer-style LED bars on the dashboard.
           - Studio pairs a light dashboard and a collapsible navigation sidebar with Quill the owl. The guide also appears in Swarm History, Tasks now and the Agent Board.
           - Press `⌘L` to arrange This Mac. Drag to move or resize tiles, hide or restore them, try presets and undo changes before saving. Your layout stays in place when you change themes.
+          - Make a theme with `macres theme new harbor --base studio` or ask the skill to create one. Edit the JSON and optional PNGs, then apply your changes without rebuilding. See the [five packs and format rules](https://github.com/kireal/macres/tree/v0.6.2/themes) and [Aurora example](https://github.com/kireal/macres/tree/v0.6.2/docs/theme-packs/aurora).
           - Switch themes even while paused. Each companion explains the same readings in its own words. MacRes keeps your draft and time window, and the browser viewer follows your selection.
           - Preview a theme for one launch with `macres --theme expanse`. Save your choice with `macres theme set studio` or the [bundled local skill](https://github.com/kireal/macres/blob/v0.6.2/docs/Themes.md#install-the-local-theme-skill), even with MacRes closed.
 

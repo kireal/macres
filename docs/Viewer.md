@@ -4,6 +4,8 @@ Open the dashboard on a phone, tablet or computer. **Explore** is the initial vi
 
 Explore follows the [theme and companion](Themes.md) selected on the Mac. When the Mac resumes sharing after a change in Settings, the next dashboard update brings the new colors and the selected guide to both the header and the guide card. The examples below use Night Pixel and Byte.
 
+For a [local theme](Themes.md#extend-the-collection), anyone with your active viewing link can see its colors, chart style, guide text and artwork. Explore receives small previews of the active artwork after authentication. The original PNGs, filenames and local folder stay on the Mac. Switching themes refreshes those previews. Mirror shows the rendered window.
+
 In [Winamp Classic](Themes.md#read-winamp-classic-charts), tap a bright LED tick to inspect the peak in its column. The network and disk charts show downloads and reads above the center line, uploads and writes below it. Replay keeps curves for comparing machines on one scale.
 
 Explore arranges charts for the browser’s screen size. Switch to Mirror to see the [tile layout](Guide.md#arrange-tiles-on-this-mac) you chose on the Mac. Both views are read-only.

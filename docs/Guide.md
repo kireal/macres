@@ -361,7 +361,7 @@ Byte checks about every ten seconds. Some findings can appear after 15–30 seco
 
 ## Settings
 
-In **MacRes 0.6.2** or later, press `⌘,` or `F1` and choose a portrait under **Theme** to change the dashboard and its companion. Night Pixel is the default. You can [compare all five designs](Themes.md) or [use the local theme skill](Themes.md#install-the-local-theme-skill). Switching themes preserves your tile layout, graph range, filter, pause state and conversation.
+In **MacRes 0.6.2** or later, press `⌘,` or `F1` and choose a portrait under **Theme** to change the dashboard and its companion. Night Pixel is the default. You can [compare all five designs](Themes.md), [create your own pack](Themes.md#extend-the-collection) or [use the local theme skill](Themes.md#install-the-local-theme-skill). When local packs are available, choose **Local** above the portraits. Select a theme again to reload edits. Switching themes preserves your tile layout, graph range, filter, pause state and conversation.
 
 Choose a sample interval of 0.5, 1, 2 or 5 seconds for all hosts. **Smooth updates** animates charts and meters. **Byte reactions** takes the current guide’s name and controls the portrait separately. Both follow the Mac’s Reduce Motion preference when set to **System**. Turn smooth updates off and leave reactions on to keep the guide responsive between readings, even at five-second intervals. MacRes keeps sampling in the background while the computer is awake. Pause to stop sampling, the network helper and any Swarm connections. On resume, a fresh pair of samples supplies the first rates.
 
@@ -390,7 +390,7 @@ app=/Applications/MacRes.app/Contents/MacOS/MacRes
 Adjust the path if you installed the app in your own Applications folder. For a local build, set `app=dist/MacRes.app/Contents/MacOS/MacRes`.
 
 - `--view` accepts `dashboard`, `byte`, `patterns`, `processes`, `groups`, `tree`, `tasks`, `usage`, `containers`, `swarm`, `swarm-overview`, `swarm-tree`, `swarm-groups`, `swarm-tasks`, `swarm-usage`, `swarm-byte`, `swarm-settings`, `history`, `report`, `agents`, `fleets`, `fleet-tree`, `fleet-launchers`, `fleet-tasks`, `cpu`, `gpu`, `memory`, `power`, `network`, `disk`, `settings` and `licenses`.
-- `--theme` accepts `night`, `expanse`, `winamp`, `macos` and `studio`. It previews the theme for this launch. To save one, use Settings in a normal session or [`macres theme set`](CLI.md#choose-a-theme). Snapshots ignore saved preferences and default to Night Pixel.
+- `--theme` accepts `night`, `expanse`, `winamp`, `macos`, `studio` and installed local IDs from `macres theme list`. It previews the theme for this launch. To save one, use Settings in a normal session or [`macres theme set`](CLI.md#choose-a-theme). Snapshots ignore saved preferences and default to Night Pixel.
 - `--view groups` opens the dashboard with application grouping on for this launch.
 - `--size WIDTHxHEIGHT` uses logical points. PNGs use the display’s backing resolution.
 - `--still` starts with chart motion and guide reactions off. `--counters-only` skips optional Apple silicon sensors for that session.

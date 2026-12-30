@@ -2,7 +2,7 @@
 
 In **MacRes 0.6.2** or later, press `⌘,` or `F1` to open [Settings](themes/studio-settings.webp). Choose a portrait under **Theme**. MacRes saves the choice and changes the dashboard, detail panels, charts and companion immediately, even while paused. **Night Pixel** is the default.
 
-You can also [choose a theme from the CLI](CLI.md#choose-a-theme) or [install the local theme skill](#install-the-local-theme-skill). The skill works with the app open or closed.
+You can also [choose a theme from the CLI](CLI.md#choose-a-theme) or [install the local theme skill](#install-the-local-theme-skill). The skill works with the app open or closed. [Make your own theme](#extend-the-collection) with a JSON file and optional PNGs. You can change the running app without rebuilding it.
 
 ## Compare the designs
 
@@ -81,6 +81,8 @@ From a source checkout, the same folder is at `.agents/skills/macres-theme`. Oth
 
 - “Use $macres-theme to list my choices and tell me which one is active.”
 - “Switch MacRes to Studio with Quill.”
+- “Create a theme named Harbor based on Studio. Use teal accents, level charts and a guide called Pip. Check the contrast, then apply it.”
+- “Make a portable copy of Night Pixel called Midnight. Keep my current theme active.”
 - “Bring back Byte.”
 
 The helper asks MacRes for its catalog and checks the saved setting after a switch. It works without a source checkout or a running viewer. To target a specific installation, set `MACRES_BIN` to the full path of its executable. If an older app is running, quit it and open 0.6.2 or later before switching.
@@ -103,8 +105,33 @@ The launch flag alone leaves your saved theme intact. A snapshot starts with Nig
 
 ## Extend the collection
 
-1. Add the stable key, display name and semantic colors in [theme.rs](../src/ui/theme.rs). The picker, [CLI catalog](../src/control/theme.rs) and skill all use `Skin::ALL`. Update settings help and [the install check](../scripts/check-themes.py). Cache the meaning of a message or series so a paused view can change color immediately.
-2. Define typography, panels and controls in [style.rs](../src/ui/style.rs). Register the header and mark in [appearance.rs](../src/ui/appearance.rs). Set `Skin::graph_style` to `Curve` or `Levels`. [Charts](../src/ui/chart.rs) share [column boundaries](../src/ui/analyzer.rs) with pointer inspection. Keep the time axis, statistics and [tile identities](../src/ui/tiles.rs) common to all themes.
-3. Map the theme to a [persona](../src/ui/byte/persona.rs). Give it five expressions in the order idle, greeting, focused, surprised and resting. [build.rs](../build.rs) packs the drawings for the [native scene](../src/ui/byte/scene.rs) and viewer. Use `Byte::avatar` for the compact portrait in reports and boards so it follows the active theme. Write sample-based phrasing in [voice.rs](../src/ui/byte/voice.rs).
-4. Add the viewer’s fixed artwork routes, [palette](../src/viewer/inspect.css) and [guide](../src/viewer/inspect.js). Check contrast, pause, reduced motion, compact layouts and mid-conversation switches.
-5. Add a [gallery entry](themes/gallery.js), a five-expression portrait and simulated screenshots for the dashboard with and without the guide, compact view, editor, rearranged layout, Settings, six detail panels and the three report views. Update the [gallery checks](../scripts/gallery-cases.js) and run the [WebKit and skill tests](../CONTRIBUTING.md#browser-checks).
+Each [built-in theme](../themes/) ships as a folder with `theme.json` and PNGs. The [skill](../.agents/skills/macres-theme/SKILL.md#github-examples) links to the exact examples and their rules on GitHub. You can also make a full copy offline with the installed app.
+
+### Try Aurora
+
+[![Aurora on the MacRes dashboard with mint and violet level graphs, a northern lights header and Lumi the arctic fox](theme-packs/aurora-preview.webp)](theme-packs/aurora-preview.webp)
+
+[Aurora](theme-packs/aurora/) is an optional pack based on Night Pixel. Its [manifest](theme-packs/aurora/theme.json) pairs a static fox portrait with Vega’s voice and Winamp-style level charts. The screenshot uses simulated readings. From the repository root, run these commands to try it.
+
+```sh
+macres theme validate ./docs/theme-packs/aurora
+macres theme install ./docs/theme-packs/aurora
+macres theme set aurora
+```
+
+Open **Settings → Theme → Local** to see it. Press `B` to show Lumi if the guide is hidden. Return to **Built-in** to select any of the five originals.
+
+### Make a theme with your own files
+
+1. Choose a base from `macres theme list`. Run `macres theme new harbor --base studio` to create a copy. The app keeps your current selection.
+2. Open `~/Library/Application Support/MacRes/Themes/harbor` in Finder. Edit `theme.json` in a text editor. Try `"graphs": "levels"`, `"accent": "#076058"` under `colors` and `"name": "Pip"` under `guide`. You can remove values to inherit them. See the [minimal one-file example](../themes/README.md#start-with-one-file) and [format rules](../themes/README.md#format-rules).
+3. Run `macres theme validate harbor`. Fix any errors and review the contrast warnings. Use `macres theme set harbor --dry-run` to check the proposed switch, then `macres theme set harbor` to apply. Check `macres theme status`.
+4. Edit the file or replace an image and reselect the theme in Settings, or run `macres theme set harbor` again. If a file is invalid, the running app keeps the last valid design. Reopen Settings to discover newly added folders.
+
+A base determines fonts, control shapes and layout. The pack sets the palette, graphs, header, mark, portrait, guide name, role and introductory messages. Choose one of five built-in voices for replies about real measurements. A portrait can be a single scene or a strip of five expressions. When changing the voice in a full copy, remove `guide.portrait` and `guide.frames` to inherit the new voice’s artwork.
+
+### Share a pack
+
+Send only `theme.json` and the PNGs it references. For a separate working folder, use `macres theme new harbor --base studio --out "$HOME/Desktop/Harbor"`. Give your design a unique `id`. The recipient can validate the folder or JSON file, preview the import with `macres theme install "/path/to/Harbor" --dry-run` and repeat without `--dry-run` to install. Importing leaves the current theme selected and never overwrites a folder.
+
+If a saved pack is missing at launch, MacRes displays Night Pixel and preserves the ID. Restore the files and reapply the theme or choose a built-in. The [CLI reference](CLI.md#choose-a-theme) explains the status fields.

@@ -6,7 +6,7 @@ MacRes adapts the [WinRes dashboard, process explorer, Byte and artwork](https:/
 
 The [Pulse app icon](../assets/AppIcon.png) takes its white trace and status dot from the [macOS theme’s blue header mark](../src/ui/appearance.rs). The build uses this artwork for the [Dock icon](../scripts/iconset.sh), window and viewer. Each theme keeps its own header and companion.
 
-The [art generators](../assets) create the header scenes, pixel-art mascot and five expressions per guide at build time. [The companion scene](../src/ui/byte/scene.rs) adds motion and reacts to the pointer. [Themes](Themes.md#extend-the-collection) share the same observations and calculations. The app bundles Jersey 10, Geist and JetBrains Mono. Their Open Font Licenses are included with the [fonts](../assets/fonts) and in the [third-party notices](../THIRD-PARTY.txt).
+The [bundled packs](../themes/) supply palettes, header scenes and five expressions per guide. MacRes loads the same [pack format](../src/ui/theme/pack.rs) for local themes. The [optional renderer](../examples/render-theme-art.rs) reproduces the original preset PNGs from [their drawing sources](../assets). The [Aurora example](theme-packs/aurora/) uses original AI-generated artwork. [The companion scene](../src/ui/byte/scene.rs) adds motion and reacts to the pointer. [Themes](Themes.md#extend-the-collection) share the same observations and calculations. The app bundles Jersey 10, Geist and JetBrains Mono. Their Open Font Licenses are included with the [fonts](../assets/fonts) and in the [third-party notices](../THIRD-PARTY.txt).
 
 ## Data collection
 
@@ -56,7 +56,7 @@ The rolling [history](../src/history.rs) can show an hour at a half-second caden
 
 The [Winamp renderer](../src/ui/analyzer.rs) divides the same time axis into equal columns. CPU, GPU and transfer rates cover the measured interval ending at each timestamp. For memory, temperature and power, adjacent readings meet halfway between their timestamps. A missing poll or a long pause breaks the run. Each column uses the time-weighted mean. Winamp adds a peak tick to the LED segments. Peak inspection uses the same time boundaries as drawing. Network and disk mirror their two directions on a shared scale. Multiple series on the same side of the axis keep their curves.
 
-The [tile editor](../src/ui/tiles.rs) stores order, visibility and relative size by instrument in [display preferences](../src/ui/preferences.rs). It leaves the sample history and recording schedule alone. The [theme command](../src/control/theme.rs) and [theme skill](../.agents/skills/macres-theme/SKILL.md) use the same [theme list](../src/ui/theme.rs) as Settings.
+The [tile editor](../src/ui/tiles.rs) stores order, visibility and relative size by instrument in [display preferences](../src/ui/preferences.rs). It leaves the sample history and recording schedule alone. The [theme command](../src/control/theme.rs) and [theme skill](../.agents/skills/macres-theme/SKILL.md) use the same [pack loader](../src/ui/theme/pack/files.rs) as Settings.
 
 The [spike detector](../src/history/spike.rs) runs when a chart series changes. It requires a quiet baseline for at least 80% of observed time, a minimum contrast and a narrow peak with measured neighbors. A [marker](../src/ui/chart/marker.rs) uses the animated point’s coordinates. [Byte](../src/ui/byte/spike.rs) can attach a simultaneous local leader from the journal without changing its conversation.
 

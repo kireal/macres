@@ -25,6 +25,7 @@ This page follows `main`. **Theme selection requires MacRes 0.6.2 or later.** Pr
 ## Try it
 
 - **[Choose a theme](docs/Themes.md).** Press `⌘,` and select a portrait under **Theme**. Try Night Pixel with Byte, Expanse with Vega, [Winamp Classic](docs/Themes.md#read-winamp-classic-charts) with Riff, macOS with Mica or [Studio](docs/Themes.md#studio-and-quill) with Quill. You can also run `macres theme set studio` or use the bundled [theme skill](docs/Themes.md#install-the-local-theme-skill).
+- **[Make your own theme](docs/Themes.md#extend-the-collection).** Each [preset](themes/) is a JSON file with PNGs. Run `macres theme new harbor --base studio`, edit the copy and apply it with `macres theme set harbor`. The skill can create one for you. [Try Aurora with Lumi](docs/Themes.md#try-aurora).
 - **[Arrange the dashboard](docs/Guide.md#arrange-tiles-on-this-mac).** Press `⌘L` or click **Layout**. Drag tiles and their edges, hide or restore charts, try presets and undo changes. Choose **Done** to keep the layout across themes.
 - **Inspect a chart.** Hover to read a sample in a fixed spot. Click a panel to compare that sample with the current, minimum, average and peak readings. Choose a range from 30 seconds to one hour.
 - **Check individual cores.** Hover over a meter above Power for one core’s load. Press `1` to compare CPU load with temperature and see clocks for each core. Press `2` for GPU activity and unified memory.

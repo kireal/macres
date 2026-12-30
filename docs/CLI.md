@@ -165,13 +165,29 @@ macres theme set studio
 macres theme status --json
 ```
 
-Use a key (`night`, `expanse`, `winamp`, `macos`, `studio`), a quoted display name (`"Winamp Classic"`) or a guide name (`Byte`, `Vega`, `Riff`, `Mica`, `Quill`). Matching ignores case. `list` uses the executable’s built-in catalog. It reads no preferences.
+Use a key (`night`, `expanse`, `winamp`, `macos`, `studio` or an installed local ID), a quoted display name (`"Winamp Classic"`) or a guide name (`Quill`). Matching ignores case. Built-in names have priority. Use the local ID when names overlap.
 
-`set` applies the theme in the running window and saves it for future launches. If MacRes is closed, the command saves the choice without opening a window. Tile arrangement, guide visibility, recording and sharing stay unchanged. `--dry-run` reports the proposed switch without applying it. For a temporary window, launch `macres --theme studio`.
+`set` applies the theme in the running window and saves it for future launches. If MacRes is closed, it saves the choice without opening a window. Tile arrangement, guide visibility, recording and sharing stay unchanged. `--dry-run` reports the proposed switch without applying it. For a temporary window, launch `macres --theme studio`.
 
-All three commands accept `--private` and `--json`. Status returns the live `theme`, its `guide`, the next launch’s `saved_theme` and whether MacRes is `running`. A temporary launch override can make the two theme fields differ. A dry run returns the proposed `theme`, `would_change` and `changed: false`. A repeated switch to the current saved theme makes no change.
+### Create and install local packs
 
-Exit 1 means invalid input. Exit 2 means the request was rejected, for example by an incompatible running version. Exit 3 means MacRes could not confirm the result. Check `macres theme status` before retrying. An unconfirmed live change never falls back to editing preferences.
+```sh
+macres theme new harbor --base studio
+macres theme validate harbor
+macres theme set harbor --dry-run
+macres theme set harbor
+macres theme status --json
+```
+
+- `new ID` copies a built-in [theme pack](../themes/) into `~/Library/Application Support/MacRes/Themes/ID`. The default base is `night`. Add `--out "/path/to/new folder"` to create a portable draft outside the library. Edit `theme.json` and any referenced PNGs, validate, then repeat `set ID` to reload the changes.
+- `validate ID` checks an installed theme. Use `validate ./folder` or `validate /path/to/file.json` to check a draft. A bare directory name can be interpreted as an installed ID. Use the `./` prefix to make the path explicit.
+- `install ./folder --dry-run` checks a proposed import. Repeat without `--dry-run` to copy the manifest and only the PNGs it references. A standalone JSON file is also accepted. `new` and `install` leave your selection alone and refuse to overwrite a directory.
+
+All theme commands accept `--private` and `--json`. `list` returns the presets and valid local packs in `themes`, any broken packs in `issues` and the supported `theme_schema`. `validate` returns `warnings` for low contrast. A local theme’s `revision` changes with the JSON or a referenced image.
+
+Status returns the live `theme`, its `guide`, the next launch’s `saved_theme` and whether MacRes is `running`. A launch override or a missing pack can make the two theme fields differ. With MacRes closed, `fallback: true` indicates an unavailable saved pack. With MacRes running, compare `status` and `validate` revisions to check for unapplied edits. A dry run returns the proposed `theme`, `would_change` and `changed: false`. Reapplying the same saved revision leaves the settings file untouched.
+
+Exit 1 indicates invalid input or a malformed pack. Exit 2 indicates a refused operation, such as an occupied destination or incompatible running version. Exit 3 means MacRes could not confirm the result. Check `macres theme status` before retrying. An unconfirmed live change never falls back to editing preferences.
 
 ## Configure the running app
 
@@ -189,7 +205,7 @@ macres settings configure --view this-mac --json
 | --- | --- |
 | `--interval-ms 500\|1000\|2000\|5000` | Set a single sampling interval for the local and remote resource graphs. |
 | `--view this-mac\|swarm` | Switch the live dashboard for this session. Pause stays in effect. Close any open dialog first. |
-| `--theme night\|expanse\|winamp\|macos\|studio` | Apply and save a [theme and companion](Themes.md). Keeps the current view and visibility of the guide. |
+| `--theme ID` | Apply and save a [theme and companion](Themes.md). Keeps the current view and visibility of the guide. |
 | `--monitor swarm\|always` | Monitor saved SSH hosts in Swarm only or continuously while the app runs. Opening Swarm or selecting `always` may trigger SSH approval. |
 | `--recording off\|load\|processes` | Stop new writes, record load only or also retain sampled leaders for seven days. Existing history remains. |
 | `--byte on\|off` | Show or hide the dashboard guide. New profiles start with it off. Close dialogs first. |
