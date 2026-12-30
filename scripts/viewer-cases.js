@@ -23,7 +23,7 @@
     const swarm = host(0, 15, "Swarm");
     swarm.tasks = [{name:"Top", cpu:13.4, ram:20000, host:1}];
     return {
-      interval:500, scope:"swarm", paused:false, coverage:[3,3,3,3,3],
+      theme:"night", interval:500, scope:"swarm", paused:false, coverage:[3,3,3,3,3],
       gap_ms:7500, tab:"swarm", hosts:[host(0, 10, "This Mac"), ...peers], swarm, process_hosts:3
     };
   }
@@ -38,6 +38,7 @@
   }
 
   check(innerWidth === window.expectedWidth, "unexpected viewport");
+  check(document.documentElement.dataset.theme==="macos", "macOS before the first snapshot");
   show(data(host(7, 21, "Zeta"), host(9, 39, "alpha")));
   const ranked=find("#ranking button");
   const peer=find('#rows button[data-host="1"]');
@@ -436,8 +437,8 @@
   check(!meter([1,2],a.plot.points).bitmap && !meter([1],a.plot.points,[],100).bitmap,
     "overlaid series and cross-host Replay retain curves");
   show({...themed,theme:"unrecognized"});
-  check(document.documentElement.dataset.theme==="night", "unknown themes fall back to Night Pixel");
-  checkGuide(guides.find(([theme])=>theme==="night"));
+  check(document.documentElement.dataset.theme==="macos", "unknown themes fall back to macOS");
+  checkGuide(guides.find(([theme])=>theme==="macos"));
   click('[data-scope="swarm"]');
   click("#replayToggle");
   inspector.clear();

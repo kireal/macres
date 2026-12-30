@@ -299,6 +299,7 @@ fn settings_repaints_the_open_guide_and_the_agent_board_uses_its_texture() {
 #[test]
 fn guide_stays_in_sync_across_instruments_and_swarm_tabs() {
     let (ctx, mut app) = launch_fixture(true, "byte");
+    app.swarm_tiles.show_processes();
     app.private = true;
     populate(&mut app, 12);
     let size = vec2(1760., 930.);

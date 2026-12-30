@@ -461,7 +461,7 @@ fn swarm_layout_drag_resize_and_context_menu_target_the_process_card() {
 
 #[test]
 fn swarm_and_local_edits_keep_separate_drafts_and_shortcuts() {
-    let (ctx, mut app) = fixture();
+    let (ctx, mut app) = crate::ui::tests::launch_fixture(true, "");
     let size = vec2(960., 630.);
     app.edit_layout();
     render(&ctx, &mut app, size, vec![key(Key::Delete)]);
@@ -476,11 +476,12 @@ fn swarm_and_local_edits_keep_separate_drafts_and_shortcuts() {
     assert!(app.swarm_dashboard() && app.swarm_editor.is_some());
     let current = |app: &App| app.swarm_editor.as_ref().unwrap().layout();
     click_label(&ctx, &mut app, size, "Presets");
-    click_label(&ctx, &mut app, size, "Charts only");
-    assert!(!current(&app).processes());
-    click_label(&ctx, &mut app, size, "Undo");
+    click_label(&ctx, &mut app, size, "All tiles");
     assert!(current(&app).processes());
+    click_label(&ctx, &mut app, size, "Undo");
+    assert!(!current(&app).processes());
     click_label(&ctx, &mut app, size, "Redo");
+    assert!(current(&app).processes());
     render(&ctx, &mut app, size, vec![key(Key::Minus)]);
     assert_eq!(current(&app)[0].size, Size::Small);
     app.set_dashboard(false);
@@ -493,7 +494,7 @@ fn swarm_and_local_edits_keep_separate_drafts_and_shortcuts() {
         size,
         vec![shortcut(Key::Enter, Modifiers::COMMAND)],
     );
-    assert!(!app.swarm_tiles.processes() && app.swarm_editor.is_none());
+    assert!(app.swarm_tiles.processes() && app.swarm_editor.is_none());
     assert_eq!(app.swarm_tiles[0].size, Size::Small);
     assert_eq!(app.tiles, Tiles::default());
     app.dialog = Some(Dialog::Settings);

@@ -471,7 +471,7 @@ mod tests {
         let saved =
             "tiles=-gpu:S,cpu:L,disk:M,network:L,power:M,memory:S\nbyte=false\nhistory_s=900\n";
         let prefs = Preferences::parse(&format!("theme=terminal\n{saved}"));
-        assert_eq!(prefs.theme, Skin::Night.into());
+        assert_eq!(prefs.theme, Skin::MacOS.into());
         assert_eq!(prefs, Preferences::parse(saved));
         assert_eq!(prefs.history, 900);
         assert!(!prefs.byte);
@@ -482,7 +482,7 @@ mod tests {
     #[test]
     fn theme_round_trips_and_only_an_explicit_change_wins_the_merge() {
         let legacy = Preferences::parse("interval_ms=5000\nbyte=false\n");
-        assert_eq!(legacy.theme, Skin::Night.into());
+        assert_eq!(legacy.theme, Skin::MacOS.into());
         for theme in Skin::ALL {
             let mut disk = legacy.clone();
             disk.apply_settings(&crate::control::settings::Request {
@@ -524,6 +524,19 @@ mod tests {
             Preferences::parse("tiles=cpu:S,cpu:L\ninterval_ms=500").tiles,
             initial.tiles
         );
+    }
+
+    #[test]
+    fn fresh_defaults_leave_saved_theme_and_visible_processes_alone() {
+        let fresh = Preferences::parse("");
+        assert_eq!(fresh.theme, Skin::MacOS.into());
+        assert!(!fresh.swarm_tiles.processes());
+        let saved = Preferences::parse(
+            "theme=night\nswarm_tiles=cpu:M,memory:M,disk:M,network:M,processes:M",
+        );
+        assert_eq!(saved.theme, Skin::Night.into());
+        assert!(saved.swarm_tiles.processes());
+        assert_eq!(Preferences::parse(&saved.encode()), saved);
     }
 
     #[test]

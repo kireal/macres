@@ -187,7 +187,7 @@ impl App {
             Ok(design) => (design, None),
             Err(_) => (
                 Skin::default().design(),
-                Some("Saved theme unavailable. Using Night Pixel."),
+                Some("Saved theme unavailable. Using macOS."),
             ),
         };
         prefs.theme = theme.key;

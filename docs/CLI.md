@@ -179,7 +179,7 @@ macres theme set harbor
 macres theme status --json
 ```
 
-- `new ID` copies a built-in [theme pack](../themes/) into `~/Library/Application Support/MacRes/Themes/ID`. The default base is `night`. Add `--out "/path/to/new folder"` to create a portable draft outside the library. Edit `theme.json` and any referenced PNGs, validate, then repeat `set ID` to reload the changes.
+- `new ID` copies a built-in [theme pack](../themes/) into `~/Library/Application Support/MacRes/Themes/ID`. The default base is `macos`. Add `--out "/path/to/new folder"` to create a portable draft outside the library. Edit `theme.json` and any referenced PNGs, validate, then repeat `set ID` to reload the changes.
 - `validate ID` checks an installed theme. Use `validate ./folder` or `validate /path/to/file.json` to check a draft. A bare directory name can be interpreted as an installed ID. Use the `./` prefix to make the path explicit.
 - `install ./folder --dry-run` checks a proposed import. Repeat without `--dry-run` to copy the manifest and only the PNGs it references. A standalone JSON file is also accepted. `new` and `install` leave your selection alone and refuse to overwrite a directory.
 

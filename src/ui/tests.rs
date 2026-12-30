@@ -45,8 +45,14 @@ pub(super) fn advisor_fixture() -> (egui::Context, App) {
     (ctx, app)
 }
 
+// Keep the pixel font, Byte's copy and the full five-tile layout stable
+// for geometry and interaction tests. launch_fixture uses real defaults.
 fn fixture_with_still(still: bool) -> (egui::Context, App) {
-    launch_fixture(still, "")
+    let (ctx, mut app) = launch_fixture(still, "");
+    app.theme = Skin::Night.design();
+    app.theme.install(&ctx);
+    app.swarm_tiles.show_processes();
+    (ctx, app)
 }
 
 pub(super) fn launch_fixture(still: bool, view: &str) -> (egui::Context, App) {
@@ -822,7 +828,7 @@ fn privacy_mask_preserves_gpu_and_power_totals() {
 #[test]
 #[ignore = "Run optimized with --ignored --nocapture to measure CPU-side UI work"]
 fn measure_dashboard_frames() {
-    let (ctx, mut app) = fixture();
+    let (ctx, mut app) = launch_fixture(true, "");
     populate(&mut app, 7204);
     for (w, h) in [(1760., 930.), (3840., 2160.)] {
         let physical = vec2(w, h);

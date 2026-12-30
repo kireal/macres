@@ -22,7 +22,7 @@ const inspector = (() => {
   }
   function appearance(id, revision="", local) {
     const root=document.documentElement;
-    const theme=Object.hasOwn(presets,id)?id:"night";
+    const theme=Object.hasOwn(presets,id)?id:"macos";
     if (root.dataset.theme===theme && (root.dataset.revision||"")===revision) return;
     const base=presets[theme];
     // Only public, bundled artwork has a route. An authenticated snapshot
@@ -54,7 +54,7 @@ const inspector = (() => {
     $("prompts").firstElementChild.textContent=guide.recap;
     document.querySelector('meta[name="theme-color"]').content=getComputedStyle(root).getPropertyValue("--header").trim();
   }
-  appearance("night");
+  appearance();
   const spec = {
     cpu: ["CPU", [1], "%", "M5 5h14v14H5z M9 9h6v6H9z M8 2v3m4-3v3m4-3v3M8 19v3m4-3v3m4-3v3M2 8h3m-3 4h3m-3 4h3m14-8h3m-3 4h3m-3 4h3"],
     memory: ["Memory", [2], "%", "M2 5h20v12H2z M6 9v4m4-4v4m4-4v4m4-4v4M5 17v3m5-3v3m4-3v3m5-3v3"],
@@ -635,7 +635,7 @@ const inspector = (() => {
     clearCursor();
     if (!data) return;
     data=priorStamp=lastLines=undefined;
-    appearance("night");
+    appearance();
     models=[];
     page.hidden=true;
     cards.replaceChildren();

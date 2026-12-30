@@ -130,7 +130,7 @@ impl Tiles {
         Self::Swarm(Self::SWARM.map(|kind| Tile {
             kind,
             size: Size::Medium,
-            visible: true,
+            visible: kind != Kind::Processes,
         }))
     }
 

@@ -1,6 +1,6 @@
 # Themes and companions
 
-In **MacRes 0.6.2** or later, press `⌘,` or `F1` to open [Settings](themes/studio-settings.webp). Choose a portrait under **Theme**. MacRes saves the choice and changes the dashboard, detail panels, charts and companion immediately, even while paused. **Night Pixel** is the default.
+In **MacRes 0.6.2** or later, press `⌘,` or `F1` to open [Settings](themes/studio-settings.webp). Choose a portrait under **Theme**. MacRes saves the choice and changes the dashboard, detail panels, charts and companion immediately, even while paused. **macOS** is the default. Existing theme choices stay in place.
 
 You can also [choose a theme from the CLI](CLI.md#choose-a-theme) or [install the local theme skill](#install-the-local-theme-skill). The skill works with the app open or closed. [Make your own theme](#extend-the-collection) with a JSON file and optional PNGs. You can change the running app without rebuilding it.
 
@@ -18,7 +18,7 @@ Start with [Studio and Winamp Classic](themes/index.html#studio/dashboard/winamp
 | [Night Pixel · Byte](themes/night.webp) | [Expanse · Vega](themes/expanse.webp) |
 | --- | --- |
 | [![Byte at a desk under a pixel skyline, beside six dark charts](themes/night.webp)](themes/night.webp) | [![Vega on an orbital bridge, cyan instruments and orange GPU trace](themes/expanse.webp)](themes/expanse.webp) |
-| The original skyline, pixel lettering and mint meters keep the familiar default. Byte points out the busy app and how long it led. | A ship crosses the horizon above angular panels. Vega gives short flight briefings with the measured threshold and duration. |
+| Night Pixel keeps the original skyline, pixel lettering and mint meters. Byte points out the busy app and how long it led. | A ship crosses the horizon above angular panels. Vega gives short flight briefings with the measured threshold and duration. |
 | **[Winamp Classic · Riff](themes/winamp.webp)** | **[macOS · Mica](themes/macos.webp)** |
 | [![Riff at the turntables beside six segmented LED history charts](themes/winamp.webp)](themes/winamp.webp) | [![Mica by a sunny window, with rounded white panels and blue controls](themes/macos.webp)](themes/macos.webp) |
 | Inset displays, silver controls and six equalizer-style charts recall a classic player. Riff calls out who topped the chart. | A light workspace with continuous meters and a coastal sunrise. Mica, a cat at a sunny desk, describes busy stretches in everyday language. |
@@ -103,7 +103,7 @@ target/debug/macres --theme night --view cpu
 target/debug/macres --theme studio
 ```
 
-The launch flag alone leaves your saved theme intact. A snapshot starts with Night Pixel unless you pass a theme. For a running app, [settings commands](CLI.md#configure-the-running-app) can preview or save a selection. Use `--advisor on` to start analysis and `--byte on|off` to control panel visibility.
+The launch flag alone leaves your saved theme intact. A snapshot starts with macOS unless you pass a theme. For a running app, [settings commands](CLI.md#configure-the-running-app) can preview or save a selection. Use `--advisor on` to start analysis and `--byte on|off` to control panel visibility.
 
 ## Extend the collection
 
@@ -136,4 +136,4 @@ A base determines fonts, control shapes and layout. The pack sets the palette, g
 
 Send only `theme.json` and the PNGs it references. For a separate working folder, use `macres theme new harbor --base studio --out "$HOME/Desktop/Harbor"`. Give your design a unique `id`. The recipient can validate the folder or JSON file, preview the import with `macres theme install "/path/to/Harbor" --dry-run` and repeat without `--dry-run` to install. Importing leaves the current theme selected and never overwrites a folder.
 
-If a saved pack is missing at launch, MacRes displays Night Pixel and preserves the ID. Restore the files and reapply the theme or choose a built-in. The [CLI reference](CLI.md#choose-a-theme) explains the status fields.
+If a saved pack is missing at launch, MacRes displays macOS and preserves the ID. Restore the files and reapply the theme or choose a built-in. The [CLI reference](CLI.md#choose-a-theme) explains the status fields.

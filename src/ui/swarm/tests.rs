@@ -523,6 +523,29 @@ fn scope_click(ctx: &Context, app: &mut App, size: Vec2, caption: &str) {
 }
 
 #[test]
+fn fresh_swarm_shows_four_charts_until_processes_are_added() {
+    let (ctx, mut app) = crate::ui::tests::launch_fixture(true, "swarm-overview");
+    let size = vec2(960., 630.);
+    let frame = render(&ctx, &mut app, size, vec![]);
+    assert_eq!(app.theme.key, crate::ui::Skin::MacOS.into());
+    assert!(app.swarm_dashboard() && !app.swarm_tiles.processes());
+    assert!(!app.swarm.board.ranking_enabled);
+    for chart in ["CPU", "MEMORY", "DISK I/O", "NETWORK"] {
+        assert!(labels(&frame).any(|(label, _)| label == chart));
+    }
+    click_label(&ctx, &mut app, size, "Layout");
+    render(&ctx, &mut app, size, vec![]);
+    // The host list also has a Processes tab. Click the Add back control.
+    let add = ctx
+        .read_response(ViewportId::ROOT.root_ui_id().with("Processes"))
+        .unwrap();
+    click_at(&ctx, &mut app, size, add.rect.center());
+    click_label(&ctx, &mut app, size, "Done");
+    render(&ctx, &mut app, size, vec![]);
+    assert!(app.swarm_tiles.processes() && app.swarm.board.ranking_enabled);
+}
+
+#[test]
 fn hiding_processes_expands_charts_without_leaving_swarm_or_polling_for_ranks() {
     let (ctx, mut app) = fixture();
     let size = vec2(1370., 840.);
