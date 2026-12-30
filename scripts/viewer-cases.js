@@ -267,6 +267,11 @@
   check(find("#guide").textContent==="LUMI" && localImage.includes("blob:") &&
     getComputedStyle(find("header strong"),"::before").backgroundImage===localImage &&
     getComputedStyle(scene).backgroundSize==="cover","static local portrait and header mark");
+  const banner=find("header .spacer");
+  check(getComputedStyle(banner).backgroundImage.includes("blob:")===(innerWidth>650) &&
+    banner.getBoundingClientRect().left>=find("#status").getBoundingClientRect().right &&
+    banner.getBoundingClientRect().right<=find("header small").getBoundingClientRect().left,
+    "custom header art stays clear of status and controls");
   check(find("#topic").textContent==="Arctic lookout" && find('[data-answer="recap"]').textContent==="Briefing",
     "local role with inherited voice");
   const bars=MacResCharts.prepare(chart, a.plot, a.plot.points, 60, 7500);
@@ -277,11 +282,30 @@
   show({...themed,theme:"night",theme_revision:"two",appearance:{...custom,graphs:"curve",colors:{accent:"#ffcc80"}}});
   const curves=MacResCharts.prepare(chart, a.plot, a.plot.points, 60, 7500);
   check(!curves.bitmap && chart.paint.colors[0]==="#ffcc80","live local edits invalidate chart caches");
+  // A valid custom guide can use eight wide characters and an unbroken
+  // 24-character role. Both the role and the Live control must stay visible.
+  const wide={...custom,guide:{...custom.guide,name:"W".repeat(8),role:"W".repeat(24)}};
+  show({...themed,theme:"night",theme_revision:"wide",appearance:wide});
+  const bubble=find(".bubble");
+  check(bubble.scrollWidth<=bubble.clientWidth+1,"long custom role fits the guide card");
+  canvas.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowLeft"}));
+  check(!find("#resume").hidden && find("#resume").getBoundingClientRect().right<=
+    bubble.getBoundingClientRect().right,"Live fits beside a long custom guide");
+  click("#resume");
   inspector.clear();
   check(!document.documentElement.dataset.revision && !getComputedStyle(scene).backgroundImage.includes("blob:"),
     "privacy clears the local art and revision");
   show({...themed,theme:"night",scope:"local"});
   checkGuide(guides[4]);
+  // Scroll before opening a lower card. Its expanded heading moves to
+  // the top of the grid, just below the sticky toolbar.
+  find("main").scrollTop=100;
+  click(".network .heading");
+  check(find(".network .heading").getBoundingClientRect().top>=find(".tools").getBoundingClientRect().bottom,
+    "expanded Back control stays below the toolbar");
+  window.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape"}));
+  check(document.activeElement===find(".network .heading") && find("#cards").children.length===6,
+    "Escape restores focus to the original chart");
   // Change appearance while a detail, a remote host or Replay is already open.
   // Each path must update both the portrait and labels without losing its place.
   click(".cpu .heading");

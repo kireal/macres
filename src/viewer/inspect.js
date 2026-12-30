@@ -42,7 +42,7 @@ const inspector = (() => {
         /^#[0-9a-f]{6}$/i.test(color)?color:base.colors[role]);
     }
     const stock=name=>'url("/'+name+'")';
-    const sky=base.header?stock(base.header):theme==="winamp"?"linear-gradient(to bottom,#424259,var(--header))":"none";
+    const sky=base.header?stock(base.header):"none";
     root.style.setProperty("--sky",preview(local?.header,sky));
     root.style.setProperty("--portrait",preview(local?.portrait,stock(source.guide.portrait)));
     root.style.setProperty("--mark",preview(local?.mark,"var(--portrait)"));
@@ -133,9 +133,15 @@ const inspector = (() => {
       heading.querySelector("b").textContent = title;
       icon(heading.querySelector("span"),path);
       heading.onclick = () => {
+        if (!heading.isConnected || !data) return;
         detail = detail ? undefined : key;
         clearCursor(); build(); render();
-        cards.querySelector("." + key + " .heading")?.focus({preventScroll:true});
+        const target = cards.querySelector("." + key);
+        target.querySelector(".heading").focus({preventScroll:true});
+        // A lower row becomes the first row in detail. Keep its Back
+        // control clear of the sticky toolbar and show the card on return.
+        if (detail) page.parentElement.scrollTop=0;
+        else target.scrollIntoView({block:"nearest"});
       };
       const canvas = node.querySelector("canvas");
       canvas.setAttribute("aria-label",title + " history. Use left and right arrows to inspect, Escape to resume.");
