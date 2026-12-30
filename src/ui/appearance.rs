@@ -196,12 +196,32 @@ fn fade(p: &Painter, texture: TextureId, area: Rect, uv: Rect, feather: f32) {
 
 pub(super) const PICKER_HEIGHT: f32 = 148.;
 
+// A card must never pin a pack's full banner, mark or animation, or be
+// installed in place of the complete design when the user selects it.
+struct Card {
+    name: String,
+    guide: Arc<super::byte::Guide>,
+    portrait: Option<pack::Artwork>,
+    swatches: [Color32; 4],
+}
+
+impl Card {
+    fn new(theme: &Design) -> Self {
+        Self {
+            name: theme.name.clone(),
+            guide: theme.guide.clone(),
+            portrait: theme.portrait.as_ref().map(pack::Artwork::thumbnail),
+            swatches: [theme.panel, theme.accent, theme.secondary, theme.memory],
+        }
+    }
+}
+
 // Keep the five originals in their familiar positions. Limit memory and
 // texture uploads to one visible page of local designs, even for large libraries.
 pub(super) struct Picker {
     local: Vec<Key>,
     page: usize,
-    cards: Vec<(Key, Result<Arc<Design>, String>)>,
+    cards: Vec<(Key, Result<Card, String>)>,
     error: Option<&'static str>,
 }
 
@@ -239,14 +259,14 @@ impl Picker {
         self.cards.clear();
         if page == 0 {
             self.cards
-                .extend(Skin::ALL.map(|s| (s.into(), Ok(s.design()))));
+                .extend(Skin::ALL.map(|s| (s.into(), Ok(Card::new(&s.design())))));
         } else {
             self.cards.extend(
                 self.local
                     .iter()
                     .skip((page - 1) * Self::COUNT)
                     .take(Self::COUNT)
-                    .map(|&key| (key, key.load())),
+                    .map(|&key| (key, key.load().map(|d| Card::new(&d)))),
             );
         }
     }
@@ -357,19 +377,19 @@ impl Picker {
             if res.clicked() {
                 // A local file can change between preview and selection. Reload
                 // just this card, including retries after an invalid edit.
+                let loaded = key.load();
                 if matches!(*key, Key::Local(_)) {
-                    *entry = key.load().map(|design| {
-                        if current.same(&design) {
-                            current.clone()
-                        } else {
-                            design
-                        }
-                    });
+                    *entry = loaded.as_ref().map(|d| Card::new(d)).map_err(Clone::clone);
                 }
                 next = Some(
-                    entry
-                        .as_ref()
-                        .cloned()
+                    loaded
+                        .map(|design| {
+                            if current.same(&design) {
+                                current.clone()
+                            } else {
+                                design
+                            }
+                        })
                         .map_err(|_| "Check the theme file and click again."),
                 );
             }
@@ -434,7 +454,7 @@ impl Picker {
                 StrokeKind::Inside,
             );
             let preview = tile.shrink(4.).with_max_y(tile.bottom() - 46.);
-            guides.preview(p, preview, id);
+            guides.preview(p, preview, guide.skin, id.portrait.as_ref());
             let y = tile.bottom() - 33.;
             let fg = if selected { pal.accent } else { pal.bright };
             let name = rect(
@@ -467,11 +487,7 @@ impl Picker {
                 pal.muted,
                 false,
             );
-            let swatch = id;
-            for (j, c) in [swatch.panel, swatch.accent, swatch.secondary, swatch.memory]
-                .into_iter()
-                .enumerate()
-            {
+            for (j, c) in id.swatches.into_iter().enumerate() {
                 let at = pos2(tile.right() - 47. + j as f32 * 11., y + 18.);
                 p.circle(at, 4., c, Stroke::new(0.6, pal.edge));
             }

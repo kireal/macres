@@ -210,6 +210,18 @@ fn reject_misspelled_fields_unsafe_art_and_mismatched_resources_before_inheritan
 }
 
 #[test]
+fn picker_thumbnail_keeps_one_pose_and_bounds_large_portraits() {
+    let poses = preset(Skin::MacOS).design.portrait.as_ref().unwrap();
+    let tile = poses.thumbnail();
+    assert_eq!(tile.frames, 1);
+    assert_eq!(tile.resolution(), [480, 168]);
+    assert_eq!(tile.pixels(), &poses.pixels()[..480 * 168 * 4]);
+    let wide = preset(Skin::MacOS).design.banner.as_ref().unwrap();
+    assert_eq!(wide.thumbnail().resolution(), [512, 43]);
+    assert_eq!(poses.resolution(), [480, 840]);
+}
+
+#[test]
 fn artwork_validates_frames_crops_without_stretch_and_invalidates_on_image_only_edits() {
     let png = preset(Skin::Night).file("byte.png").unwrap();
     let poses = Artwork::decode(png, 5).unwrap();

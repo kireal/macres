@@ -222,7 +222,9 @@ impl Meter {
 struct Observation {
     at: Instant,
     baseline: bool,
-    values: [Option<f64>; 9],
+    // Missing counters use NaN in storage only. value() filters them before
+    // any arithmetic, preserving the distinction between gaps and zero.
+    values: [f64; Topic::ALL.len()],
     actors: [Option<Actor>; 7],
     cpu_c: Option<f32>,
     gpu_c: Option<f32>,
@@ -304,7 +306,7 @@ impl Observation {
         Self {
             at,
             baseline: !ready,
-            values,
+            values: values.map(|v| v.unwrap_or(f64::NAN)),
             actors,
             cpu_c: s.power.cpu_temp_c.filter(|v| v.is_finite()),
             gpu_c: gpu.and_then(|g| g.temp_c).filter(|v| v.is_finite()),
@@ -314,7 +316,8 @@ impl Observation {
     }
 
     fn value(&self, topic: Topic) -> Option<f64> {
-        self.values[topic as usize].filter(|v| v.is_finite() && *v >= 0.)
+        let value = self.values[topic as usize];
+        (value.is_finite() && value >= 0.).then_some(value)
     }
 
     fn shared_name(&self, name: &str) -> Option<Arc<str>> {
@@ -383,25 +386,24 @@ pub struct Journal {
 }
 
 impl Journal {
-    fn trim(&mut self) {
-        if let Some(end) = self.records.back().map(|r| r.at) {
-            // Keep a boundary timestamp just outside the hour so the
-            // first partial interval can be clipped to the requested span.
-            while self.records.len() > MAX_RECORDS
-                || self
-                    .records
-                    .get(1)
-                    .is_some_and(|r| end.saturating_duration_since(r.at) >= HOUR)
-            {
-                self.records.pop_front();
-            }
+    fn push_record(&mut self, record: Observation) {
+        let end = record.at;
+        self.records.push_back(record);
+        // Keep a boundary timestamp just outside the hour so the
+        // first partial interval can be clipped to the requested span.
+        while self.records.len() > MAX_RECORDS
+            || self
+                .records
+                .get(1)
+                .is_some_and(|r| end.saturating_duration_since(r.at) >= HOUR)
+        {
+            self.records.pop_front();
         }
     }
 
     pub fn push(&mut self, at: Instant, s: &Sample, ready: bool) {
         let observation = Observation::capture(at, s, ready, self.records.back());
-        self.records.push_back(observation);
-        self.trim();
+        self.push_record(observation);
     }
 
     pub fn append(&mut self, mut other: Self, private: bool) {
@@ -420,8 +422,15 @@ impl Journal {
                 }
             }
         }
-        self.records.append(&mut other.records);
-        self.trim();
+        // The sampler can have another hour queued while the UI is hidden.
+        // Drain expired entries as we go instead of growing to hold two hours.
+        if self.records.is_empty() {
+            self.records = other.records;
+        } else {
+            for record in other.records {
+                self.push_record(record);
+            }
+        }
     }
 
     pub fn latest(&self) -> Option<Instant> {

@@ -10,31 +10,36 @@ pub(crate) mod jobs;
 mod leases;
 mod options;
 mod output;
+mod report;
 pub(crate) use analysis::Profile;
 use options::{Action, Options, USAGE};
 use output::human;
 
 fn rows(db: &Connection, sql: &str, args: impl rusqlite::Params) -> rusqlite::Result<Vec<Value>> {
-    let mut statement = db.prepare(sql)?;
+    values(&mut db.prepare(sql)?, args)?.collect()
+}
+
+fn values(
+    statement: &mut rusqlite::Statement<'_>,
+    args: impl rusqlite::Params,
+) -> rusqlite::Result<impl Iterator<Item = rusqlite::Result<Value>>> {
     let names = statement
         .column_names()
         .map(|n| n.to_string())
         .collect::<Vec<_>>();
-    statement
-        .query_map(args, |r| {
-            let mut map = serde_json::Map::new();
-            for (i, key) in names.iter().enumerate() {
-                let v = match r.get_ref(i)? {
-                    ValueRef::Integer(v) => json!(v),
-                    ValueRef::Real(v) => json!(v),
-                    ValueRef::Text(v) => json!(String::from_utf8_lossy(v)),
-                    _ => Value::Null,
-                };
-                map.insert(key.clone(), v);
-            }
-            Ok(Value::Object(map))
-        })?
-        .collect()
+    statement.query_map(args, move |r| {
+        let mut map = serde_json::Map::new();
+        for (i, key) in names.iter().enumerate() {
+            let v = match r.get_ref(i)? {
+                ValueRef::Integer(v) => json!(v),
+                ValueRef::Real(v) => json!(v),
+                ValueRef::Text(v) => json!(String::from_utf8_lossy(v)),
+                _ => Value::Null,
+            };
+            map.insert(key.clone(), v);
+        }
+        Ok(Value::Object(map))
+    })
 }
 
 fn active(path: &Path) -> bool {
@@ -70,6 +75,16 @@ const TOP: &str = "SELECT name,sum(appearances) AS appearances,max(last_ms) AS l
 const RUNS: &str = "SELECT id AS run,started_ms,heartbeat_ms,ended_ms,version,dropped
     FROM runs WHERE heartbeat_ms>=? AND started_ms<=? ORDER BY started_ms DESC";
 
+const QUERY_ERROR: &str = "Cannot query history. Check that the database is readable and retry.";
+
+fn host_entry(current: &Value, id: i64, name: &str, nested: bool, private: bool) -> Value {
+    let mut entry = json!({"id":id,"name":if private{format!("Host {id}")}else{name.into()},"platform":current["platform"],"nested":nested});
+    if !private {
+        entry["processor"] = current["model"].clone();
+    }
+    entry
+}
+
 fn query(db: &Connection, opt: &Options, now: i64, writer: bool) -> Result<Value, &'static str> {
     let book = if opt.action == Action::Place
         && let Some(file) = db.path().filter(|s| !s.is_empty())
@@ -88,8 +103,7 @@ fn query(db: &Connection, opt: &Options, now: i64, writer: bool) -> Result<Value
     } else {
         None
     };
-    snapshot(db, opt, now, writer, book.as_ref(), saved.as_ref(), None)
-        .map_err(|_| "Cannot query history. Check that the database is readable and retry.")
+    snapshot(db, opt, now, writer, book.as_ref(), saved.as_ref(), None).map_err(|_| QUERY_ERROR)
 }
 
 fn snapshot(
@@ -151,8 +165,6 @@ fn snapshot(
         {
             continue;
         }
-        let mut entry = json!({"id":id,"name":if opt.private{format!("Host {id}")}else{name.into()},"platform":current["platform"]});
-        entry["nested"] = json!(nested);
         if opt.action == Action::Place && nested && opt.host.is_none() {
             continue;
         }
@@ -164,9 +176,7 @@ fn snapshot(
                 continue;
             }
         }
-        if !opt.private {
-            entry["processor"] = current["model"].take();
-        }
+        let mut entry = host_entry(&current, id, name, nested, opt.private);
         if matches!(opt.action, Action::Now | Action::Load | Action::Place) {
             let age = now.saturating_sub(current["at_ms"].as_i64().unwrap_or_default());
             let limit = 6_000 + current["period_ms"].as_i64().unwrap_or(5000) * 2;
@@ -227,16 +237,11 @@ fn snapshot(
             }
             entry["processes"] = Value::Array(top);
         } else if opt.action != Action::Now {
-            let width = if opt.action == Action::Report {
-                opt.width
-            } else {
-                0
-            };
             let select = |guests: bool| {
                 rows(
                     db,
                     include_str!("load.sql"),
-                    params![id, from, now, width, guests],
+                    params![id, from, now, 0, guests],
                 )
             };
             // A machine's older nested sessions cannot supply the recent
@@ -255,9 +260,9 @@ fn snapshot(
             };
             if opt.action != Action::Place && load.iter().any(|r| r["all_nested"] == 0) {
                 if load.iter().any(|r| r["any_nested"] == 1) {
-                    aggregate.add(&select(false)?, width > 0);
+                    aggregate.add(&select(false)?);
                 } else {
-                    aggregate.add(&load, width > 0);
+                    aggregate.add(&load);
                 }
             }
             for row in &mut load {
@@ -266,35 +271,28 @@ fn snapshot(
                     stats.remove("any_nested");
                 }
             }
-            if opt.action == Action::Report {
-                if load.is_empty() {
+            if load.is_empty() && entry["latest"]["fresh"] != true {
+                continue;
+            }
+            entry["load"] = load.pop().unwrap_or_default();
+            if opt.action == Action::Place {
+                let held = if let Some(book) = book.filter(|b| !b.list().is_empty()) {
+                    book.holds(&jobs::key(db, id)?)
+                } else {
+                    leases::Holds::default()
+                };
+                if held.total != [0.; 3] {
+                    let amounts =
+                        |v: [f64; 3]| json!({"cores":v[0],"ram_gib":v[1],"disk_gib":v[2]});
+                    entry["reserved"] = amounts(held.total);
+                    entry["reserved"]["pending"] = amounts(held.pending);
+                }
+                let Some(free) = placement(&entry, opt, &held) else {
                     continue;
-                }
-                entry["buckets"] = Value::Array(load);
-            } else {
-                if load.is_empty() && entry["latest"]["fresh"] != true {
-                    continue;
-                }
-                entry["load"] = load.pop().unwrap_or_default();
-                if opt.action == Action::Place {
-                    let held = if let Some(book) = book.filter(|b| !b.list().is_empty()) {
-                        book.holds(&jobs::key(db, id)?)
-                    } else {
-                        leases::Holds::default()
-                    };
-                    if held.total != [0.; 3] {
-                        let amounts =
-                            |v: [f64; 3]| json!({"cores":v[0],"ram_gib":v[1],"disk_gib":v[2]});
-                        entry["reserved"] = amounts(held.total);
-                        entry["reserved"]["pending"] = amounts(held.pending);
-                    }
-                    let Some(free) = placement(&entry, opt, &held) else {
-                        continue;
-                    };
-                    entry["spare_cores"] = json!(free.cores);
-                    entry["available_ram_gib"] = json!(free.ram);
-                    entry["free_disk_gib"] = json!(free.disk);
-                }
+                };
+                entry["spare_cores"] = json!(free.cores);
+                entry["available_ram_gib"] = json!(free.ram);
+                entry["free_disk_gib"] = json!(free.disk);
             }
         }
         hosts.push(entry);
@@ -308,11 +306,8 @@ fn snapshot(
         });
         out["requirements"] = opt.requirements();
     }
-    if opt.action == Action::Report {
-        out["bucket_seconds"] = json!(opt.width / 1000);
-    }
-    if matches!(opt.action, Action::Report | Action::Load) {
-        aggregate.finish(&mut out, opt.action == Action::Report);
+    if opt.action == Action::Load {
+        out["swarm"] = aggregate.total();
     }
     if matches!(opt.action, Action::Now | Action::Load) {
         out["swarm_latest"] = summary::now(&hosts);
@@ -430,6 +425,10 @@ pub(super) fn result(args: &[String], path: Option<&Path>, now: i64) -> (i32, St
             );
         }
     };
+    if opt.action == Action::Report {
+        return report::render(&db, &opt, now, active(path))
+            .unwrap_or_else(|_| error(3, QUERY_ERROR));
+    }
     let data = match query(&db, &opt, now, active(path)) {
         Ok(data) => data,
         Err(message) => return error(3, message),

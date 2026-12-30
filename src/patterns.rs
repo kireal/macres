@@ -60,15 +60,23 @@ struct Bin {
     index: u32,
     seconds: f32,
     cpu: f32,
-    cpu_busy: f32,
     peak: f32,
     bursts: u32,
     memory: f64,
-    gpu: f32,
-    gpu_busy: f32,
     gpu_seconds: f32,
     write_seconds: f32,
     net_seconds: f32,
+}
+
+// Most processes have no busy CPU, GPU or traffic in a given 30 seconds.
+// Keep their measured durations in Bin, including valid zero readings, but
+// allocate these totals only for intervals that contribute to them.
+#[derive(Default)]
+struct Activity {
+    index: u32,
+    cpu_busy: f32,
+    gpu: f32,
+    gpu_busy: f32,
     writes: f64,
     network: f64,
 }
@@ -78,31 +86,52 @@ impl Bin {
         f64::from(self.index) * SLOT
     }
 
-    fn add(&mut self, p: &ProcessSample, gpu: Option<f32>, duration: f64, burst: bool) {
+    fn add(
+        &mut self,
+        p: &ProcessSample,
+        gpu: Option<f32>,
+        duration: f64,
+        burst: bool,
+        activity: &mut VecDeque<Activity>,
+    ) {
         let dt = duration as f32;
         self.seconds += dt;
         self.memory += p.memory as f64 * duration;
         self.cpu += p.cpu_pct * dt;
-        if p.cpu_pct > CPU_FLOOR {
-            self.cpu_busy += dt;
-        }
         self.peak = self.peak.max(p.cpu_pct);
         self.bursts += u32::from(burst);
-        if let Some(usage) = gpu {
+        if gpu.is_some() {
             self.gpu_seconds += dt;
-            self.gpu += usage * dt;
-            if usage >= GPU_FLOOR {
-                self.gpu_busy += dt;
-            }
         }
         if p.disk_specific {
             self.write_seconds += dt;
-            self.writes += p.write_bps as f64 * duration;
         }
-        if let Some(bps) = p.network_bps {
+        if p.network_bps.is_some() {
             self.net_seconds += dt;
-            self.network += bps as f64 * duration;
         }
+
+        let writes = if p.disk_specific { p.write_bps } else { 0 };
+        let network = p.network_bps.unwrap_or_default();
+        let gpu = gpu.unwrap_or_default();
+        if p.cpu_pct <= CPU_FLOOR && gpu == 0. && writes == 0 && network == 0 {
+            return;
+        }
+        if activity.back().is_none_or(|a| a.index != self.index) {
+            activity.push_back(Activity {
+                index: self.index,
+                ..Default::default()
+            });
+        }
+        let a = activity.back_mut().unwrap();
+        if p.cpu_pct > CPU_FLOOR {
+            a.cpu_busy += dt;
+        }
+        a.gpu += gpu * dt;
+        if gpu >= GPU_FLOOR {
+            a.gpu_busy += dt;
+        }
+        a.writes += writes as f64 * duration;
+        a.network += network as f64 * duration;
     }
 }
 
@@ -115,6 +144,7 @@ struct Process {
     continuous_since: u32,
     quiet: f64,
     bins: VecDeque<Bin>,
+    activity: VecDeque<Activity>,
 }
 
 impl Process {
@@ -133,10 +163,15 @@ impl Process {
                     index: b.index,
                     write_seconds: b.write_seconds,
                     net_seconds: b.net_seconds,
-                    writes: b.writes,
-                    network: b.network,
                     ..Bin::default()
                 };
+            }
+            if let Some(a) = self.activity.back_mut()
+                && a.index == self.continuous_since
+            {
+                a.cpu_busy = 0.;
+                a.gpu = 0.;
+                a.gpu_busy = 0.;
             }
         }
         self.last = end;
@@ -151,7 +186,8 @@ impl Process {
             .front()
             .is_some_and(|b| b.start() + SLOT <= end - HOUR)
         {
-            self.bins.pop_front();
+            let expired = self.bins.pop_front().unwrap();
+            self.activity.pop_front_if(|a| a.index == expired.index);
         }
         // A single reading can straddle a bin boundary. Split its integral
         // but never count a single rising edge twice.
@@ -168,7 +204,7 @@ impl Process {
             self.bins
                 .back_mut()
                 .unwrap()
-                .add(p, gpu, until - cursor, burst);
+                .add(p, gpu, until - cursor, burst, &mut self.activity);
             cursor = until;
             burst = false;
         }
@@ -334,6 +370,18 @@ impl Tracker {
             for b in process.bins.range(first..) {
                 observations.add(b, process.continuous_since, end);
             }
+            let start = process
+                .activity
+                .partition_point(|a| f64::from(a.index) * SLOT < cutoff);
+            for a in process.activity.range(start..) {
+                observations.writes += a.writes;
+                observations.network += a.network;
+                if a.index >= process.continuous_since {
+                    observations.cpu_busy += f64::from(a.cpu_busy);
+                    observations.gpu_busy += f64::from(a.gpu_busy);
+                    observations.gpu += f64::from(a.gpu);
+                }
+            }
             observations.detect(self.ram, |kind, observed, score| {
                 candidates.push(Candidate {
                     process,
@@ -415,9 +463,7 @@ impl Summary {
     fn add(&mut self, bin: &Bin, continuous_since: u32, end: f64) {
         // Byte totals can span separate measurements. A load or growth
         // trend must not bridge an unobserved pause, failed query or sleep.
-        self.writes += bin.writes;
         self.write_seconds += f64::from(bin.write_seconds);
-        self.network += bin.network;
         self.net_seconds += f64::from(bin.net_seconds);
         if bin.index < continuous_since {
             return;
@@ -436,12 +482,9 @@ impl Summary {
         if bin.start() >= end - 60. {
             self.recent.include(bin, dt);
         }
-        self.cpu_busy += f64::from(bin.cpu_busy);
         self.bursts += bin.bursts;
         self.peak = self.peak.max(f64::from(bin.peak));
         self.gpu_seconds += f64::from(bin.gpu_seconds);
-        self.gpu_busy += f64::from(bin.gpu_busy);
-        self.gpu += f64::from(bin.gpu);
     }
 
     fn detect(&self, total_ram: u64, mut emit: impl FnMut(Kind, f64, f64)) {
@@ -775,6 +818,41 @@ mod tests {
     }
 
     #[test]
+    fn measured_idle_bins_need_no_activity_but_still_count_toward_coverage() {
+        let mut s = sample(1);
+        let mut tracker = Tracker::default();
+        let start = Instant::now();
+        s.host.processes[0].disk_specific = true;
+        s.host.processes[0].network_bps = Some(0);
+        s.gpu.get_or_insert_default().processes.insert(1, 0.);
+        for t in (0..=3600).step_by(5) {
+            tracker.push(start + Duration::from_secs(t), &s, t != 0);
+        }
+        let idle = &tracker.live[&1];
+        assert_eq!(idle.bins.len(), 120);
+        assert_eq!(idle.activity.capacity(), 0);
+        s.host.processes[0].write_bps = 800 * MB;
+        s.host.processes[0].network_bps = Some(400 * MB);
+        s.gpu.as_mut().unwrap().processes.insert(1, 100.);
+        tracker.push(start + Duration::from_secs(3605), &s, true);
+        let report = tracker.report(3600);
+        assert_eq!(tracker.live[&1].activity.len(), 1);
+        assert_eq!(report.findings.len(), 2);
+        // The first partly expired bin is excluded, just like a busy bin.
+        assert!(report.findings.iter().all(|f| f.observed == 3575.));
+        assert!(
+            report
+                .for_pid(1)
+                .any(|k| k == Kind::HeavyNetwork { bytes: 2000 * MB })
+        );
+        assert!(
+            report
+                .for_pid(1)
+                .any(|k| k == Kind::HeavyWrites { bytes: 4000 * MB })
+        );
+    }
+
+    #[test]
     fn a_bad_row_preserves_measured_bytes_but_restarts_load_in_the_same_bin() {
         let t = Instant::now();
         let mut tracker = Tracker::default();
@@ -891,9 +969,10 @@ mod tests {
         let bins = tracker
             .live
             .values()
-            .map(|p| p.bins.capacity())
-            .sum::<usize>()
-            * size_of::<Bin>();
+            .map(|p| {
+                p.bins.capacity() * size_of::<Bin>() + p.activity.capacity() * size_of::<Activity>()
+            })
+            .sum::<usize>();
         let start = Instant::now();
         for _ in 0..32 {
             std::hint::black_box(WINDOWS.map(|w| tracker.report(w)));

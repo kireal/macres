@@ -748,6 +748,9 @@ impl App {
         self.swarm.exploring =
             self.viewer.exploring() && (self.swarm.background || self.table.pane == Pane::Swarm);
         let visible = self.swarm.mirrored || ctx.input(|i| i.viewport().visible() != Some(false));
+        if !visible {
+            chart::release_meshes(ctx);
+        }
         let detail = match self.dialog {
             Some(Dialog::Mac(index)) if visible => index.checked_sub(1),
             _ => None,
@@ -1368,8 +1371,7 @@ impl App {
                     png::Encoder::new(file, image.width() as u32, image.height() as u32);
                 encoder.set_color(png::ColorType::Rgba);
                 encoder.set_depth(png::BitDepth::Eight);
-                let bytes: Vec<_> = image.pixels().iter().flat_map(|c| c.to_array()).collect();
-                encoder.write_header()?.write_image_data(&bytes)?;
+                encoder.write_header()?.write_image_data(image.as_raw())?;
                 Ok(())
             };
             if let Err(err) = save() {

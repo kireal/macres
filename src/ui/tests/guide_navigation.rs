@@ -84,11 +84,17 @@ fn local_picker_pages_reload_edits_and_keep_the_active_pack_on_error() {
     select(&mut app, "Sky 6");
     assert_eq!(app.theme.key.key(), "sky-6");
     let path = dir.join("sky-6/theme.json");
+    fs::write(
+        dir.join("sky-6/guide.png"),
+        theme::pack::preset(Skin::MacOS).file("mica.png").unwrap(),
+    )
+    .unwrap();
     let updated = serde_json::json!({"schema_version":1, "id":"sky-6", "name":"Sky 6",
-        "base":"studio", "guide":{"name":"Pip"}});
+        "base":"studio", "guide":{"name":"Pip", "portrait":"guide.png", "frames":5}});
     fs::write(&path, updated.to_string()).unwrap();
     select(&mut app, "Sky 6");
     assert_eq!(app.theme.guide.name(), "Pip");
+    assert_eq!(app.theme.portrait.as_ref().unwrap().frames, 5);
     fs::write(&path, b"{").unwrap();
     select(&mut app, "Sky 6");
     assert!(app.theme_error.is_some());

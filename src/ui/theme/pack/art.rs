@@ -90,12 +90,37 @@ impl Artwork {
             .id()
     }
 
+    /// Picker tiles show just the first pose. Keep at most 1 MiB of pixels
+    /// per tile, including for large custom portraits on Retina displays.
+    pub fn thumbnail(&self) -> Self {
+        const MAX_SIDE: usize = 512;
+        let [w, h] = self.resolution();
+        let rows = h / self.frames;
+        let side = w.max(rows);
+        let image = if self.frames == 1 && side <= MAX_SIDE {
+            self.image.clone()
+        } else {
+            let fit = |n: usize| (n * MAX_SIDE).div_ceil(side.max(MAX_SIDE));
+            Arc::new(self.sample(fit(w), fit(rows), false, 1))
+        };
+        Self {
+            image,
+            texture: OnceLock::new(),
+            frames: 1,
+        }
+    }
+
     /// Sample each pose separately so adjacent frames cannot bleed together.
     /// The original dimensions still determine the crop and aspect ratio.
     pub fn scaled(&self, width: usize, frame_height: usize, crop: bool) -> ColorImage {
+        self.sample(width, frame_height, crop, self.frames)
+    }
+
+    fn sample(&self, width: usize, frame_height: usize, crop: bool, frames: usize) -> ColorImage {
         let [w, h] = self.resolution();
-        let height = frame_height * self.frames;
-        let scale = (w as f32 / width as f32).min(h as f32 / height as f32);
+        let height = frame_height * frames;
+        let rows = h / self.frames;
+        let scale = (w as f32 / width as f32).min(rows as f32 / frame_height as f32);
         let coordinate = |i: usize, len: usize, size: usize| {
             let step = if crop {
                 scale
@@ -107,7 +132,6 @@ impl Artwork {
             (at as usize, (at as usize + 1).min(len - 1), at.fract())
         };
         let mut pixels = Vec::with_capacity(width * height);
-        let rows = h / self.frames;
         for y in 0..height {
             let (a, b, t) = coordinate(y % frame_height, rows, frame_height);
             let origin = (y / frame_height) * rows;
