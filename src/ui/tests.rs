@@ -49,7 +49,7 @@ fn fixture_with_still(still: bool) -> (egui::Context, App) {
     launch_fixture(still, "")
 }
 
-fn launch_fixture(still: bool, view: &str) -> (egui::Context, App) {
+pub(super) fn launch_fixture(still: bool, view: &str) -> (egui::Context, App) {
     let ctx = egui::Context::default();
     let opts = Launch {
         theme: None,
@@ -368,6 +368,38 @@ fn byte_handles_a_live_app_question_without_waiting_for_another_frame_of_telemet
 }
 
 #[test]
+fn hidden_advisor_receives_samples_and_filters_private_processes() {
+    use crate::patterns::{Finding, Kind, Reports};
+    for private in [false, true] {
+        let (ctx, mut app) = advisor_fixture();
+        app.private = private;
+        let mut reports = Reports::default();
+        for report in &mut reports {
+            report.findings.push(Finding {
+                pid: 100,
+                started: 0,
+                name: "Compiler".into(),
+                observed: 60.,
+                kind: Kind::SustainedCpu { mean: 30. },
+            });
+        }
+        let now = Instant::now();
+        let mut advice = crate::telemetry::Advice {
+            patterns: Some(reports),
+            ..Default::default()
+        };
+        advice.journal.push(now, &app.sample, true);
+        app.monitor.send_test_advice(advice);
+        app.logic(&ctx, &mut eframe::Frame::_new_kittest());
+        assert!(!app.byte.panel_open);
+        assert_eq!(app.byte.journal.latest(), Some(now));
+        assert_eq!(app.byte.process_note(100, 0).is_some(), !private);
+        app.set_advisor(&ctx, false);
+        assert!(app.byte.process_note(100, 0).is_none());
+    }
+}
+
+#[test]
 fn advisor_opt_in_is_separate_from_visibility_and_chart_history() {
     for skin in Skin::ALL {
         let (ctx, mut app) = fixture();
@@ -394,10 +426,12 @@ fn advisor_opt_in_is_separate_from_visibility_and_chart_history() {
         render(&ctx, &mut app, wide, vec![key(Key::B)]);
         assert!(!app.byte_docked(&ctx) && app.monitor.advising());
         assert_eq!(app.byte.journal.latest(), Some(stamp));
+        assert!(egui::text_edit::TextEditState::load(&ctx, byte::input_id()).is_some());
         app.schedule.paused = true;
         app.dialog = Some(Dialog::Settings);
         click_label(&ctx, &mut app, wide, "Advisor");
         assert!(!app.monitor.advising() && app.byte.journal.latest().is_none());
+        assert!(egui::text_edit::TextEditState::load(&ctx, byte::input_id()).is_none());
         render(&ctx, &mut app, wide, vec![key(Key::Escape)]);
         render(&ctx, &mut app, wide, vec![key(Key::B)]);
         assert!(!app.byte.panel_open && button().is_none() && app.dialog.is_none());
@@ -623,12 +657,13 @@ fn grouped_detail_opens_live_members_including_child_commands() {
 #[test]
 fn theme_switches_apply_while_paused_without_resetting_the_window_or_other_contexts() {
     let (other, _app) = fixture();
-    let (ctx, mut app) = fixture();
+    let (ctx, mut app) = advisor_fixture();
     app.schedule.paused = true;
     app.table.filter = "Worker-1".into();
     app.window = 900;
     populate(&mut app, 30);
     let last = app.byte.journal.latest();
+    assert!(last.is_some());
     for size in [vec2(960., 630.), vec2(1760., 930.)] {
         app.dialog = Some(Dialog::Settings);
         for theme in [
@@ -715,7 +750,7 @@ fn all_dialogs_and_empty_frames_generate_finite_geometry() {
 }
 
 fn check_geometry(theme: Skin) {
-    let (ctx, mut app) = fixture();
+    let (ctx, mut app) = advisor_fixture();
     app.theme = theme.design();
     theme.install(&ctx);
     for size in [vec2(960., 630.), vec2(1350., 790.), vec2(1760., 930.)] {
@@ -1714,6 +1749,29 @@ fn isolated_peak_speaks_in_dock_and_in_compact_card_without_changing_conversatio
             let gone = render(&ctx, &mut app, size, vec![Event::PointerGone]);
             assert!(marker::current(&ctx).is_none());
             assert!(!labels(&gone).any(|(s, _)| s.contains("Quiet periods")));
+        }
+        // The marker still selects its exact sample without an Advisor.
+        app.set_advisor(&ctx, false);
+        render(&ctx, &mut app, size, vec![]);
+        let plain = render(&ctx, &mut app, size, vec![]);
+        for (label, age) in [
+            ("82.7%", 19.),
+            ("92.3%", 35.),
+            ("33.0 MiB/s", 30.),
+            ("450.0 MiB/s", 26.),
+        ] {
+            let point = labels(&plain)
+                .find(|(s, _)| *s == label)
+                .unwrap()
+                .1
+                .center();
+            let shown = render(&ctx, &mut app, size, vec![Event::PointerMoved(point)]);
+            assert!(
+                labels(&shown).any(|(s, _)| s == chart::hover_age(age)),
+                "no readout for {label} at {width}"
+            );
+            assert!(marker::current(&ctx).is_none());
+            assert!(!labels(&shown).any(|(s, _)| s.contains("Quiet periods")));
         }
     }
 }

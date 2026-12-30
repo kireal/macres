@@ -2,8 +2,9 @@ use super::*;
 use crate::ui::{
     Dialog,
     tests::{
-        advisor_fixture, click_label, designs, fixture, guide_navigation::check_avatar, key,
-        labels, render,
+        advisor_fixture, click_label, designs, fixture,
+        guide_navigation::{avatar, check_avatar},
+        key, labels, render,
     },
 };
 use eframe::egui::Event as Input;
@@ -445,11 +446,15 @@ fn tasks_now_works_from_this_mac_and_returns_to_the_same_history_cursor() {
     click_label(&ctx, &mut app, size, "Tasks now");
     let out = render(&ctx, &mut app, size, vec![]);
     assert!(app.report.tasks_live() && !app.can_mirror());
+    assert!(avatar(&out, 40.).is_none());
     assert!(labels(&out).any(|(t, _)| t == "TASK REPORT"));
     assert!(labels(&out).any(|(t, _)| t == "This Mac"));
     assert!(!labels(&out).any(|(t, _)| t == "Replay" || t == "Personal Swarm"));
     click_label(&ctx, &mut app, size, "History");
     assert!(!app.report.is_tasks());
+    let out = render(&ctx, &mut app, size, vec![]);
+    assert!(avatar(&out, 48.).is_none());
+    assert!(labels(&out).any(|(s, _)| s == "Replay"));
     assert_eq!((app.report.replay.bin, app.report.replay.host), (20, 2));
     assert!(app.task_feed.is_none());
 }

@@ -355,7 +355,9 @@
   check(!find("#prompts").offsetWidth && !find(".scene").offsetWidth && !find("#guide").offsetWidth &&
     find("#resume").offsetWidth && find("#speech").textContent.includes("CPU 83.0%") &&
     find("#topic").textContent===peakTime,"Advisor off keeps selected measurements and Live");
+  const tableTop=find("#list").offsetTop;
   click("#resume");
+  check(find("#list").offsetTop===tableTop,"clearing the cursor leaves the table in place");
   check(!find("#byte").offsetWidth && find("#rows").offsetWidth && !find("#speech").textContent &&
     find("#cards").clientWidth>=find("#area").clientWidth-1,"charts fill the guide column");
   show({...themed,theme:"studio",advisor:true});

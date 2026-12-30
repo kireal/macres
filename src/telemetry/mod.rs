@@ -353,6 +353,10 @@ impl Monitor {
     pub(crate) fn send_test_sample(&self, stamp: Instant, update: Update) {
         self.inbox.lock().unwrap().publish(stamp, update);
     }
+    #[cfg(test)]
+    pub(crate) fn send_test_advice(&self, advice: Advice) {
+        *self.advice.as_ref().unwrap().lock().unwrap() = advice;
+    }
     pub fn take(&self) -> Inbox {
         // Only the most recent process table is needed. Preserve the complete
         // rolling chart window even when the UI hasn't painted for minutes.

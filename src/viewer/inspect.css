@@ -83,6 +83,7 @@ article small { font:12px var(--mono); color:var(--muted); overflow:hidden; whit
 canvas { display:block; width:100%; height:clamp(84px,12vh,178px); cursor:crosshair; touch-action:pan-y pinch-zoom; }
 .detail canvas { height:clamp(220px,36vh,438px); }
 .axis { justify-content:space-between; font:12px var(--mono); padding-top:7px; color:var(--muted); }
+article .axis span { white-space:nowrap; }
 .axis span:nth-child(2) { text-align:center; }
 .scrub .axis span:last-child { color:var(--color); }
 #byte { display:flex; flex-direction:column; overflow:hidden; align-self:start; }
@@ -188,7 +189,8 @@ footer { padding:12px 0 0; justify-content:space-between; }
 [data-no-advisor] :is(#guide,.scene,#prompts) { display:none; }
 [data-no-advisor]:not([data-mark]) header strong img { display:block; }
 [data-no-advisor] #area { grid-template-columns:minmax(0,1fr); }
-[data-no-advisor] #byte { grid-column:1 / -1; }
+/* A cursor readout must never move the table under the pointer. */
+[data-no-advisor] #byte { grid-column:1 / -1; order:1; }
 [data-no-advisor] .bubble { flex:1; display:flex; flex-flow:row wrap; align-items:center; gap:12px; padding:8px 12px; }
 [data-no-advisor] #speech { flex:1 1 220px; height:auto; margin:0; padding:0; border:0; background:none; }
 @media (min-width:1161px) {

@@ -738,35 +738,7 @@ impl App {
             self.schedule.gpu_sensors = !self.schedule.gpu_sensors;
             self.monitor.change(self.schedule);
         }
-        let reactions = format!("{guide} reactions");
-        for (line, name, setting, enabled, available) in [
-            (
-                y + 207.,
-                "Smooth updates",
-                &mut self.motion_override,
-                &mut self.motion,
-                true,
-            ),
-            (
-                y + 247.,
-                reactions.as_str(),
-                &mut self.reactions_override,
-                &mut self.byte_reactions,
-                self.monitor.advising(),
-            ),
-        ] {
-            if !available {
-                row("Advisor reactions", line);
-                right(
-                    p,
-                    r.right(),
-                    line,
-                    "Enable Advisor to use reactions",
-                    sans(13.),
-                    pal.muted,
-                );
-                continue;
-            }
+        let motion_row = |line: f32, name: &str, setting: &mut Option<bool>, enabled: &mut bool| {
             row(name, line);
             for (i, (label, value)) in [("System", None), ("On", Some(true)), ("Off", Some(false))]
                 .into_iter()
@@ -778,6 +750,30 @@ impl App {
                     *enabled = value.unwrap_or_else(super::preferences::system_motion);
                 }
             }
+        };
+        motion_row(
+            y + 207.,
+            "Smooth updates",
+            &mut self.motion_override,
+            &mut self.motion,
+        );
+        if self.monitor.advising() {
+            motion_row(
+                y + 247.,
+                &format!("{guide} reactions"),
+                &mut self.reactions_override,
+                &mut self.byte_reactions,
+            );
+        } else {
+            row("Advisor reactions", y + 247.);
+            right(
+                p,
+                r.right(),
+                y + 247.,
+                "Enable Advisor to use reactions",
+                sans(13.),
+                pal.muted,
+            );
         }
         left(
             p,

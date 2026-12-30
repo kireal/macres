@@ -102,16 +102,11 @@ impl ThemeKey {
     /// Reading a theme for an agent must distinguish a new profile from
     /// an inaccessible one. In particular a dry run never creates a file.
     pub(crate) fn saved() -> Result<Self, &'static str> {
-        let path = location().ok_or("Cannot find MacRes settings.")?;
-        match Preferences::read(&path) {
-            Ok(prefs) => Ok(prefs.theme),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(_) => Err("Cannot read saved MacRes settings."),
-        }
+        Ok(Preferences::saved()?.theme)
     }
 
     pub(crate) fn save(self) -> Result<bool, &'static str> {
-        Preferences::save_settings(&crate::control::settings::Request {
+        Preferences::configure(&crate::control::settings::Request {
             settings: crate::control::settings::Operation::Configure,
             theme: Some(self),
             ..Default::default()
@@ -120,6 +115,14 @@ impl ThemeKey {
 }
 
 impl Preferences {
+    /// Analysis and wide-panel visibility. A saved panel alone cannot opt in.
+    pub(super) fn advisor_at_launch(&self, view: &str) -> (bool, bool) {
+        match view {
+            "byte" | "patterns" | "swarm-byte" => (true, true),
+            "dashboard" | "groups" => (self.advisor, false),
+            _ => (self.advisor, self.advisor && self.byte),
+        }
+    }
     fn parse(text: &str) -> Self {
         let mut p = Self::default();
         for line in text.lines() {
@@ -193,9 +196,15 @@ impl Preferences {
         p
     }
     pub fn load() -> Self {
-        location()
-            .and_then(|path| Self::read(&path).ok())
-            .unwrap_or_default()
+        Self::saved().unwrap_or_default()
+    }
+    fn saved() -> Result<Self, &'static str> {
+        let path = location().ok_or("Cannot find MacRes settings.")?;
+        match Self::read(&path) {
+            Ok(prefs) => Ok(prefs),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(_) => Err("Cannot read saved MacRes settings."),
+        }
     }
     fn read(path: &Path) -> io::Result<Self> {
         // A damaged line should not invalidate other settings.
@@ -287,7 +296,8 @@ impl Preferences {
         })
     }
 
-    pub fn apply_settings(&mut self, r: &crate::control::settings::Request) {
+    pub fn apply_settings(&mut self, r: &crate::control::settings::Request) -> bool {
+        let before = self.clone();
         if let Some(v) = r.theme {
             self.theme = v;
         }
@@ -309,15 +319,15 @@ impl Preferences {
         if let Some(v) = r.local_containers {
             self.local_containers = v;
         }
+        *self != before
     }
 
-    pub fn save_settings(r: &crate::control::settings::Request) -> Result<bool, &'static str> {
+    pub fn configure(r: &crate::control::settings::Request) -> Result<bool, &'static str> {
+        if r.dry_run {
+            return Ok(Self::saved()?.apply_settings(r));
+        }
         let mut changed = false;
-        Self::update(|p| {
-            let before = p.clone();
-            p.apply_settings(r);
-            changed = *p != before;
-        })?;
+        Self::update(|p| changed = p.apply_settings(r))?;
         Ok(changed)
     }
 
@@ -455,6 +465,8 @@ mod tests {
                 prefs = Preferences::parse(&prefs.encode());
                 assert_eq!(prefs.advisor, advisor);
                 assert_eq!(prefs.byte, visible);
+                assert_eq!(prefs.advisor_at_launch(""), (advisor, advisor && visible));
+                assert_eq!(prefs.advisor_at_launch("dashboard"), (advisor, false));
             }
         }
     }

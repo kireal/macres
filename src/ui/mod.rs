@@ -247,16 +247,8 @@ impl App {
             // Treat it as a launch override, leaving the saved layout alone.
             prefs.swarm_tiles.show_processes();
         }
-        let guide_view = matches!(options.view.as_str(), "byte" | "patterns" | "swarm-byte");
-        let advising = guide_view || prefs.advisor;
-        let mut byte = byte::Byte::new(
-            ctx,
-            guide_view
-                || (advising
-                    && !matches!(options.view.as_str(), "dashboard" | "groups")
-                    && prefs.byte),
-            prefs.lookback,
-        );
+        let (advising, panel_open) = prefs.advisor_at_launch(&options.view);
+        let mut byte = byte::Byte::new(ctx, panel_open, prefs.lookback);
         if options.view == "patterns" {
             byte.open_patterns();
         }
@@ -1557,7 +1549,7 @@ impl eframe::App for App {
         }
         self.byte.swarm_input_changed = false;
         let shareable = self.can_mirror();
-        chart::marker::reset(&ctx);
+        chart::marker::reset(&ctx, self.monitor.advising());
         let r = ui.max_rect();
         let zoom = ctx.zoom_factor();
         let target = display_scale(r.size() * zoom);
@@ -1701,8 +1693,7 @@ impl eframe::App for App {
         if self.dialog != Some(Dialog::Agents) {
             self.agents = None;
         }
-        if self.monitor.advising()
-            && let Some(mark) = chart::marker::current(&ctx)
+        if let Some(mark) = chart::marker::current(&ctx)
             && (mark.foreground || (dock.is_none() && self.dialog.is_none()))
         {
             self.byte.spike_card(&ctx, mark, self.schedule.paused);

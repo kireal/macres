@@ -1062,7 +1062,7 @@ fn paint_graph(
         return Some(Inspection::Gap { age });
     };
     let selected = Inspection::Sample { index, age };
-    if marker_hit.is_some() {
+    if marker_hit.is_some() && marker::current(ui.ctx()).is_some() {
         return Some(selected);
     }
     vline(&p, pt.x, g.top(), g.height(), pal.text);

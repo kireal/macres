@@ -15,37 +15,35 @@ fn images(frame: &FullOutput) -> impl Iterator<Item = &Mesh> {
 
 /// Inspect the square inset itself. A matching portrait on the dashboard
 /// behind a report should not be able to satisfy this check.
+pub(in crate::ui) fn avatar(frame: &FullOutput, edge: f32) -> Option<(TextureId, Rect, Rect)> {
+    frame.shapes.iter().find_map(|item| {
+        let Shape::Rect(shape) = &item.shape else {
+            return None;
+        };
+        let brush = shape.brush.as_ref()?;
+        (shape.rect.size() == Vec2::splat(edge) && item.clip_rect.contains_rect(shape.rect))
+            .then_some((brush.fill_texture_id, shape.rect, brush.uv))
+    })
+}
+
 pub(in crate::ui) fn check_avatar(
     ctx: &Context,
     frame: &FullOutput,
     skin: Skin,
     edge: f32,
 ) -> (TextureId, Rect) {
-    let (rect, brush) = frame
-        .shapes
-        .iter()
-        .find_map(|item| {
-            let Shape::Rect(shape) = &item.shape else {
-                return None;
-            };
-            let brush = shape.brush.as_ref()?;
-            (shape.rect.size() == Vec2::splat(edge) && item.clip_rect.contains_rect(shape.rect))
-                .then_some((shape.rect, brush))
-        })
-        .expect("visible guide avatar");
-    let id = brush.fill_texture_id;
+    let (id, rect, uv) = avatar(frame, edge).expect("visible guide avatar");
     let active = palette(ctx);
     assert_eq!(active.id, skin);
     if let Some(art) = &active.portrait {
         assert_eq!(id, art.texture(ctx), "expected the active pack's portrait");
-        assert_eq!(brush.uv, art.uv(1., 0));
+        assert_eq!(uv, art.uv(1., 0));
         return (id, rect);
     }
     assert_eq!(
         ctx.tex_manager().read().meta(id).unwrap().name,
         skin.guide().name()
     );
-    let uv = brush.uv;
     assert_eq!(uv.top(), 0., "insets should show the idle pose");
     assert_eq!(uv.bottom(), 0.2);
     assert!((uv.center().x - 0.5).abs() < 0.001, "centered portrait");
@@ -162,6 +160,9 @@ fn long_guide_name_fits_the_toolbar_and_leaves_room_for_the_process_note() {
         .find(|(s, r)| *s == "Moonbeam" && (r.center().y - text.center().y).abs() < 1.)
         .unwrap();
     assert!(text.left() >= name.right() + 8.);
+    app.set_advisor(&ctx, false);
+    let frame = render(&ctx, &mut app, size, vec![]);
+    assert!(!labels(&frame).any(|(s, _)| s == note || s == "Moonbeam"));
 }
 
 #[test]
@@ -289,6 +290,10 @@ fn settings_repaints_the_open_guide_and_the_agent_board_uses_its_texture() {
         assert!(labels(&frame).any(|(s, _)| s == "NO RECENT JOBS"));
         assert_eq!(check_avatar(&ctx, &frame, skin, 48.).0, id);
     }
+    app.set_advisor(&ctx, false);
+    let frame = render(&ctx, &mut app, size, vec![]);
+    assert!(avatar(&frame, 48.).is_none());
+    assert!(labels(&frame).any(|(s, _)| s == "NO RECENT JOBS"));
 }
 
 #[test]

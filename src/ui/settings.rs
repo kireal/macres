@@ -35,7 +35,7 @@ impl App {
                 .map(Reply::Viewer),
             Command::Settings(r) => {
                 let before = self.theme.clone();
-                let result = self.update_settings(ctx, r, Preferences::save_settings)?;
+                let result = self.update_settings(ctx, r, Preferences::configure)?;
                 if !self.theme.same(&before) {
                     self.theme.install(ctx);
                 }
@@ -74,7 +74,7 @@ impl App {
         &mut self,
         ctx: &Context,
         mut request: Request,
-        save: impl FnOnce(&Request) -> Result<bool, &'static str>,
+        configure: impl FnOnce(&Request) -> Result<bool, &'static str>,
     ) -> Result<Status, &'static str> {
         request.validate()?;
         let current = self.current_settings();
@@ -92,8 +92,8 @@ impl App {
         }
         // Show the guide on opt-in. Repeating --advisor on must respect a
         // panel subsequently hidden with B.
-        if advisor != self.monitor.advising() && request.byte.is_none() {
-            request.byte = Some(advisor);
+        if request.advisor.is_some() && request.byte.is_none() {
+            request.byte = Some(advisor && (!self.monitor.advising() || current.byte));
         }
         if (request.recording.is_some() || request.monitor.is_some())
             && self.monitoring_save.error().is_some()
@@ -123,23 +123,18 @@ impl App {
             ..current
         };
         next.would_change = next != current || (request.view.is_some() && self.table.expanded);
+        // A launch override can match the live request but differ from disk.
+        // Dry runs only need to read the file when the live state matches.
+        if request.persists() && (!request.dry_run || !next.would_change) {
+            next.would_change |= configure(&request)?;
+        }
         if request.dry_run {
-            // A one-launch override may already have the requested appearance
-            // even though the next launch would still use another theme.
-            if let Some(theme) = request.theme
-                && !next.would_change
-            {
-                next.would_change = theme != super::ThemeKey::saved()?;
-            }
             next.dry_run = true;
             return Ok(next);
         }
-        if request.persists() {
-            next.would_change |= save(&request)?;
-            // Ignore these already saved choices when merging later GUI changes on exit.
-            if let Some(initial) = self.preferences.as_mut() {
-                initial.apply_settings(&request);
-            }
+        // Ignore already saved choices when merging later GUI changes on exit.
+        if let Some(initial) = self.preferences.as_mut() {
+            initial.apply_settings(&request);
         }
         if let Some(v) = request.view {
             self.set_dashboard(v == View::Swarm);
@@ -197,14 +192,47 @@ mod tests {
         ] {
             let result = app
                 .update_settings(&ctx, request(advisor, byte), |edit| {
-                    if let Some(value) = edit.byte {
-                        assert_eq!(value, visible);
-                    }
+                    assert_eq!(edit.byte, Some(visible));
                     Ok(true)
                 })
                 .unwrap();
             assert_eq!((result.advisor, result.byte), (Some(on), visible));
             assert_eq!((app.monitor.advising(), app.byte.panel_open), (on, visible));
+        }
+    }
+
+    #[test]
+    fn preview_and_apply_agree_when_the_guide_is_a_launch_override() {
+        for view in ["byte", "patterns", "swarm-byte"] {
+            let (ctx, mut app) = crate::ui::tests::launch_fixture(true, view);
+            let mut saved = Preferences::default();
+            assert!(app.monitor.advising() && app.byte.panel_open);
+            assert!(!super::super::saves_view_preferences(view));
+            for (dry_run, expect_change, persisted) in [
+                (true, true, false),
+                (false, true, true),
+                (true, false, true),
+            ] {
+                let request = Request {
+                    settings: Operation::Configure,
+                    advisor: Some(true),
+                    dry_run,
+                    ..Default::default()
+                };
+                let result = app
+                    .update_settings(&ctx, request, |edit| {
+                        assert_eq!(edit.dry_run, dry_run);
+                        Ok(if edit.dry_run {
+                            saved.clone().apply_settings(edit)
+                        } else {
+                            saved.apply_settings(edit)
+                        })
+                    })
+                    .unwrap();
+                assert_eq!(result.would_change, expect_change);
+                assert_eq!(result.changed, expect_change && !dry_run);
+                assert_eq!((saved.advisor, saved.byte), (persisted, persisted));
+            }
         }
     }
 
