@@ -174,7 +174,7 @@ fn static_shell_and_invalid_requests_never_start_capture() {
     assert_eq!(server.http.key.len(), 64);
     assert!(refresh(&mut server, true).is_none());
     let portraits = crate::ui::Skin::ALL.map(|skin| skin.guide().name().to_ascii_lowercase());
-    for name in ["skyline", "coast", "orbit"]
+    for name in ["icon", "skyline", "coast", "orbit"]
         .into_iter()
         .chain(portraits.iter().map(String::as_str))
     {
@@ -189,6 +189,12 @@ fn static_shell_and_invalid_requests_never_start_capture() {
             .unwrap();
         let size = image.info().size();
         let expected = match name {
+            "icon" => {
+                let window = crate::ui::window_icon();
+                assert_eq!((window.width, window.height), (512, 512));
+                assert_eq!(&reply[start..], crate::APP_ICON);
+                (512, 512)
+            }
             "skyline" => (480, 40),
             "coast" | "orbit" => (1440, 120),
             "vega" | "mica" | "quill" => (480, 168 * 5),

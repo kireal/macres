@@ -1,4 +1,4 @@
-//! WinRes's 24 × 24 CRT mascot, shared by the window and executable icons.
+//! WinRes's 24 × 24 CRT mascot for the Night Pixel title bar.
 const SPRITE: [&str; 24] = [
     "..............BB........",
     ".............BYYB.......",

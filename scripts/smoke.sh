@@ -38,6 +38,12 @@ app=MacRes.app
 bin="$app/Contents/MacOS/MacRes"
 codesign --verify --strict --deep --verbose=2 "$app"
 plutil -lint "$app/Contents/Info.plist"
+icon="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$app/Contents/Info.plist")"
+iconutil -c iconset "$app/Contents/Resources/$icon" -o MacRes.iconset
+for size in 16 32 128 256 512; do
+  test -s "MacRes.iconset/icon_${size}x${size}.png"
+  test -s "MacRes.iconset/icon_${size}x${size}@2x.png"
+done
 test "$(lipo -archs "$bin")" = arm64
 minimum="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Contents/Info.plist")"
 test "$minimum" = 13.0

@@ -21,6 +21,8 @@ mod ui;
 use eframe::egui;
 use std::{io, path::PathBuf, time::Duration};
 
+const APP_ICON: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/icon.png"));
+
 // The GUI and headless commands share one profile. Never resolve it relative
 // to the working directory when a launcher supplies a missing or invalid HOME.
 fn support_dir() -> io::Result<PathBuf> {

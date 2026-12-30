@@ -46,17 +46,13 @@ use std::{
 use style::*;
 use table::Table;
 
-const LOGO: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mascot.rgba"));
+const NIGHT_MARK: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mascot.rgba"));
 pub(crate) const CADENCES: [u64; 4] = [500, 1000, 2000, 5000];
 const WINDOWS: [u64; 6] = [30, 60, 300, 900, 1800, crate::history::MAX_SECONDS];
 const RANGE_WIDTH: f32 = WINDOWS.len() as f32 * 45.;
 
 pub fn window_icon() -> IconData {
-    IconData {
-        rgba: LOGO.to_vec(),
-        width: 96,
-        height: 96,
-    }
+    eframe::icon_data::from_png_bytes(crate::APP_ICON).expect("embedded MacRes icon")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -339,7 +335,7 @@ impl App {
             recorder,
             byte,
             dialog,
-            logo: load("MacRes", [96, 96], LOGO),
+            logo: load("Night Pixel", [96, 96], NIGHT_MARK),
             artwork: appearance::Artwork::default(),
             capture: options.snapshot.map(|path| Capture {
                 deadline: Instant::now() + options.after,

@@ -4,6 +4,8 @@
 
 MacRes adapts the [WinRes dashboard, process explorer, Byte and artwork](https://github.com/kireal/winres/tree/7b2aa2bfa52b2f098bb55a55135a4d7904712dd7) for Apple silicon. [Rust and egui](../src/ui) prepare the display. [wgpu](../src/main.rs) draws it with Metal. The [native bridge](../native/mac.m) provides AppKit menus, application icons, motion preferences and access to macOS counters.
 
+The [MacRes app icon](../assets/AppIcon.png) shows amber and cyan activity graphs on navy. The build uses this artwork for the [Dock icon](../scripts/iconset.sh), window and viewer. Each theme keeps its own header and companion.
+
 The [art generators](../assets) create the header scenes, pixel-art mascot and five expressions per guide at build time. [The companion scene](../src/ui/byte/scene.rs) adds motion and reacts to the pointer. [Themes](Themes.md#extend-the-collection) share the same observations and calculations. The app bundles Jersey 10, Geist and JetBrains Mono. Their Open Font Licenses are included with the [fonts](../assets/fonts) and in the [third-party notices](../THIRD-PARTY.txt).
 
 ## Data collection

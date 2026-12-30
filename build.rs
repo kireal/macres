@@ -60,7 +60,13 @@ fn main() {
             .write_image_data(rgba)
             .unwrap();
     };
-    image("icon.png", 512, 512, &mascot::logo(512));
+    // The window and viewer share one PNG, sized for the web manifest.
+    let icon = Command::new("/usr/bin/sips")
+        .args(["-z", "512", "512", "assets/AppIcon.png", "--out"])
+        .arg(out.join("icon.png"))
+        .status()
+        .expect("start app icon conversion");
+    assert!(icon.success(), "could not prepare the MacRes icon");
     image("skyline.png", 480, 40, &skyline);
     image("orbit.png", 1440, 120, &orbit);
     image("coast.png", 1440, 120, &coast);

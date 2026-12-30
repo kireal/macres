@@ -33,7 +33,7 @@ img-src 'self' blob:; font-src 'self'; manifest-src 'self'; connect-src 'self'; 
 // Fixed build-time artwork only. No request path is opened on disk.
 fn artwork(path: &str) -> Option<&'static [u8]> {
     Some(match path {
-        "/icon.png" => include_bytes!(concat!(env!("OUT_DIR"), "/icon.png")),
+        "/icon.png" => crate::APP_ICON,
         "/skyline.png" => include_bytes!(concat!(env!("OUT_DIR"), "/skyline.png")),
         "/orbit.png" => include_bytes!(concat!(env!("OUT_DIR"), "/orbit.png")),
         "/coast.png" => include_bytes!(concat!(env!("OUT_DIR"), "/coast.png")),

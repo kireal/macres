@@ -49,14 +49,14 @@ header {
 }
 header strong { display:flex; align-items:center; font:32px/1 Jersey,monospace; letter-spacing:0; }
 :is([data-theme="expanse"],[data-theme="macos"],[data-theme="studio"]) :is(header,.scene) { image-rendering:auto; }
-/* The app icon depicts Byte. Crop the active guide's first pose in Explore. */
-[data-theme]:not([data-theme="night"]) header strong img { display:none; }
-[data-theme]:not([data-theme="night"]) header strong::before {
-  content:""; width:1.6em; aspect-ratio:1; border-radius:25%; margin-right:.4em;
+/* Explore uses the active guide's first pose, including Byte in Night Pixel. */
+[data-theme] header strong img { display:none; }
+[data-theme] header strong::before {
+  content:""; width:min(1.6em,32px); aspect-ratio:1; border-radius:25%; margin-right:.4em;
   background:var(--portrait) center top/auto 500% no-repeat;
 }
 [data-theme="winamp"] header { background-size:100% 100%; }
-header img { margin-right:8px; }
+header img { margin-right:8px; image-rendering:auto; }
 header small { color:var(--muted); white-space:nowrap; font-size:12px; }
 header output { white-space:nowrap; font-size:12px; }
 header output.live::before, header output.paused::before {

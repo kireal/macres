@@ -228,7 +228,7 @@
     check(find("#topic").textContent===topic && find('[data-answer="recap"]').textContent===recap,
       theme+" guide labels in "+topic);
     const icon=getComputedStyle(find("header strong img")).display;
-    check(theme==="night" ? icon!=="none" : icon==="none" &&
+    check(icon==="none" &&
       getComputedStyle(find("header strong"),"::before").backgroundImage.includes(portrait),
       theme+" header mark");
     check(find("main").scrollWidth<=innerWidth,theme+" "+topic+" fits the viewport");
