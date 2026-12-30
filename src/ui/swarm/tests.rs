@@ -522,6 +522,16 @@ fn scope_click(ctx: &Context, app: &mut App, size: Vec2, caption: &str) {
     }
 }
 
+fn check_hidden_process_shortcuts(ctx: &Context, app: &mut App, size: Vec2) {
+    for k in [Key::T, Key::G] {
+        render(ctx, app, size, vec![key(k)]);
+        assert_eq!(app.dialog, Some(Dialog::Tree));
+        assert_eq!(app.tree.as_ref().unwrap().is_tasks(), k == Key::G);
+        render(ctx, app, size, vec![key(Key::Escape)]);
+        assert!(app.card_tree.is_none() && !app.swarm_tiles.processes());
+    }
+}
+
 #[test]
 fn fresh_swarm_shows_four_charts_until_processes_are_added() {
     let (ctx, mut app) = crate::ui::tests::launch_fixture(true, "swarm-overview");
@@ -533,6 +543,7 @@ fn fresh_swarm_shows_four_charts_until_processes_are_added() {
     for chart in ["CPU", "MEMORY", "DISK I/O", "NETWORK"] {
         assert!(labels(&frame).any(|(label, _)| label == chart));
     }
+    check_hidden_process_shortcuts(&ctx, &mut app, size);
     click_label(&ctx, &mut app, size, "Layout");
     render(&ctx, &mut app, size, vec![]);
     // The host list also has a Processes tab. Click the Add back control.
@@ -569,13 +580,7 @@ fn hiding_processes_expands_charts_without_leaving_swarm_or_polling_for_ranks() 
     assert!(!app.swarm.board.ranking_enabled && app.swarm.board.ranked.is_empty());
     assert!(!labels(&out).any(|(s, _)| s == "PROCESSES"));
     assert!(cpu().width() > width);
-    for k in [Key::T, Key::G] {
-        render(&ctx, &mut app, size, vec![key(k)]);
-        assert_eq!(app.dialog, Some(Dialog::Tree));
-        assert_eq!(app.tree.as_ref().unwrap().is_tasks(), k == Key::G);
-        render(&ctx, &mut app, size, vec![key(Key::Escape)]);
-        assert!(app.card_tree.is_none() && !app.swarm_tiles.processes());
-    }
+    check_hidden_process_shortcuts(&ctx, &mut app, size);
     app.set_advisor(&ctx, true);
     render(&ctx, &mut app, size, vec![]);
     assert!(app.swarm.board.ranking_enabled);

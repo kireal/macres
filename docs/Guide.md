@@ -141,7 +141,7 @@ Press `W` to cycle the estimated power column. CPU percentages use total machine
 
 ### See what uses CPU and memory
 
-Choose **Usage** in **Processes** or on your personal **Swarm** dashboard. Switch between **This Mac** and **Swarm** to compare the same view at both scales.
+On **This Mac**, choose **Usage** in **Processes**. In **Swarm**, first [add the Processes card](#arrange-tiles-in-swarm), then choose **Usage**. Switch between the dashboards to compare the same view at both scales.
 
 The Swarm card keeps **Usage** and **Tasks** side by side. Choose **Usage** to see which apps and agents are busy, or **Tasks** to see what they are doing. **More** opens the choices for **Process trees** and **Top processes**. The expand icon stays at the far right.
 
@@ -193,13 +193,15 @@ Keep the view open and try `Container CPU`, `OrbStack RAM` or `Docker disk write
 
 ## Swarm
 
-Select **Swarm** at the top of the window to see combined CPU, memory, disk I/O and network activity. The five busiest processes show their host, PID, share of Swarm CPU and memory. Select a process to inspect its host. Select **This Mac** to return to the local dashboard.
+Select **Swarm** at the top of the window to see combined CPU, memory, disk I/O and network activity above the host list. Select **This Mac** to return to the local dashboard.
 
-Byte switches to the combined readings with the dashboard. Choose **Hosts** to check coverage or **Changes** to compare recent activity. Select a reading below Byte to see spare CPU capacity, available memory, transfer rates or the top sampled process. Amber counts flag incomplete coverage. Byte waits for comparable readings before describing changes. Switching back restores the conversation for This Mac.
+To see the five busiest processes, [add the Processes card](#arrange-tiles-in-swarm). Each row shows the host, PID, share of Swarm CPU and memory. Select a process to inspect its host.
+
+With **Advisor** on, your guide switches to the combined readings with the dashboard. Choose **Hosts** to check coverage or **Changes** to compare recent activity. Select a reading below the guide to see spare CPU capacity, available memory, transfer rates or the top sampled process. Amber counts flag incomplete coverage. The guide waits for comparable readings before describing changes. Switching back restores the conversation for This Mac.
 
 ![Combined readings and five top processes above the host list](SwarmOverview.png)
 
-*The Swarm screenshots use simulated machines and readings.*
+*This example shows the optional Processes card. The Swarm screenshots use simulated machines and readings.*
 
 To compare machines while keeping the local charts, press `⌘K` or `M` from Processes. The **Swarm** button beside **Containers** opens the same list. The first row always shows This Mac. Use `⌘F` to filter remote rows, click a heading to sort or press `F` for a larger list. The list shows the processor under each name once the sampler identifies it. Hover for status and freshness.
 
@@ -313,9 +315,9 @@ Destinations and labels are in `~/Library/Application Support/MacRes/swarm.json`
 
 Press `B` or click the guide’s name to show or hide the panel. Analysis continues while the panel is hidden. Turning **Advisor** off in Settings stops its analysis and clears its journal, app patterns and questions. Charts, recording, saved History and Swarm reports keep working. Switching themes preserves both settings.
 
-Byte is the default guide. The [other themes](Themes.md) pair Expanse with Vega, Winamp Classic with Riff, macOS with Mica and Studio with Quill. The examples below work with every guide. The overview button reads **Recap**, **Briefing**, **Replay**, **Summary** or **Overview** depending on the guide.
+Mica is the guide for macOS, the default theme. The [other themes](Themes.md) pair Night Pixel with Byte, Expanse with Vega, Winamp Classic with Riff and Studio with Quill. The examples below work with every guide. The overview button reads **Recap**, **Briefing**, **Replay**, **Summary** or **Overview** depending on the guide.
 
-Press `⌘B` to ask a question. Try “What happened in the last 30 minutes?”, “Who was writing to disk?”, “RAM change”, “Energy 1h” or “GPU temperature”. Click **Recap**, **I/O bursts**, **Top apps**, a highlighted event or a summary reading for more detail. Type `help` for examples.
+Press `⌘B` to ask a question. Try “What happened in the last 30 minutes?”, “Who was writing to disk?”, “RAM change”, “Energy 1h” or “GPU temperature”. Click **Summary** (**Recap** in Night Pixel), **I/O bursts**, **Top apps**, a highlighted event or a summary reading for more detail. Type `help` for examples.
 
 Click the arrow beside a highlight or pattern to open that process. If several processes share the name, or it has closed, Processes opens filtered to it. Byte can’t look up a clock time or day such as “at 3pm” or “this morning”. Ask about a recent interval or press `⌘R` for older activity.
 
@@ -362,7 +364,7 @@ Byte checks about every ten seconds. Some findings can appear after 15–30 seco
 | Control-B | Hide or show the sidebar in Studio and themes based on it |
 | F / G | Toggle full list / group by application in Processes |
 | T | Open Tree from the Mac process views, return to Process from Tree, or toggle trees on the Swarm dashboard |
-| G in Swarm | Open Tasks from the CPU ranking or toggle launcher grouping in a tree |
+| G in Swarm | Open Tasks in the Processes card or a separate panel, or toggle launcher grouping in a tree |
 | S / R | Cycle sort key / reverse order in the process, container or host list |
 | W | Cycle estimated CPU, GPU and combined watts in Process |
 | Up, Down, Return | Select a process, container or host and inspect it |
