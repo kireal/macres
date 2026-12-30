@@ -16,7 +16,11 @@ fn sidebar_width(width: f32, gutter: f32, guide: bool) -> f32 {
     }
 }
 
-pub(super) fn mark(p: &Painter, area: Rect, pal: &Palette) {
+pub(super) fn mark(p: &Painter, area: Rect, pal: &theme::Design) {
+    if let Some(art) = &pal.mark {
+        p.image(art.texture(p.ctx()), area, art.uv(1., 0), Color32::WHITE);
+        return;
+    }
     let mid = area.center();
     let scale = area.width() / 36.;
     p.rect_filled(area, 10. * scale, pal.accent);
@@ -280,8 +284,8 @@ impl App {
         } else {
             format!("This Mac  ·  {} history", format::span(self.window))
         };
-        left(p, x, y + 17., desc, sans(12.5), pal.muted);
-        if r.left() <= RAIL {
+        let desc = left(p, x, y + 17., desc, sans(12.5), pal.muted);
+        let end = if r.left() <= RAIL {
             let (tone, state) = self.dashboard_status(ui.ctx());
             p.circle_filled(pos2(title.right() + 21., y - 7.), 3.5, tone.color(&pal));
             left(
@@ -291,8 +295,14 @@ impl App {
                 state,
                 sans(12.),
                 tone.color(&pal),
-            );
-        }
-        super::title_drag(ui, r.with_max_x(r.right() - 274.), 0);
+            )
+            .right()
+        } else {
+            title.right()
+        };
+        let draggable = r.with_max_x(r.right() - 274.);
+        let opening = draggable.with_min_x(end.max(desc.right()));
+        self.artwork.header(p, r, opening, &pal);
+        super::title_drag(ui, draggable, 0);
     }
 }

@@ -104,6 +104,43 @@ fn local_picker_pages_reload_edits_and_keep_the_active_pack_on_error() {
 }
 
 #[test]
+fn studio_packs_keep_their_mark_and_header_on_the_toolbar_rail_and_sidebar() {
+    use std::fs;
+    let dir = theme::pack::root().unwrap();
+    fs::create_dir(&dir).unwrap();
+    let night = theme::pack::preset(Skin::Night);
+    for file in ["mark.png", "skyline.png"] {
+        fs::write(dir.join(file), night.file(file).unwrap()).unwrap();
+    }
+    let data = serde_json::json!({"schema_version":1, "id":"sky", "name":"Sky",
+        "base":"studio", "header":"skyline.png", "mark":"mark.png"});
+    fs::write(dir.join("theme.json"), data.to_string()).unwrap();
+    let (ctx, mut app) = fixture();
+    app.theme = std::sync::Arc::new(theme::pack::Source::open(&dir).unwrap().design);
+    fs::remove_dir_all(dir).unwrap();
+    app.theme.install(&ctx);
+    app.byte.enabled = false;
+    let mark = app.theme.mark.as_ref().unwrap().texture(&ctx);
+    let header = app.theme.banner.as_ref().unwrap().texture(&ctx);
+    for size in [vec2(960., 630.), vec2(1024., 720.), vec2(1370., 840.)] {
+        render(&ctx, &mut app, size, vec![]);
+        let frame = render(&ctx, &mut app, size, vec![]);
+        assert!(
+            images(&frame).any(|m| m.texture_id == mark),
+            "mark at {size:?}"
+        );
+        let banner = images(&frame)
+            .find(|m| m.texture_id == header)
+            .unwrap_or_else(|| panic!("banner at {size:?}"))
+            .calc_bounds();
+        let speed = ctx
+            .read_response(ViewportId::ROOT.root_ui_id().with("speed"))
+            .unwrap();
+        assert!(banner.right() <= speed.rect.left());
+    }
+}
+
+#[test]
 fn custom_guide_and_banner_replace_the_ones_on_the_open_dashboard() {
     let (ctx, mut app) = launch_fixture(true, "byte");
     app.byte.enabled = true;
