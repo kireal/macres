@@ -85,6 +85,8 @@ The [dashboard benchmark](../src/ui/tests.rs) uses synthetic readings for 620 pr
 
 These timings cover layout and tessellation. They exclude collection, native window handling, the graphics driver and presentation. They vary with the workload and cannot predict frame rate.
 
-In the [app tracker benchmark](../src/patterns.rs), 512 simulated processes ran for one hour of sample time at two samples per second. Updating the tracker took 15.4 µs per tick on average. Its bins reserved 4.5 MiB. Preparing reports for all three windows together took 0.93 ms on average.
+The [app tracker benchmark](../src/patterns.rs) follows 512 simulated processes for an hour at two samples per second. Four processes are busy. The measured intervals and sparse activity counters together reserve 2.52 MiB on Apple silicon, down from 4.50 MiB. If every process is busy in every interval, the buffers still reserve 4.50 MiB. These figures exclude queue headers and allocator overhead.
+
+To compare CLI peak memory across builds, run `python3 scripts/measure-reports.py target/debug/macres` and optionally append another binary path. The [benchmark](../scripts/measure-reports.py) uses a temporary profile with four hosts and 10,080 minute buckets each. Read the `peak memory footprint` line in bytes for each format. Compare the same build profile and repeat runs to account for allocator variation. The CLI holds the final response until all queries succeed, so longer JSON output still needs more space.
 
 A separate headless check with live M4 counters, motion and Byte took 0.3787 CPU seconds in 20.02 seconds, or 0.189% of total ten-core capacity. It collected 20 samples and prepared 135 frames. The measurement covers the test process only. It excludes the external network helper, the native window and Metal presentation.

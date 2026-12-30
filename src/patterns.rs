@@ -187,7 +187,15 @@ impl Process {
             .is_some_and(|b| b.start() + SLOT <= end - HOUR)
         {
             let expired = self.bins.pop_front().unwrap();
-            self.activity.pop_front_if(|a| a.index == expired.index);
+            if self
+                .activity
+                .pop_front_if(|a| a.index == expired.index)
+                .is_some()
+                && self.activity.is_empty()
+            {
+                // A long-lived app may idle for hours after a busy period.
+                self.activity.shrink_to_fit();
+            }
         }
         // A single reading can straddle a bin boundary. Split its integral
         // but never count a single rising edge twice.
@@ -850,6 +858,14 @@ mod tests {
                 .for_pid(1)
                 .any(|k| k == Kind::HeavyWrites { bytes: 4000 * MB })
         );
+        s.host.processes[0].write_bps = 0;
+        s.host.processes[0].network_bps = Some(0);
+        s.gpu.as_mut().unwrap().processes.insert(1, 0.);
+        for t in (3610..=7230).step_by(5) {
+            tracker.push(start + Duration::from_secs(t), &s, true);
+        }
+        assert_eq!(tracker.live[&1].activity.capacity(), 0);
+        assert!(tracker.report(3600).findings.is_empty());
     }
 
     #[test]

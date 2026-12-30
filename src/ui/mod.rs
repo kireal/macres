@@ -748,9 +748,6 @@ impl App {
         self.swarm.exploring =
             self.viewer.exploring() && (self.swarm.background || self.table.pane == Pane::Swarm);
         let visible = self.swarm.mirrored || ctx.input(|i| i.viewport().visible() != Some(false));
-        if !visible {
-            chart::release_meshes(ctx);
-        }
         let detail = match self.dialog {
             Some(Dialog::Mac(index)) if visible => index.checked_sub(1),
             _ => None,
@@ -1401,6 +1398,12 @@ impl eframe::App for App {
         self.save_display();
     }
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // A viewer may still need readings while the desktop is covered.
+        // An on-demand screenshot will draw fresh geometry if requested.
+        let shown = ctx.input(|i| i.viewport().visible() != Some(false));
+        if !shown {
+            chart::release_meshes(ctx);
+        }
         // Quit still ends the app through on_exit. A snapshot window has no
         // work to continue, so let it close.
         if self.capture.is_none() && ctx.input(|i| i.viewport().close_requested()) {
@@ -1426,9 +1429,7 @@ impl eframe::App for App {
         let inbox = self.monitor.take();
         let active = self.table.pane == Pane::Containers
             && !self.schedule.paused
-            && (self.capture.is_some()
-                || self.viewer.watching()
-                || ctx.input(|i| i.viewport().visible() != Some(false)));
+            && (self.capture.is_some() || self.viewer.watching() || shown);
         if self.table.pane != Pane::Containers || (!active && !self.schedule.paused) {
             // A pause preserves only a snapshot of the open view. Never
             // present readings from an earlier visit as the current list.

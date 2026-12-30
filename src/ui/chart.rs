@@ -1109,7 +1109,8 @@ mod tests {
 
     #[test]
     fn chart_cache_reuses_visible_meshes_and_releases_closed_panels() {
-        let ctx = Context::default();
+        use eframe::App as _;
+        let (ctx, mut app) = crate::ui::tests::fixture();
         let draw = |trace: &Trace, top| {
             let mut out = ctx.run_ui(RawInput::default(), |ui| {
                 let plot = draw_trace(
@@ -1160,7 +1161,10 @@ mod tests {
             .clear();
         assert!(series.upgrade().is_none());
         let last = draw(&first, 50.);
-        release_meshes(&ctx);
+        let mut raw = RawInput::default();
+        raw.viewports.entry(ViewportId::ROOT).or_default().occluded = Some(true);
+        let mut frame = eframe::Frame::_new_kittest();
+        let _ = ctx.run_logic(&raw, |ctx| app.logic(ctx, &mut frame));
         assert!(last.upgrade().is_none());
     }
 
