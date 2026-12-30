@@ -1,0 +1,4 @@
+interface:
+  display_name: "MacRes Themes"
+  short_description: "Create, validate and apply local MacRes themes"
+  default_prompt: "Use $macres-theme to create and apply a deep blue MacRes theme with mint graphs and a guide named Pip."

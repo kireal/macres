@@ -117,21 +117,23 @@ jobs:
 
           **New in this release**
 
-          - Switch between **Process**, **Tree**, **Usage** and **Tasks** on This Mac. The controls stay in place as the process count changes.
-          - Open [Usage](https://github.com/kireal/macres/blob/v0.6.0/docs/Guide.md#graph-a-group) on your Mac or personal Swarm. Select an app or agent to graph up to five minutes of CPU and RAM, then select an activity to isolate one machine. Local readings can also show disk I/O and estimated power.
-          - Open [Tasks](https://github.com/kireal/macres/blob/v0.6.0/docs/Guide.md#tasks-across-machines) to see what an agent launched and how much it uses on each host. Follow a reported SSH handoff in **Run tree**. Grouping runs locally and needs no AI account.
-          - Ask Byte “Which task uses the most RAM?” or open [Report → Tasks now](https://github.com/kireal/macres/blob/v0.6.0/docs/SwarmAnalytics.md#report-on-tasks) to compare the personal Swarm with one machine and copy a summary.
-          - Monitor [Fleets](https://github.com/kireal/macres/blob/v0.6.0/docs/CLI.md#monitor-a-fleet) such as AWS Spot workers separately from saved SSH hosts. A launcher reports its workers with `macres swarm sync`.
+          - Press `⌘,` or `F1` and choose a portrait under **Theme**. [Compare the five themes](https://github.com/kireal/macres/blob/v0.6.2/docs/Themes.md). Night Pixel with Byte remains the default. Try Expanse with Vega, Winamp Classic with Riff, macOS with Mica or Studio with Quill.
+          - Winamp Classic shows CPU, GPU, memory, power, network and disk history as equalizer-style LED bars on the dashboard.
+          - Studio pairs a light dashboard and a collapsible navigation sidebar with Quill the owl. The guide also appears in Swarm History, Tasks now and the Agent Board.
+          - Press `⌘L` to arrange This Mac. Drag to move or resize tiles, hide or restore them, try presets and undo changes before saving. Your layout stays in place when you change themes.
+          - Make a theme with `macres theme new harbor --base studio` or ask the skill to create one. Edit the JSON and optional PNGs, then apply your changes without rebuilding. See the [five packs and format rules](https://github.com/kireal/macres/tree/v0.6.2/themes) and [Aurora example](https://github.com/kireal/macres/tree/v0.6.2/docs/theme-packs/aurora).
+          - Switch themes even while paused. Each companion explains the same readings in its own words. MacRes keeps your draft and time window, and the browser viewer follows your selection.
+          - Preview a theme for one launch with `macres --theme expanse`. Save your choice with `macres theme set studio` or the [bundled local skill](https://github.com/kireal/macres/blob/v0.6.2/docs/Themes.md#install-the-local-theme-skill), even with MacRes closed.
 
           **Upgrading**
 
-          Quit MacRes and run `brew update` followed by `brew upgrade --cask kireal/tap/macres` once the [tap](https://github.com/kireal/homebrew-tap) lists 0.6.0. Check `macres --version` before using the new fleet and task options.
+          Quit MacRes with `⌘Q` and run `brew update` followed by `brew upgrade --cask kireal/tap/macres` once the [tap](https://github.com/kireal/homebrew-tap) lists 0.6.2. Check `macres --version` afterwards.
 
           MacRes keeps existing history. It saves the latest reading about every five seconds and the current minute about every ten seconds. An unexpected shutdown can lose the last batch.
 
-          [Read the guide](https://github.com/kireal/macres/blob/v0.6.0/docs/Guide.md) for shortcuts, data sources and privacy. Sensor availability depends on your Mac. Per-process watts are estimates.
+          [Read the guide](https://github.com/kireal/macres/blob/v0.6.2/docs/Guide.md) for shortcuts, data sources and privacy. Sensor availability depends on your Mac. Per-process watts are estimates.
 
-          This build is ad hoc signed and has no Apple notarization. macOS may show a warning. [Check your download](https://github.com/kireal/macres/blob/v0.6.0/docs/Guide.md#check-your-download) and confirm you trust the source before opening it.
+          This build is ad hoc signed and has no Apple notarization. macOS may show a warning. [Check your download](https://github.com/kireal/macres/blob/v0.6.2/docs/Guide.md#check-your-download) and confirm you trust the source before opening it.
 
           **SHA256SUMS.txt** covers the disk image, portable ZIP and **MacRes-source.zip**.
           NOTES

@@ -50,15 +50,36 @@ shasum -a 256 MacRes-apple-silicon.dmg
 
 For the portable ZIP, use `shasum -a 256 MacRes-apple-silicon.zip`. Compare the full result with the line for that file. If they differ, discard the file and check the release version. When all three packages and the checksum file are together, `shasum -a 256 -c SHA256SUMS.txt` verifies them all.
 
+## Arrange tiles on This Mac
+
+Click **Layout** beside uptime, press `⌘L` or choose **View → Edit Layout**. You can also open the editor in Settings or right-click a tile to start with a size change or hide that tile.
+
+- **Move** a chart by dragging it. The other charts make room before you drop it. Release outside the tiles or press `Esc` during a drag to abandon that move. Use the arrow buttons to move one place at a time.
+- **Resize** with **S**, **M** or **L**, or drag the handle on the tile’s edge. When a single tile fills the row, drag its bottom handle to change its height.
+- **Hide** a tile with **×**. Click its name under **Add back** to restore its position and size.
+- **Presets** offers Essentials, Compute, Transfers and Processes only. Choose **Reset** for the original six tiles.
+
+**Undo** (`⌘Z`) and **Redo** (`⇧⌘Z`) work across moves, size changes and presets. **Done** (`⌘Return`) applies the layout. **Cancel** or `Esc` discards the draft. MacRes saves the applied layout when you close the window or quit.
+
+With the keyboard, use `←` and `→` to select a tile, hold `Shift` to move it, press `+` or `−` to resize and press `Delete` to hide it. Press `A` to focus **Add back**, then `Tab` to choose a tile and `Return` to restore it.
+
+The `1`–`6` shortcuts still open CPU, GPU, Memory, Power, Network and Disk I/O in that order, even for hidden tiles. Swarm and exported snapshots keep their own layouts. The browser’s Explore view adapts to its screen. Mirror shows your window.
+
+| [Edit Layout](themes/index.html#studio/edit) | [Rearranged dashboard](themes/index.html#studio/layout) |
+| --- | --- |
+| [![Drag handles, size selectors and remove buttons in Studio](themes/studio-edit.webp)](themes/studio-edit.webp) | [![Network moved first and enlarged, with Power hidden](themes/studio-layout.webp)](themes/studio-layout.webp) |
+
 ## Read a chart
 
 Hover over a graph to see the value at the pointer. The readout stays in one place as you move. Click a panel or press a number from `1` to `6`. In the detail view, move or drag across the chart to add a sample column beside the current, minimum, average and peak readings. The time above that column tells you how far back you’re looking. Press `Esc` to return.
 
 Choose **30s**, **1m**, **5m**, **15m**, **30m** or **1h** below the dashboard, inside a panel or in Settings. Until the range fills up, the footer shows how much history is available. The graph range and Byte’s lookback period are independent.
 
-When sampling pauses, the graph holds its position until a fresh reading arrives. The line then connects the measurements on either side. Hover over an interval with no data to see **No sample**. Paused time stays out of the averages.
+When sampling pauses, the graph holds its position until a fresh reading arrives. Curves connect the measurements on either side. [Winamp Classic](Themes.md#read-winamp-classic-charts) leaves unmeasured columns dark. Hover over an interval with no data to see **No sample**. Paused time stays out of the averages.
 
-- **CPU** shows a strip of core meters just above Power. Hover for the load on one core. In the detail view, hover over a core for its active clock when available. E, P and S indicate efficiency, performance and super cores. When the Mac reports temperature, the panel adds a gold graph in degrees Celsius. The two graphs share the sample column. One missed reading leaves the current temperature blank. A second hides the temperature graph.
+In Winamp Classic, the lit segments in each dashboard column show the time-weighted average. A bright tick marks the highest reading. Point at the tick to inspect a short burst. Detail panels keep curves when several readings overlap.
+
+- **CPU** shows a strip of core meters when there’s room. Hover for the load on one core. In the detail view, hover over a core for its active clock when available. E, P and S indicate efficiency, performance and super cores. When the Mac reports temperature, the panel adds a gold graph in degrees Celsius. The two graphs share the sample column. One missed reading leaves the current temperature blank. A second hides the temperature graph.
 - **GPU** shows graphics activity, clocks and memory. GPU memory comes from the same unified RAM as app memory. The panel separates GPU device load from time spent in active frequency states.
 - **Memory** shows pressure, wired and compressed memory, and swap.
 - **Power** shows available meters, fans and battery readings. The label beside the main number shows its scope. Fanless Macs have no fan reading.
@@ -257,7 +278,7 @@ Choose **Disconnect** to stop monitoring a host for the session or **Connect** t
 
 ### Connections and recording
 
-**Settings → History** has two independent controls.
+Open **Settings → History** in any theme, or choose **History** in the Studio sidebar. Closing History returns you to Settings or the dashboard, whichever you came from. Both routes offer the same two controls.
 
 - **Monitor saved hosts** defaults to **Only in Swarm**. Closing the Swarm view ends its connections. Choose **While MacRes is open** to start SSH automatically and continue in other views, including when the app is hidden. The Mac must stay awake.
 - **Record on this Mac** defaults to **Load only**. Choose **Load + processes** to save sampled top process names for seven days. **Off** stops new recording. Existing records remain until their retention period expires or you choose **Clear history → Delete all**. The [CLI guide](CLI.md) explains what is stored and how to query it.
@@ -278,6 +299,10 @@ Destinations and labels are in `~/Library/Application Support/MacRes/swarm.json`
 
 ## Ask Byte
 
+The dashboard starts with the guide hidden. Press `B` or click the guide’s name to show it. Press `⌘B` to open the question field directly. MacRes keeps your saved panel preference when you upgrade or change themes.
+
+Byte is the default guide. The [other themes](Themes.md) pair Expanse with Vega, Winamp Classic with Riff, macOS with Mica and Studio with Quill. The examples below work with every guide. The overview button reads **Recap**, **Briefing**, **Replay**, **Summary** or **Overview** depending on the guide.
+
 Press `⌘B` to ask a question. Try “What happened in the last 30 minutes?”, “Who was writing to disk?”, “RAM change”, “Energy 1h” or “GPU temperature”. Click **Recap**, **I/O bursts**, **Top apps**, a highlighted event or a summary reading for more detail. Type `help` for examples.
 
 Click the arrow beside a highlight or pattern to open that process. If several processes share the name, or it has closed, Processes opens filtered to it. Byte can’t look up a clock time or day such as “at 3pm” or “this morning”. Ask about a recent interval or press `⌘R` for older activity.
@@ -290,7 +315,7 @@ On **This Mac**, Byte uses the selected **15 minutes**, **30 minutes** or **1 ho
 
 Byte uses local rules without an account or network service. Byte’s journal and questions stay in memory and disappear on exit. The [SQLite archive](CLI.md) persists separately from that journal. A disk leader’s total counts only the intervals it led. An asterisk marks incomplete coverage.
 
-Move the pointer across Byte’s desk, hover over the mug or plant, or click Byte to say hello. A selected answer stays on its topic when Byte waves. Click the bubble to return to automatic observations. Set smooth updates to Off if you prefer a still desk.
+Click the portrait during automatic observations or ask “Who are you?” for an introduction. A click during a selected answer keeps that topic open. Click the bubble to return to automatic observations. Turn the guide’s **reactions** off in Settings if you prefer a still portrait.
 
 ### App patterns
 
@@ -316,11 +341,12 @@ Byte checks about every ten seconds. Some findings can appear after 15–30 seco
 | Space or Command-P | Pause or resume sampling |
 | 1–6 or Command-1–6 | CPU, GPU, memory, power, network or disk |
 | Command-0 / Command-7 | Dashboard / full process list |
+| Command-L | Open or resume the [layout editor](#arrange-tiles-on-this-mac) |
 | C / Command-8 | Toggle Containers / open Containers |
 | M / Command-K | Toggle Swarm / open Swarm |
 | Command-R | Open the Swarm report |
 | Command-9 | Open App Patterns |
-| B / Command-B | Toggle Byte / ask a question |
+| B / Command-B | Toggle the current guide / ask a question |
 | F / G | Toggle full list / group by application in Processes |
 | T | Open Tree from the Mac process views, return to Process from Tree, or toggle trees on the Swarm dashboard |
 | G in Swarm | Open Tasks from the CPU ranking or toggle launcher grouping in a tree |
@@ -335,9 +361,11 @@ Byte checks about every ten seconds. Some findings can appear after 15–30 seco
 
 ## Settings
 
-Choose a sample interval of 0.5, 1, 2 or 5 seconds for all hosts. **Smooth updates** animates charts and meters. **Byte reactions** controls the portrait separately. Both follow the Mac’s Reduce Motion preference when set to **System**. Turn smooth updates off and leave reactions on to keep Byte responsive between readings, even at five-second intervals. MacRes keeps sampling in the background while the computer is awake. Pause to stop sampling, the network helper and any Swarm connections. On resume, a fresh pair of samples supplies the first rates.
+In **MacRes 0.6.2** or later, press `⌘,` or `F1` and choose a portrait under **Theme** to change the dashboard and its companion. Night Pixel is the default. You can [compare all five designs](Themes.md), [create your own pack](Themes.md#extend-the-collection) or [use the local theme skill](Themes.md#install-the-local-theme-skill). When local packs are available, choose **Local** above the portraits. Select a theme again to reload edits. Switching themes preserves your tile layout, graph range, filter, pause state and conversation.
 
-Closing the window hides MacRes. Sampling, recording and viewer sharing continue. Click its Dock icon to return, or press `⌘Q` to quit.
+Choose a sample interval of 0.5, 1, 2 or 5 seconds for all hosts. **Smooth updates** animates charts and meters. **Byte reactions** takes the current guide’s name and controls the portrait separately. Both follow the Mac’s Reduce Motion preference when set to **System**. Turn smooth updates off and leave reactions on to keep the guide responsive between readings, even at five-second intervals. MacRes keeps sampling in the background while the computer is awake. Pause to stop sampling, the network helper and any Swarm connections. On resume, a fresh pair of samples supplies the first rates.
+
+From 0.6.1, closing the window hides MacRes. Sampling, recording and viewer sharing continue. Click its Dock icon to return, or press `⌘Q` to quit. In earlier versions, closing the window quits.
 
 MacRes saves preferences when you close the window or quit, in `~/Library/Application Support/MacRes/preferences.ini`. Recording, background SSH choices and the viewer’s port and hostname save immediately when applied. The [History controls](#connections-and-recording) apply independently of the visible graph window.
 
@@ -354,6 +382,7 @@ To start an installed copy from Terminal, use its executable directly.
 ```sh
 app=/Applications/MacRes.app/Contents/MacOS/MacRes
 "$app" --view processes --size 1440x850
+"$app" --theme expanse --view byte
 "$app" --still --counters-only
 "$app" --snapshot "$HOME/Desktop/MacRes.png" --private --after 30
 ```
@@ -361,8 +390,9 @@ app=/Applications/MacRes.app/Contents/MacOS/MacRes
 Adjust the path if you installed the app in your own Applications folder. For a local build, set `app=dist/MacRes.app/Contents/MacOS/MacRes`.
 
 - `--view` accepts `dashboard`, `byte`, `patterns`, `processes`, `groups`, `tree`, `tasks`, `usage`, `containers`, `swarm`, `swarm-overview`, `swarm-tree`, `swarm-groups`, `swarm-tasks`, `swarm-usage`, `swarm-byte`, `swarm-settings`, `history`, `report`, `agents`, `fleets`, `fleet-tree`, `fleet-launchers`, `fleet-tasks`, `cpu`, `gpu`, `memory`, `power`, `network`, `disk`, `settings` and `licenses`.
+- `--theme` accepts `night`, `expanse`, `winamp`, `macos`, `studio` and installed local IDs from `macres theme list`. It previews the theme for this launch. To save one, use Settings in a normal session or [`macres theme set`](CLI.md#choose-a-theme). Snapshots ignore saved preferences and default to Night Pixel.
 - `--view groups` opens the dashboard with application grouping on for this launch.
 - `--size WIDTHxHEIGHT` uses logical points. PNGs use the display’s backing resolution.
-- `--still` starts with chart motion and Byte reactions off. `--counters-only` skips optional Apple silicon sensors for that session.
+- `--still` starts with chart motion and guide reactions off. `--counters-only` skips optional Apple silicon sensors for that session.
 - `--snapshot PATH` saves a PNG and closes the window. Snapshots always skip history recording, saved Swarm hosts and SSH connections, even without `--private`. Explicit `--view report`, `--view agents` and fleet snapshots (including `fleet-tasks`, `fleet-tree` and `fleet-launchers`) read the selected local data and omit the dashboard. Process and task snapshots skip the personal agent board. Use `--private` to hide identifying labels, processes and job details. `--after` accepts 1–900 seconds and defaults to 10. Choose an existing folder you can write to. If macOS asks for access to an external drive, you can save the snapshot in your home folder instead.
 - `--private` masks app and process names, PIDs, fleet names and worker identities, container and engine identifiers, image names, status messages and selected hardware labels in snapshots. It preserves group counts and totals and omits App Patterns. Inspect the image before sharing. Capacities, uptime, CPU layout and activity can still be visible.

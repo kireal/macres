@@ -1,6 +1,6 @@
 [package]
 name = "macres"
-version = "0.6.0"
+version = "0.6.2"
 repository = "https://github.com/kireal/macres"
 edition = "2024"
 rust-version = "1.95"
@@ -21,7 +21,6 @@ rusqlite = { version = "0.44.0", default-features = false, features = ["bundled"
 
 [build-dependencies]
 cc = "1"
-png = "0.18"
 
 [profile.release]
 opt-level = 3

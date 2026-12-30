@@ -30,7 +30,7 @@ stage="$(mktemp -d "$PWD/target/package/build.XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 if (( check )); then
   cargo fmt --check
-  rustfmt --edition 2024 --check scripts/icon.rs
+  rustfmt --edition 2024 --check scripts/dmg-skyline.rs
   xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework WebKit \
     scripts/check-viewer.m -o "$stage/check-viewer"
   "$stage/check-viewer"
@@ -45,9 +45,15 @@ resources="$app/Contents/Resources"
 mkdir -p "$resources" "$app/Contents/MacOS"
 cp native/Info.plist "$app/Contents/"
 cp LICENSE THIRD-PARTY.txt "$resources/"
+mkdir -p "$resources/skills"
+cp -R .agents/skills/macres-theme "$resources/skills/"
+for path in themes/*/theme.json; do
+  dir="$(dirname "$path")"
+  mkdir -p "$resources/$dir"
+  cp "$path" "$dir"/*.png "$resources/$dir/"
+done
 cp target/release/macres "$app/Contents/MacOS/MacRes"
-rustc --edition 2024 -O scripts/icon.rs -o "$stage/draw"
-"$stage/draw" | python3 scripts/iconset.py "$stage/MacRes.iconset"
+bash scripts/iconset.sh "$stage/MacRes.iconset"
 iconutil -c icns "$stage/MacRes.iconset" -o "$resources/MacRes.icns"
 plutil -lint "$app/Contents/Info.plist"
 lipo "$app/Contents/MacOS/MacRes" -verify_arch arm64
@@ -56,9 +62,10 @@ codesign --verify --strict --deep --verbose=2 "$app"
 ditto -c -k --keepParent "$app" "$stage/MacRes-apple-silicon.zip"
 archives=(MacRes-apple-silicon.zip)
 if (( dmg )); then
+  rustc --edition 2024 scripts/dmg-skyline.rs -o "$stage/draw-skyline"
   xcrun clang -fobjc-arc -Wall -Werror -framework AppKit -framework CoreText \
     scripts/dmg-art.m -o "$stage/draw-background"
-  "$stage/draw" --skyline | "$stage/draw-background" "$stage"
+  "$stage/draw-skyline" | "$stage/draw-background" "$stage"
   if command -v uv >/dev/null; then
     uv run --no-project --script scripts/package_dmg.py "$stage"
   else

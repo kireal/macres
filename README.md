@@ -2,7 +2,7 @@
 
 [![macOS CI](https://github.com/kireal/macres/actions/workflows/macos.yml/badge.svg?branch=main)](https://github.com/kireal/macres/actions/workflows/macos.yml)
 
-A pixel-art resource monitor for **Apple silicon Macs**, written in Rust and rendered with Metal. Watch CPU, GPU, memory, power, network and disk activity, then ask Byte what happened while you were away.
+A resource monitor for **Apple silicon Macs**, written in Rust and rendered with Metal. Watch CPU, GPU, memory, power, network and disk activity, then ask your companion what happened while you were away. Start with Byte in a pixel-art city or [choose another theme](docs/Themes.md).
 
 **[Download MacRes for Apple silicon](https://github.com/kireal/macres/releases/latest/download/MacRes-apple-silicon.dmg)** · [Portable ZIP](https://github.com/kireal/macres/releases/latest/download/MacRes-apple-silicon.zip) · [Releases and checksums](https://github.com/kireal/macres/releases/latest)
 
@@ -16,7 +16,7 @@ brew install --cask kireal/tap/macres
 
 Requires an M-series Mac with macOS 13 or later. Tested on an M4 running macOS 15.8.3. The app is ad hoc signed and has no Apple notarization. [Check your download](docs/Guide.md#check-your-download) or [upgrade with Homebrew](docs/Guide.md#homebrew).
 
-This page follows `main`. **Process trees, Usage, Tasks and Fleets require MacRes 0.6.0 or later.** Check the [latest release](https://github.com/kireal/macres/releases/latest) for the version in the download. In Finder, select MacRes and press `⌘I` to check your installed version.
+This page follows `main`. **Theme selection requires MacRes 0.6.2 or later.** Process trees, Usage, Tasks and Fleets require 0.6.0 or later. Check the [latest release](https://github.com/kireal/macres/releases/latest) for the version in the download. In Finder, select MacRes and press `⌘I` to check your installed version.
 
 ![MacRes dashboard with six live charts, a sortable process list and Byte explaining a rise in one app’s memory use](docs/MacRes.png)
 
@@ -24,6 +24,9 @@ This page follows `main`. **Process trees, Usage, Tasks and Fleets require MacRe
 
 ## Try it
 
+- **[Choose a theme](docs/Themes.md).** Press `⌘,` and select a portrait under **Theme**. Try Night Pixel with Byte, Expanse with Vega, [Winamp Classic](docs/Themes.md#read-winamp-classic-charts) with Riff, macOS with Mica or [Studio](docs/Themes.md#studio-and-quill) with Quill. You can also run `macres theme set studio` or use the bundled [theme skill](docs/Themes.md#install-the-local-theme-skill).
+- **[Make your own theme](docs/Themes.md#extend-the-collection).** Each [preset](themes/) is a JSON file with PNGs. Run `macres theme new harbor --base studio`, edit the copy and apply it with `macres theme set harbor`. The skill can create one for you. [Try Aurora with Lumi](docs/Themes.md#try-aurora).
+- **[Arrange the dashboard](docs/Guide.md#arrange-tiles-on-this-mac).** Press `⌘L` or click **Layout**. Drag tiles and their edges, hide or restore charts, try presets and undo changes. Choose **Done** to keep the layout across themes.
 - **Inspect a chart.** Hover to read a sample in a fixed spot. Click a panel to compare that sample with the current, minimum, average and peak readings. Choose a range from 30 seconds to one hour.
 - **Check individual cores.** Hover over a meter above Power for one core’s load. Press `1` to compare CPU load with temperature and see clocks for each core. Press `2` for GPU activity and unified memory.
 - **Find a process.** Press `⌘F`, type `cpu>2 ram>1g` and click a heading to sort. Press `G` to group apps with their helpers. Open a group and choose **Show processes** to inspect its members. Press `W` to compare CPU, GPU and combined power estimates.
@@ -34,15 +37,15 @@ This page follows `main`. **Process trees, Usage, Tasks and Fleets require MacRe
 - **See what an agent launched.** On the Swarm dashboard, choose [Tasks](docs/Guide.md#tasks-across-machines). Each row shows where the work runs and how many CPU cores and how much RAM it uses. Click a task for the split by machine. Choose **Run tree** to trace a reported SSH handoff.
 - **Find the busiest task.** Ask Byte “Which task uses the most RAM?” Open [Report → Tasks now](docs/SwarmAnalytics.md#report-on-tasks) to compare machines and copy a snapshot of one machine or the personal Swarm.
 - **Monitor separate fleets.** Watch workers from a launcher such as an AWS Spot job in **Swarm → Fleets**, which appears after the first report. An agent [reports the latest roster](docs/CLI.md#monitor-a-fleet) without adding SSH hosts or changing personal capacity. Check for `swarm sync` in `macres swarm --help` to confirm your build supports it.
-- **Replay Swarm history.** Press `⌘R` for the [pixel-art report](docs/SwarmAnalytics.md). Compare host timelines, sampled apps and workload fit over the last hour, day or week. Open **Swarm → Agents** to see who reported each job and why.
+- **Replay Swarm history.** Press `⌘R` for the [Swarm report](docs/SwarmAnalytics.md). Compare host timelines, sampled apps and workload fit over the last hour, day or week. Open **Swarm → Agents** to see who reported each job and why.
 - **Inspect a burst.** Hover over the labeled point on a quiet CPU, GPU, network or disk chart. Byte compares the burst with the quiet level and can identify a local process that was busy at the same time.
-- **Ask Byte.** Press `⌘B` and try “What happened in the last 30 minutes?” or “Which apps are growing?” Open [App Patterns](docs/Guide.md#app-patterns) with `⌘9` for rising RAM use, repeated bursts and sustained load. Try `CPU for Final Cut Pro` or `PID 1234`. On This Mac, Byte uses the last hour of this session. In Swarm, try `recap 30m` or `efficiency 7d` against the archive.
-- **Say hello.** Move across Byte’s desk, hover over the mug or plant, then click Byte for a wave. Click the speech bubble to return to automatic updates.
-- **Tune the display.** Press `⌘,` to set the sampling interval, chart motion and Byte reactions independently. Press `Space` to pause.
+- **Ask Byte.** The guide starts hidden. Press `B` to show it or `⌘B` to ask “What happened in the last 30 minutes?” or “Which apps are growing?” Open [App Patterns](docs/Guide.md#app-patterns) with `⌘9` for rising RAM use, repeated bursts and sustained load. Try `CPU for Final Cut Pro` or `PID 1234`. On This Mac, Byte uses the last hour of this session. In Swarm, try `recap 30m` or `efficiency 7d` against the archive.
+- **Say hello.** Click the portrait during automatic updates or ask “Who are you?” with `⌘B`. Click the speech bubble to return to automatic updates.
+- **Tune the display.** Press `⌘,` to set the sampling interval, chart motion and companion reactions independently. Press `Space` to pause.
 
 Temperature, fan and power readings depend on your Mac. Press `4` to see the power source. **SMC** identifies the system meter. **CPU + GPU** covers only those two components. Process watts are estimates. A dash marks a missing reading or a counter that needs another sample.
 
-[User guide](docs/Guide.md) · [Shortcuts](docs/Guide.md#controls) · [Process filters](docs/Guide.md#find-a-process) · [How readings work](docs/Measurements.md)
+[User guide](docs/Guide.md) · [Theme guide](docs/Themes.md) · [Compare themes offline](docs/themes/index.html) · [Shortcuts](docs/Guide.md#controls) · [Process filters](docs/Guide.md#find-a-process) · [How readings work](docs/Measurements.md)
 
 ## Query recent and past load
 
