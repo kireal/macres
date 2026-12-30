@@ -2,7 +2,7 @@
 use super::*;
 use crate::ui::{
     App, Dialog,
-    tests::{click_at, click_label, fixture, key, labels, render},
+    tests::{click_at, click_label, designs, fixture, key, labels, render},
 };
 
 fn host(name: &str, label: &str) -> Peer {
@@ -235,6 +235,62 @@ fn settings_add_by_enter_open_a_row_and_remove_only_after_confirmation() {
     assert!(app.swarm.peers.is_empty());
     click_label(&ctx, &mut app, size, "Open Swarm");
     assert_eq!(app.dialog, None);
+}
+
+#[test]
+fn compact_swarm_keeps_host_warnings_and_editor_actions_in_view() {
+    let size = vec2(960., 630.);
+    for theme in designs() {
+        let (ctx, mut app) = fixture();
+        app.theme = theme;
+        app.theme.install(&ctx);
+        app.private = true;
+        app.table.pane = Pane::Swarm;
+        app.swarm.show_fleets = true;
+        app.swarm.peers = (1..=5)
+            .map(|i| host(&format!("build-{i}"), &format!("Build {i}")))
+            .collect();
+        render(&ctx, &mut app, size, vec![]);
+        app.swarm.peers[1].status = Status::Trouble(Failure::CheckKey, None);
+
+        // A text galley can exist even when the scroll area's scissor cuts
+        // through the last row. Check the painted extent before clicking.
+        let visible = |out: &FullOutput, text: &str| {
+            out.shapes
+                .iter()
+                .find_map(|s| {
+                    let Shape::Text(t) = &s.shape else {
+                        return None;
+                    };
+                    let r = Rect::from_min_size(t.pos, t.galley.size());
+                    (t.galley.text() == text && s.clip_rect.contains_rect(r)).then_some(r)
+                })
+                .unwrap_or_else(|| panic!("clipped or missing {text}"))
+        };
+        let out = render(&ctx, &mut app, size, vec![]);
+        let warning = visible(&out, "Verify key");
+        assert!(visible(&out, "Build 2").bottom() <= warning.top());
+        click_at(&ctx, &mut app, size, warning.center());
+        assert_eq!(app.dialog, Some(Dialog::Mac(2)));
+        click_label(&ctx, &mut app, size, "Containers");
+        assert!(app.swarm.peers[1].watch.host.containers);
+        let out = render(&ctx, &mut app, size, vec![]);
+        let offline = visible(
+            &out,
+            "Process readings are unavailable while this host is offline.",
+        );
+        let waiting = visible(&out, "Waiting for the host…");
+        assert_eq!(offline.center().y, waiting.center().y);
+        click_label(&ctx, &mut app, size, "Edit");
+        assert_eq!(app.dialog, Some(Dialog::Swarm));
+        click_label(&ctx, &mut app, size, "Windows via WSL");
+        let out = render(&ctx, &mut app, size, vec![]);
+        assert!(visible(&out, "SSH  ·  build-4").bottom() < visible(&out, "Open Swarm").top());
+        click_label(&ctx, &mut app, size, "Save & connect");
+        let saved = &app.swarm.peers[1].watch.host;
+        assert_eq!(saved.source, config::Source::WindowsWsl);
+        assert!(!saved.containers, "a different source needs a new opt-in");
+    }
 }
 
 #[test]

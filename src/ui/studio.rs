@@ -280,7 +280,7 @@ impl App {
         );
         let desc = if combined {
             let (live, total) = self.swarm.coverage();
-            format!("{live} of {total} hosts reporting")
+            format!("{live} of {total} {} reporting", format::hosts(total))
         } else {
             format!("This Mac  ·  {} history", format::span(self.window))
         };

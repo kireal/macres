@@ -7,7 +7,16 @@ use crate::telemetry::{
 };
 use eframe::App as _;
 
+mod dashboard_controls;
 pub(super) mod guide_navigation;
+
+/// Walk every built-in design and the installable Aurora example.
+pub(super) fn designs() -> impl Iterator<Item = std::sync::Arc<theme::Design>> {
+    Skin::ALL
+        .into_iter()
+        .map(Skin::design)
+        .chain([guide_navigation::aurora()])
+}
 
 #[test]
 fn pulse_icon_matches_macos_dock_insets() {
@@ -1633,6 +1642,22 @@ fn isolated_peak_speaks_in_dock_and_in_compact_card_without_changing_conversatio
                 let mut moved = hover;
                 moved.spike.at += Duration::from_millis(1);
                 assert!(!app.byte.describe(moved).contains("Compile"));
+                // A long paused timestamp needs its own line in the compact card.
+                let paused = marker::Highlight {
+                    scope: Scope::Swarm,
+                    age: 3599.,
+                    ..hover
+                };
+                let mut out = ctx.run_ui(RawInput::default(), |ui| {
+                    app.byte.spike_card(ui.ctx(), paused, true);
+                });
+                out.textures_delta.clear();
+                let name = labels(&out).find(|(s, _)| *s == "BYTE").unwrap().1;
+                let time = labels(&out)
+                    .find(|(s, _)| *s == "Swarm · 59m 59s before pause")
+                    .unwrap()
+                    .1;
+                assert!(name.bottom() < time.top());
             }
             let gone = render(&ctx, &mut app, size, vec![Event::PointerGone]);
             assert!(marker::current(&ctx).is_none());

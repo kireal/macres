@@ -1046,10 +1046,16 @@ impl App {
                 }
             }
         });
+        let name = pal.guide.name();
+        let width = p.layout_no_wrap(name.into(), sans(14.), pal.text).size().x;
+        // Give longer names the full button instead of cutting them off
+        // beside the speech bubble. Keep the other controls stationary.
+        let text_only = width > 52.;
         let guide = if sidebar {
             rect(origin + 2., y - 17., 95., 34.)
         } else {
-            rect(speed.left() - 92., y - 17., 84., 34.)
+            let w = if text_only { 95. } else { 84. };
+            rect(speed.left() - 8. - w, y - 17., w, 34.)
         };
         let talk = click(ui, guide, "toggle-byte");
         let active = self.byte_docked(ctx);
@@ -1073,19 +1079,22 @@ impl App {
             (pal.text, pal.edge, pal.raised)
         };
         field(p, guide, edge, bg);
-        let label_x = guide.left() + if sidebar { 7. } else { 0. };
-        Glyph::Talk.paint(p, pos2(label_x + 19., y), 18., fg);
-        let name = pal.guide.name();
-        let available = guide.right() - label_x - 42.;
-        let width = p.layout_no_wrap(name.into(), sans(14.), fg).size().x;
-        fit(
-            p,
-            rect(label_x + 36., y - 10., available, 20.),
-            name,
-            sans((14. * (available / width).min(1.)).max(11.)),
-            fg,
-            false,
-        );
+        if text_only {
+            let size = (14. * (guide.width() - 10.) / width).clamp(11., 14.);
+            center(p, guide.center().x, y, name, sans(size), fg);
+        } else {
+            let label_x = guide.left() + if sidebar { 7. } else { 0. };
+            Glyph::Talk.paint(p, pos2(label_x + 19., y), 18., fg);
+            let available = guide.right() - label_x - 42.;
+            left(
+                p,
+                label_x + 36.,
+                y,
+                name,
+                sans((14. * available / width).min(14.)),
+                fg,
+            );
+        }
         if talk
             .on_hover_text(format!("Show or hide {name}  [B]"))
             .clicked()
@@ -1139,7 +1148,7 @@ impl App {
             y,
             if self.swarm.combined() {
                 let (live, total) = self.swarm.coverage();
-                format!("{live} of {total} hosts")
+                format!("{live} of {total} {}", format::hosts(total))
             } else {
                 format!("Up {}", format::duration(self.sample.host.uptime_secs))
             },

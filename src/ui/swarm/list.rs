@@ -282,9 +282,8 @@ impl View {
         self.check_fleets(ui);
         let y = r.center().y;
         let count = self.peers.len() + 1;
-        let unit = if count == 1 { "host" } else { "hosts" };
         let (switch, tabs_end) =
-            super::super::tabs::show(ui, r, Pane::Swarm, &count.to_string(), unit);
+            super::super::tabs::show(ui, r, Pane::Swarm, &count.to_string(), fmt::hosts(count));
         let mut action = if switch != Pane::Swarm {
             Action::Pane(switch)
         } else {
@@ -465,9 +464,10 @@ impl View {
         }
         hline(p, row.left(), row.bottom() - 1., row.width(), pal.line);
         Glyph::Computer.paint(p, pos2(host.left() + 11., y), 22., tint);
-        let name = rect(host.left() + 35., y - 21., host.width() - 38., 22.);
+        let offset = if row.height() < 42. { 9. } else { 10. };
+        let name = rect(host.left() + 35., y - offset - 11., host.width() - 38., 22.);
         fit(p, name, primary, sans(14.5), pal.bright, false);
-        let description = name.translate(vec2(0., 20.));
+        let description = name.translate(vec2(0., offset * 2.));
         let now = Instant::now();
         let (label, color) = peer.map_or(local, |p| p.state(now, self.paused));
         let color = color.color(&pal);
@@ -616,8 +616,12 @@ impl View {
         let body = inner.with_min_y(header.bottom());
         // Keep the reference row in place as the remote list scrolls.
         // Even a snapped window can show This Mac and two other machines.
-        let visible_rows = if body.height() < 192. { 3. } else { 4. };
-        let row_h = (body.height() / visible_rows).clamp(42., 78.).floor();
+        let visible_rows = if body.height() < 192. {
+            3.
+        } else {
+            (body.height() / 78.).ceil().max(4.)
+        };
+        let row_h = (body.height() / visible_rows).max(38.);
         let pinned = body.with_max_y(body.top() + row_h);
         let a = self.one_row(ui, pinned, 0, local, history);
         if !matches!(a, Action::None) {

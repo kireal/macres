@@ -432,6 +432,21 @@ impl Replay {
                         .layout(Layout::left_to_right(Align::Center)),
                 );
                 picker.spacing_mut().interact_size.y = 26.;
+                // The native combo uses button colors, independently of the
+                // popup's menu fill. Match the adjacent track controls.
+                let visuals = picker.visuals_mut();
+                let widgets = &mut visuals.widgets;
+                for (state, fill, edge) in [
+                    (&mut widgets.inactive, pal.raised, pal.edge),
+                    (&mut widgets.hovered, pal.hover, pal.accent),
+                    (&mut widgets.active, pal.active_bg, pal.active_edge),
+                    (&mut widgets.open, pal.active_bg, pal.active_edge),
+                ] {
+                    state.weak_bg_fill = fill;
+                    state.bg_stroke = Stroke::new(1., edge);
+                    state.corner_radius = visuals.menu_corner_radius;
+                }
+                widgets.open.fg_stroke.color = pal.accent;
                 ComboBox::from_id_salt("sampled-names")
                     .width(224.)
                     .truncate()
@@ -459,7 +474,8 @@ impl Replay {
                     Metric::AppMemory => "Peak RAM when listed",
                     _ => "Seen / sampled min",
                 };
-                format!("{unit}  ·  {} appearances", a.appearances)
+                let noun = if a.appearances == 1 { "appearance" } else { "appearances" };
+                format!("{unit}  ·  {} {noun}", a.appearances)
             }
             Metric::App | Metric::AppCpu | Metric::AppMemory => {
                 "No saved names here. Load + processes keeps sampled CPU leaders for seven days."
@@ -551,11 +567,14 @@ impl Replay {
                 },
             );
             Glyph::ArrowRight.paint(p, pos2(area.left() + 18., area.center().y), 14., color);
+            // A weekly timestamp also includes the date. Keep room for the
+            // host suffix that distinguishes otherwise identical events.
+            let sep = if w < 500. { " · " } else { "   ·   " };
             fit(
                 p,
                 area.with_min_x(area.left() + 34.)
                     .with_max_x(area.right() - 9.),
-                &format!("{label}   ·   {when}   ·   {name}"),
+                &format!("{label}{sep}{when}{sep}{name}"),
                 mono(12.5),
                 if hot { pal.bright } else { pal.text },
                 false,
@@ -754,11 +773,7 @@ fn totals(ui: &Ui, r: Rect, data: &Report) {
                 p,
                 r.right() - 16.,
                 y + 11.,
-                if data.hosts.len() == 1 {
-                    "1 host".to_owned()
-                } else {
-                    format!("{} hosts", data.hosts.len())
-                },
+                format!("{} {}", data.hosts.len(), fmt::hosts(data.hosts.len())),
                 mono(12.),
                 pal.text,
             );

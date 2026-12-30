@@ -93,14 +93,69 @@ fn local_picker_pages_reload_edits_and_keep_the_active_pack_on_error() {
     select(&mut app, "Sky 6");
     assert!(app.theme_error.is_some());
     assert_eq!(app.theme.guide.name(), "Pip");
+    let frame = render(&ctx, &mut app, size, vec![]);
+    assert!(labels(&frame).any(|(s, _)| s == "Unavailable"));
+    // The same card must retry a repaired file, even if the revision
+    // matches the last good design. No navigation or restart required.
+    fs::write(&path, updated.to_string()).unwrap();
+    select(&mut app, "sky-6");
+    assert!(app.theme_error.is_none());
+    assert_eq!(app.theme.guide.name(), "Pip");
     select(&mut app, "←");
+    // Changes to a neighboring card wait for a reload of that card or page.
+    fs::write(dir.join("sky-3/theme.json"), b"{").unwrap();
     select(&mut app, "Sky 2");
     assert!(app.theme_error.is_none());
+    assert_eq!(app.theme.key.key(), "sky-2");
+    let frame = render(&ctx, &mut app, size, vec![]);
+    assert!(labels(&frame).any(|(s, _)| s == "Sky 3"));
+    select(&mut app, "Sky 3");
+    assert!(app.theme_error.is_some());
     assert_eq!(app.theme.key.key(), "sky-2");
     select(&mut app, "Built-in");
     select(&mut app, Skin::Night.name());
     assert_eq!(app.theme.key, Skin::Night.into());
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn long_guide_name_fits_the_toolbar_and_leaves_room_for_the_process_note() {
+    use crate::patterns::{Finding, Kind, Reports};
+    let (ctx, mut app) = fixture();
+    let process = &app.table.rows[0];
+    let (pid, started) = (process.pid, process.started);
+    let mut reports = Reports::default();
+    for report in &mut reports {
+        report.findings.push(Finding {
+            name: process.name.clone(),
+            pid,
+            started,
+            observed: 60.,
+            kind: Kind::SustainedCpu { mean: 30. },
+        });
+    }
+    app.byte.set_patterns(reports);
+    let note = app.byte.process_note(pid, started).unwrap();
+    app.dialog = Some(Dialog::Process(Identity::Process(pid, started)));
+    let mut design = theme::Design::builtin(Skin::Studio);
+    std::sync::Arc::make_mut(&mut design.guide).name = "Moonbeam".into();
+    app.theme = std::sync::Arc::new(design);
+    app.theme.install(&ctx);
+    let size = vec2(1370., 840.);
+    render(&ctx, &mut app, size, vec![]);
+    let frame = render(&ctx, &mut app, size, vec![]);
+    let toggle = ctx
+        .read_response(ViewportId::ROOT.root_ui_id().with("toggle-byte"))
+        .unwrap();
+    assert!(frame.shapes.iter().any(|s| {
+        matches!(&s.shape, Shape::Text(t) if t.galley.text() == "Moonbeam"
+            && !t.galley.elided && toggle.rect.contains_rect(Rect::from_min_size(t.pos, t.galley.size())))
+    }));
+    let (_, text) = labels(&frame).find(|(s, _)| *s == note).unwrap();
+    let (_, name) = labels(&frame)
+        .find(|(s, r)| *s == "Moonbeam" && (r.center().y - text.center().y).abs() < 1.)
+        .unwrap();
+    assert!(text.left() >= name.right() + 8.);
 }
 
 #[test]

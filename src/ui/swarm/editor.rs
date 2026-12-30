@@ -349,13 +349,18 @@ impl View {
             );
             list.set_clip_rect(area);
             list.spacing_mut().item_spacing.y = 0.;
+            list.spacing_mut().scroll.dormant_handle_opacity = 0.72;
+            // Fit four complete two-line entries above the fixed footer.
+            let row_height = (area.height() / 4.).max(46.);
             let mut remove = None;
             ScrollArea::vertical()
                 .auto_shrink([false, false])
-                .show_rows(&mut list, 54., self.peers.len(), |ui, rows| {
+                .show_rows(&mut list, row_height, self.peers.len(), |ui, rows| {
                     for i in rows {
-                        let (row, _) =
-                            ui.allocate_exact_size(vec2(area.width() - 9., 54.), Sense::hover());
+                        let (row, _) = ui.allocate_exact_size(
+                            vec2(area.width() - 9., row_height),
+                            Sense::hover(),
+                        );
                         let p = ui.painter();
                         let cy = row.center().y;
                         let l = row.left() + 11.;

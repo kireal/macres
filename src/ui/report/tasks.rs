@@ -89,7 +89,7 @@ impl Scope {
             .into();
         }
         let (n, all) = self.data.coverage();
-        format!("{n}/{all} hosts measured")
+        format!("{n}/{all} {} measured", fmt::hosts(all))
     }
 
     fn text(&self) -> String {

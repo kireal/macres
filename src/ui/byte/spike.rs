@@ -80,7 +80,11 @@ impl Byte {
         let painter = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::unique("byte-peak")));
         let line = self.describe(mark);
         let text = painter.layout(line, sans(13.), pal.bright, 206.);
-        let rows = ((text.size().y + 7.) / 22.).ceil() as usize;
+        // A paused Swarm timestamp can take almost the whole card.
+        let stamp = painter.layout_no_wrap(caption(mark, paused), mono(11.), pal.secondary);
+        let name = painter.layout_no_wrap(self.guide.title().into(), pal.display(17.), pal.bright);
+        let stacked = 20. + name.size().x + 8. + stamp.size().x > 206.;
+        let rows = ((text.size().y + 7.) / 22.).ceil() as usize + usize::from(stacked);
         let card = chart::readout_rect(ctx.content_rect(), mark.plot, rows);
         panel(
             &painter,
@@ -91,24 +95,21 @@ impl Byte {
         let x = card.left() + 12.;
         let y = card.top() + 15.;
         Glyph::Talk.paint(&painter, pos2(x + 7., y), 15., pal.secondary);
-        left(
+        painter.galley(pos2(x + 20., y - name.size().y / 2.), name, pal.bright);
+        let (sx, dy) = if stacked {
+            (x, 22.)
+        } else {
+            (card.right() - 12. - stamp.size().x, 0.)
+        };
+        painter.galley(pos2(sx, y + dy - stamp.size().y / 2.), stamp, pal.secondary);
+        hline(
             &painter,
-            x + 20.,
-            y,
-            self.guide.title(),
-            pal.display(17.),
-            pal.bright,
+            x,
+            card.top() + 28. + dy,
+            card.width() - 24.,
+            pal.edge,
         );
-        right(
-            &painter,
-            card.right() - 12.,
-            y,
-            caption(mark, paused),
-            mono(11.),
-            pal.secondary,
-        );
-        hline(&painter, x, card.top() + 28., card.width() - 24., pal.edge);
-        painter.galley(pos2(x, card.top() + 34.), text, pal.bright);
+        painter.galley(pos2(x, card.top() + 34. + dy), text, pal.bright);
     }
 }
 

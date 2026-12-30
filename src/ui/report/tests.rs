@@ -1,7 +1,7 @@
 use super::*;
 use crate::ui::{
     Dialog,
-    tests::{click_label, fixture, guide_navigation::check_avatar, key, labels, render},
+    tests::{click_label, designs, fixture, guide_navigation::check_avatar, key, labels, render},
 };
 use eframe::egui::Event as Input;
 
@@ -106,12 +106,20 @@ fn report_footers_follow_the_theme_across_history_and_frozen_tasks() {
         let frame = render(&ctx, app, size, vec![]);
         let (_, r) = check_avatar(&ctx, &frame, app.theme.id, edge);
         assert!(r.center().y > size.y * 0.6, "expected the footer portrait");
+        if !app.report.is_tasks() && app.report.replay.metric.is_app() {
+            let picker = labels(&frame).find(|(s, _)| *s == "cargo").unwrap().1;
+            assert!(
+                frame.shapes.iter().any(|s| {
+                    matches!(&s.shape, Shape::Rect(field)
+                    if field.rect.contains_rect(picker)
+                        && field.rect.height() < 32.
+                        && field.fill == app.theme.raised)
+                }),
+                "the app picker must use the active theme"
+            );
+        }
     };
-    let designs = Skin::ALL
-        .into_iter()
-        .map(Skin::design)
-        .chain([crate::ui::tests::guide_navigation::aurora()]);
-    for theme in designs {
+    for theme in designs() {
         app.theme = theme;
         app.theme.install(&ctx);
         // The guide follows theme changes even while the readings are frozen.
@@ -199,6 +207,14 @@ fn weekly_replay_reveals_offscreen_hosts_and_survives_missing_names() {
         let (ctx, mut app) = fixture();
         app.dialog = Some(Dialog::Report);
         let mut data = sample(count, 10080, 60);
+        data.events.push(Event {
+            host: count as i64,
+            at_ms: data.start_ms + 125 * 60_000,
+            kind: Kind::DiskPeak,
+            value: 450_000_000.,
+            baseline: None,
+            leaders: Vec::new(),
+        });
         data.apps.clear();
         for host in &mut data.hosts {
             host.points.last_mut().unwrap().coverage_pct = 0.;
@@ -208,6 +224,24 @@ fn weekly_replay_reveals_offscreen_hosts_and_survives_missing_names() {
         click_label(&ctx, &mut app, size, "Apps");
         let out = render(&ctx, &mut app, size, vec![]);
         assert!(labels(&out).any(|(s, _)| s.contains("No saved names")));
+        for prefix in ["CPU jump", "Peak I/O"] {
+            assert!(
+                out.shapes.iter().any(|shape| {
+                    matches!(&shape.shape, Shape::Text(t)
+                    if t.galley.text().starts_with(prefix)
+                        && t.galley.text().ends_with(&format!("Test host {count}"))
+                        && !t.galley.elided)
+                }),
+                "truncated {prefix} host at {size:?}"
+            );
+        }
+        let disk = labels(&out)
+            .find(|(s, _)| s.starts_with("Peak I/O"))
+            .unwrap()
+            .0;
+        click_label(&ctx, &mut app, size, disk);
+        assert_eq!(app.report.replay.metric, Metric::Disk);
+        assert_eq!(app.report.replay.bin, 2);
         let jump = labels(&out)
             .find(|(s, _)| s.starts_with("CPU jump"))
             .unwrap()
@@ -317,6 +351,7 @@ fn app_picker_changes_the_track_and_keeps_a_frozen_cursor() {
     let cursor = app.report.replay.bin;
     let output = render(&ctx, &mut app, size, vec![]);
     assert!(labels(&output).any(|(s, _)| s == "15.5%"));
+    assert!(labels(&output).any(|(s, _)| s.ends_with("1 appearance")));
     assert!(
         labels(&output).any(
             |(s, _)| s.contains("15.5% host CPU when listed") && s.contains("9.0 MiB peak RAM")

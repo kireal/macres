@@ -210,15 +210,19 @@ impl Panel {
         let pal = palette(ui.ctx());
         let p = &ui.painter().clone();
         panel(p, area, pal.edge, pal.inset);
-        let r = area.shrink2(vec2(13., 7.));
+        let r = area.shrink2(vec2(15., 7.));
         let y = r.top() + 12.;
         Glyph::Container.paint(p, pos2(r.left() + 9., y), 18., pal.network);
         let heading = if wsl { "WSL DOCKER" } else { "CONTAINERS" };
         let title = left(p, r.left() + 25., y, heading, pal.display(20.), pal.bright);
         let cpu = r.right() - 86.;
         right(p, cpu, y, "CPU · core", sans(12.), pal.muted);
-        right(p, r.right(), y, "RAM", sans(12.), pal.muted);
+        let ram = r.right() - 5.; // leave room for the scrollbar
+        right(p, ram, y, "RAM", sans(12.), pal.muted);
         hline(p, r.left(), y + 16., r.width(), pal.line);
+        // Match the body of the adjacent Top Processes panel, even while
+        // both panels are still showing their connection status.
+        let body = r.with_min_y(y + 17.);
         ui.interact(title,ui.scope_id().with("detail-containers"),Sense::hover())
             .on_hover_text("Running containers by name. One busy virtual CPU is 100%. The host already includes this work.");
         let reading = match &self.rows {
@@ -239,18 +243,10 @@ impl Panel {
         let rows = match reading {
             Ok(v) => v,
             Err(msg) => {
-                fit(
-                    p,
-                    rect(r.left(), r.center().y, r.width(), 25.),
-                    msg,
-                    sans(13.),
-                    pal.muted,
-                    false,
-                );
+                fit(p, body, msg, sans(12.5), pal.muted, false);
                 return;
             }
         };
-        let body = r.with_min_y(y + 18.);
         let dy = (body.height() / 5.).max(20.);
         let mut list = ui.new_child(
             UiBuilder::new()
@@ -287,7 +283,7 @@ impl Panel {
                         pal.accent,
                     );
                     let text = row.memory.map(fmt::sized).unwrap_or_else(|| "—".into());
-                    right(painter, body.right() - 5., y, text, mono(12.), pal.memory);
+                    right(painter, ram, y, text, mono(12.), pal.memory);
                 }
             });
     }

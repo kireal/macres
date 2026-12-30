@@ -898,44 +898,16 @@ fn paint_graph(
         return None;
     }
     let p = ui.painter().with_clip_rect(r);
-    let top = scale_max(traces);
     let region_r = if axis {
         r.with_max_y(r.bottom() - 20.0)
     } else {
         r
     };
     let g = region_r.shrink(1.0);
-    let rows = if g.height() > 110.0 { 5 } else { 3 };
-    let cols = if matches!(pal.id, Skin::MacOS | Skin::Studio) {
-        1
-    } else {
-        (g.width() / 48.0).round().max(4.0) as usize
-    };
     if pal.id.light() {
         p.rect_filled(region_r, 5., pal.inset);
     } else {
         fill(&p, region_r, pal.inset);
-    }
-    for i in 1..cols {
-        vline(
-            &p,
-            g.left() + g.width() * i as f32 / cols as f32,
-            g.top(),
-            g.height(),
-            pal.grid_x,
-        );
-    }
-    for i in 1..rows {
-        let y = g.top() + g.height() * i as f32 / rows as f32;
-        hline(&p, g.left(), y, g.width(), pal.grid_y);
-        if pal.id == Skin::Expanse {
-            for x in [g.left(), g.right() - 4.] {
-                hline(&p, x, y, 4., pal.axis);
-            }
-        }
-    }
-    if mirrored {
-        hline(&p, g.left(), g.center().y, g.width(), pal.axis);
     }
     let secs = traces[0].data.seconds;
     let scale_width = if axis {
@@ -959,6 +931,46 @@ fn paint_graph(
     } else {
         0.0
     };
+    // Keep grid lines and the mirrored baseline out of the empty-state label.
+    if traces.iter().all(|t| t.stats().count == 0) {
+        center(
+            &p,
+            g.center().x,
+            g.center().y,
+            "Waiting for data",
+            sans(12.5),
+            pal.muted,
+        );
+        return None;
+    }
+    let rows = if g.height() > 110.0 { 5 } else { 3 };
+    let cols = if matches!(pal.id, Skin::MacOS | Skin::Studio) {
+        1
+    } else {
+        (g.width() / 48.0).round().max(4.0) as usize
+    };
+    for i in 1..cols {
+        vline(
+            &p,
+            g.left() + g.width() * i as f32 / cols as f32,
+            g.top(),
+            g.height(),
+            pal.grid_x,
+        );
+    }
+    for i in 1..rows {
+        let y = g.top() + g.height() * i as f32 / rows as f32;
+        hline(&p, g.left(), y, g.width(), pal.grid_y);
+        if pal.id == Skin::Expanse {
+            for x in [g.left(), g.right() - 4.] {
+                hline(&p, x, y, 4., pal.axis);
+            }
+        }
+    }
+    if mirrored {
+        hline(&p, g.left(), g.center().y, g.width(), pal.axis);
+    }
+    let top = scale_max(traces);
     let cursor = if inspect {
         inspect_pointer(ui, g)
     } else {
@@ -984,17 +996,6 @@ fn paint_graph(
         if cursor.is_some() {
             plots.push(plot);
         }
-    }
-    if traces.iter().all(|t| t.stats().count == 0) {
-        center(
-            &p,
-            g.center().x,
-            g.center().y,
-            "Waiting for data",
-            sans(12.5),
-            pal.muted,
-        );
-        return None;
     }
     if !inspect {
         return None;

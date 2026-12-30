@@ -249,7 +249,7 @@ impl Display<'_> {
             fit(
                 p,
                 header,
-                &format!("{count}/{all} hosts"),
+                &format!("{count}/{all} {}", fmt::hosts(all)),
                 mono(12.),
                 pal.warning,
                 true,
@@ -366,7 +366,7 @@ impl View {
         let cpu = end - 89.;
         let h = y + 33.5;
         let label = if coverage as usize != count {
-            format!("Process  ·  {coverage}/{count} hosts")
+            format!("Process  ·  {coverage}/{count} {}", fmt::hosts(count))
         } else {
             "Process / Host".to_owned()
         };

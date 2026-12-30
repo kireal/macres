@@ -484,22 +484,27 @@ impl Byte {
         let point = super::chart::marker::current(ui.ctx()).filter(|p| !p.foreground);
         let heading = point.map(|mark| spike::caption(mark, paused));
         let caption_x = title.right() + 11.;
+        let caption = heading.as_deref().unwrap_or(if self.wants_tasks() {
+            if self.swarm.is_some() {
+                "Tasks · Swarm"
+            } else {
+                "Tasks · This Mac"
+            }
+        } else if self.archive_visible() {
+            "Private · Swarm"
+        } else if self.swarm.is_some() {
+            "Swarm guide"
+        } else {
+            self.guide.role()
+        });
+        // A custom role can be longer than the space beside the name.
+        let header = rect(x, r.top(), r.right() - 42. - x, head);
+        ui.interact(header, ui.scope_id().with("guide-title"), Sense::hover())
+            .on_hover_text(caption);
         fit(
             &p,
-            rect(caption_x, y - 9., r.right() - 42. - caption_x, 20.),
-            heading.as_deref().unwrap_or(if self.wants_tasks() {
-                if self.swarm.is_some() {
-                    "Tasks · Swarm"
-                } else {
-                    "Tasks · This Mac"
-                }
-            } else if self.archive_visible() {
-                "Private · Swarm"
-            } else if self.swarm.is_some() {
-                "Swarm guide"
-            } else {
-                self.guide.role()
-            }),
+            header.with_min_x(caption_x),
+            caption,
             sans(13.0),
             pal.muted,
             false,
@@ -842,20 +847,25 @@ impl Byte {
             pal.inset,
         );
         let submit = r.with_min_x(r.right() - 33.);
-        let task_hint = self.tasks.context || self.wants_tasks();
+        let name = self.guide.name();
+        let mut hint = if self.tasks.context || self.wants_tasks() {
+            format!("Ask {name} about a task or host…")
+        } else if self.swarm.is_some() {
+            format!("Ask {name} about Swarm…")
+        } else {
+            format!("Ask {name} about this Mac…")
+        };
+        if p.layout_no_wrap(hint.clone(), sans(13.5), pal.muted)
+            .size()
+            .x
+            > r.width() - 50.
+        {
+            hint = format!("Ask {name}…");
+        }
         let input = TextEdit::singleline(&mut self.draft)
             .id(input_id())
             .char_limit(120)
-            .hint_text(
-                RichText::new(if task_hint {
-                    format!("Ask {} about a task or host…", self.guide.name())
-                } else if self.swarm.is_some() {
-                    format!("Ask {} about Swarm…", self.guide.name())
-                } else {
-                    format!("Ask {} about this Mac…", self.guide.name())
-                })
-                .color(pal.muted),
-            )
+            .hint_text(RichText::new(hint).color(pal.muted))
             .desired_width(r.width() - 50.)
             .font(sans(13.5))
             .text_color(pal.text)
@@ -868,7 +878,8 @@ impl Byte {
         // A paste and Enter can edit and clear a draft within one pass.
         self.swarm_input_changed |= self.swarm.is_some() && response.changed();
         let enter = response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-        if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+        // Escape clears the question before it can dismiss a compact guide.
+        if response.lost_focus() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
             self.draft.clear();
         }
         response.on_hover_text(if self.tasks.context || self.wants_tasks() {

@@ -402,7 +402,8 @@ impl Panel {
         let height = if card {
             25.
         } else if local {
-            30.
+            // Fit whole rows at the top of the list, like the process table.
+            r.height() / (r.height() / 30.).round().max(1.)
         } else {
             35.
         };

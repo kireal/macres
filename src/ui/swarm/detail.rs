@@ -140,7 +140,7 @@ fn processes(ui: &Ui, area: Rect, peer: &Peer, now: Instant, paused: bool) {
         if compact {
             fit(
                 p,
-                r.with_min_y(y + 20.),
+                r.with_min_y(y + 17.),
                 message,
                 sans(12.5),
                 pal.muted,
