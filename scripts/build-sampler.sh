@@ -8,6 +8,9 @@ xcrun clang -arch arm64 -arch x86_64 -mmacosx-version-min=13.0 \
     native/swarm.c -framework CoreFoundation -framework IOKit -o "$bin"
 codesign --force --sign - --options runtime --identifier com.kireal.MacRes.Sampler "$bin"
 codesign --verify --strict "$bin"
-lipo "$bin" -verify_arch arm64 x86_64
+# Newer lipo accepts a single architecture per check.
+for arch in arm64 x86_64; do
+    lipo "$bin" -verify_arch "$arch"
+done
 /usr/bin/shasum -a 256 "$bin" | awk '{printf "%s", $1}' > "$out/swarm.sha256"
 /usr/bin/gzip -nc "$bin" | /usr/bin/base64 | tr -d '\n' > "$out/swarm.b64"
