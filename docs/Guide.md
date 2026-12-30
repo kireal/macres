@@ -299,6 +299,8 @@ Destinations and labels are in `~/Library/Application Support/MacRes/swarm.json`
 
 ## Ask Byte
 
+The dashboard starts with the guide hidden. Press `B` or click the guide’s name to show it. Press `⌘B` to open the question field directly. MacRes keeps your saved panel preference when you upgrade or change themes.
+
 Byte is the default guide. The [other themes](Themes.md) pair Expanse with Vega, Winamp Classic with Riff, macOS with Mica and Studio with Quill. The examples below work with every guide. The overview button reads **Recap**, **Briefing**, **Replay**, **Summary** or **Overview** depending on the guide.
 
 Press `⌘B` to ask a question. Try “What happened in the last 30 minutes?”, “Who was writing to disk?”, “RAM change”, “Energy 1h” or “GPU temperature”. Click **Recap**, **I/O bursts**, **Top apps**, a highlighted event or a summary reading for more detail. Type `help` for examples.

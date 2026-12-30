@@ -11,7 +11,7 @@ Open [the gallery](themes/index.html) from a local copy of the repository. On ma
 Start with [Studio and Winamp Classic](themes/index.html#studio/dashboard/winamp). Drag the divider or focus it and use the arrow keys. Both sides show the same simulated workload. The **Full size** links open the original captures.
 
 - Press `1`–`5` to change the first theme and `C` to toggle **Compare**. Use the menu for the second theme or the arrows between the names to swap sides.
-- Under **Dashboard**, switch between **Default**, [Edit Layout](themes/index.html#studio/edit) and [Rearranged](themes/index.html#studio/layout). These are previews. To move your own tiles, [edit the layout in MacRes](Guide.md#arrange-tiles-on-this-mac).
+- Under **Dashboard**, switch between **Default** and [With guide](themes/index.html#studio/guide) to see how much room the charts have. [Edit Layout](themes/index.html#studio/edit) and [Rearranged](themes/index.html#studio/layout) preview the tile controls. To move your own tiles, [edit the layout in MacRes](Guide.md#arrange-tiles-on-this-mac).
 - Try **Compact** at 740 × 480, or choose **Details** and switch between all six instruments. The address keeps your theme, view and comparison partner so you can bookmark a pairing.
 - Open **Companions** and select **Busy CPU** to see how two guides explain the same four minutes of activity.
 
@@ -59,7 +59,9 @@ In the app, press `1`–`6` to open a panel and `Esc` to return. The table repor
 
 ## Meet the guides
 
-Press `B` to show or hide the current guide. Press `⌘B` and ask “Who are you?” or address a question to the guide, such as “Vega, CPU peak”. **Recap**, **Briefing**, **Replay**, **Summary** and **Overview** all ask for the same overview.
+The dashboard guide starts hidden. Press `B` or click the guide’s name to open it. MacRes remembers whether you keep the panel open on wide windows, even when you change themes. In compact windows the guide opens over the dashboard.
+
+Press `⌘B` and ask “Who are you?” or address a question to the guide, such as “Vega, CPU peak”. **Recap**, **Briefing**, **Replay**, **Summary** and **Overview** all ask for the same overview.
 
 - Click the portrait during automatic updates for an introduction. Click the speech bubble to resume updates. If you selected a reading or asked a question, the portrait can react while your answer stays visible.
 - Switch themes with a draft or an answer open. MacRes keeps the text you typed, the topic and the time window. The new companion uses the same local observations and calculations.
@@ -105,4 +107,4 @@ The launch flag alone leaves your saved theme intact. A snapshot starts with Nig
 2. Define typography, panels and controls in [style.rs](../src/ui/style.rs). Register the header and mark in [appearance.rs](../src/ui/appearance.rs). Set `Skin::graph_style` to `Curve` or `Levels`. [Charts](../src/ui/chart.rs) share [column boundaries](../src/ui/analyzer.rs) with pointer inspection. Keep the time axis, statistics and [tile identities](../src/ui/tiles.rs) common to all themes.
 3. Map the theme to a [persona](../src/ui/byte/persona.rs). Give it five expressions in the order idle, greeting, focused, surprised and resting. [build.rs](../build.rs) packs the drawings for the [native scene](../src/ui/byte/scene.rs) and viewer. Use `Byte::avatar` for the compact portrait in reports and boards so it follows the active theme. Write sample-based phrasing in [voice.rs](../src/ui/byte/voice.rs).
 4. Add the viewer’s fixed artwork routes, [palette](../src/viewer/inspect.css) and [guide](../src/viewer/inspect.js). Check contrast, pause, reduced motion, compact layouts and mid-conversation switches.
-5. Add a [gallery entry](themes/gallery.js), a five-expression portrait and simulated screenshots for the dashboard, compact view, editor, rearranged layout, Settings, six detail panels and the three report views. Update the [gallery checks](../scripts/gallery-cases.js) and run the [WebKit and skill tests](../CONTRIBUTING.md#browser-checks).
+5. Add a [gallery entry](themes/gallery.js), a five-expression portrait and simulated screenshots for the dashboard with and without the guide, compact view, editor, rearranged layout, Settings, six detail panels and the three report views. Update the [gallery checks](../scripts/gallery-cases.js) and run the [WebKit and skill tests](../CONTRIBUTING.md#browser-checks).

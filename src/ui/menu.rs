@@ -150,6 +150,11 @@ mod tests {
             let _ = super::super::tests::render(&ctx, app, vec2(width, 800.), vec![]);
         };
         frame(&mut app, 1440.);
+        assert!(!app.byte_docked(&ctx));
+        dispatch(9);
+        frame(&mut app, 1440.);
+        assert!(app.byte_docked(&ctx));
+        assert!(ctx.memory(|m| m.has_focus(byte::input_id())));
         dispatch(13);
         dispatch(7);
         frame(&mut app, 1440.);

@@ -14,7 +14,7 @@ async function checkGallery() {
   }
   const instruments = ['cpu', 'gpu', 'memory', 'power', 'network', 'disk'];
   const reports = ['report', 'report-tasks', 'agents'];
-  const screens = ['dashboard', 'edit', 'layout', 'compact', ...instruments, ...reports, 'settings'];
+  const screens = ['dashboard', 'guide', 'edit', 'layout', 'compact', ...instruments, ...reports, 'settings'];
   const tiles = [...get('themes').children];
   const heading = document.querySelector('h1').getBoundingClientRect();
   const compare = get('compare').getBoundingClientRect();
@@ -39,7 +39,7 @@ async function checkGallery() {
         click('#views [data-view=report]');
         check(!get('reports').hidden, 'missing report controls');
         click('[data-report=' + page + ']');
-      } else if (page === 'edit' || page === 'layout') {
+      } else if (['guide', 'edit', 'layout'].includes(page)) {
         check(!get('layouts').hidden, 'missing layout controls');
         click('[data-layout=' + page + ']');
       } else {
@@ -47,7 +47,7 @@ async function checkGallery() {
       }
       const img = get('primary');
       await img.decode();
-      const suffix = page === 'dashboard' ? '' : '-' + page;
+      const suffix = page === 'guide' ? '' : '-' + page;
       check(location.hash === '#' + theme + '/' + page, 'selection');
       check(img.src.endsWith('/' + theme + suffix + '.webp') && img.src === get('original').href, 'image');
       checkWidth();
@@ -98,6 +98,6 @@ async function checkGallery() {
   click('[data-report=report-tasks]');
   check(location.hash === '#macos/report-tasks/studio', 'report comparison');
   await navigate('#constructor/__proto__/bad');
-  check(get('primary').src.endsWith('/night.webp') && get('divider').hidden, 'unknown IDs');
+  check(get('primary').src.endsWith('/night-dashboard.webp') && get('divider').hidden, 'unknown IDs');
   return 'pass';
 }

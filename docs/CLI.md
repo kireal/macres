@@ -192,7 +192,7 @@ macres settings configure --view this-mac --json
 | `--theme night\|expanse\|winamp\|macos\|studio` | Apply and save a [theme and companion](Themes.md). Keeps the current view and visibility of the guide. |
 | `--monitor swarm\|always` | Monitor saved SSH hosts in Swarm only or continuously while the app runs. Opening Swarm or selecting `always` may trigger SSH approval. |
 | `--recording off\|load\|processes` | Stop new writes, record load only or also retain sampled leaders for seven days. Existing history remains. |
-| `--byte on\|off` | Show or hide the current guide. Close dialogs first. |
+| `--byte on\|off` | Show or hide the dashboard guide. New profiles start with it off. Close dialogs first. |
 | `--local-containers on\|off` | Control this Mac’s machine detail. The local Containers tab works independently. |
 
 Theme selection requires MacRes 0.6.2 or later. The JSON response includes the `theme` key, the companion’s name in `guide` and the existing `byte` visibility flag. If the running app predates theme support, `theme` and `guide` are `null`. For a one-launch preview, pass [`--theme` to the app executable](Guide.md#launch-options).

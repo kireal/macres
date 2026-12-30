@@ -80,7 +80,7 @@ impl Default for Preferences {
             sensors: true,
             motion: None,
             byte_reactions: None,
-            byte: true,
+            byte: false,
             lookback: 900,
             grouped: false,
             topmost: false,
@@ -408,6 +408,23 @@ mod tests {
             Preferences::default()
         );
     }
+    #[test]
+    fn guide_starts_hidden_and_respects_saved_visibility_across_themes() {
+        assert!(!Preferences::default().byte);
+        assert!(!Preferences::parse("interval_ms=5000\n").byte);
+        for visible in [false, true] {
+            let mut prefs = Preferences::parse(&format!("byte={visible}\n"));
+            for theme in Skin::ALL {
+                prefs.apply_settings(&crate::control::settings::Request {
+                    theme: Some(theme),
+                    ..Default::default()
+                });
+                prefs = Preferences::parse(&prefs.encode());
+                assert_eq!(prefs.byte, visible);
+            }
+        }
+    }
+
     #[test]
     fn retired_theme_falls_back_without_losing_the_dashboard() {
         let saved =

@@ -69,6 +69,7 @@ fn check_guide(ctx: &Context, frame: &FullOutput, skin: Skin) -> TextureId {
 #[test]
 fn settings_repaints_the_open_guide_and_the_agent_board_uses_its_texture() {
     let (ctx, mut app) = launch_fixture(true, "settings");
+    app.byte.enabled = true;
     let size = vec2(1760., 930.);
     app.private = true;
     app.schedule.paused = true;
@@ -120,7 +121,7 @@ fn settings_repaints_the_open_guide_and_the_agent_board_uses_its_texture() {
 
 #[test]
 fn guide_stays_in_sync_across_instruments_and_swarm_tabs() {
-    let (ctx, mut app) = fixture();
+    let (ctx, mut app) = launch_fixture(true, "byte");
     app.private = true;
     populate(&mut app, 12);
     let size = vec2(1760., 930.);
@@ -228,7 +229,7 @@ fn clicking_the_guide_button_opens_the_selected_portrait_in_compact_windows() {
 
 #[test]
 fn studio_settings_routes_keep_the_active_guide() {
-    let (ctx, mut app) = fixture();
+    let (ctx, mut app) = launch_fixture(true, "byte");
     app.private = true;
     let size = vec2(1760., 930.);
     app.theme = Skin::Studio;
@@ -276,7 +277,13 @@ fn studio_guide_settings_and_layout_remain_reachable_as_the_sidebar_collapses() 
         let size = window / ctx.zoom_factor();
         if !app.byte_docked(&ctx) {
             click_label(&ctx, &mut app, size, guide.name());
-            assert_eq!(app.dialog, Some(Dialog::Guide), "{window:?}");
+            if size.x < 1300. {
+                assert_eq!(app.dialog, Some(Dialog::Guide), "{window:?}");
+            } else {
+                assert!(app.byte_docked(&ctx), "{window:?}");
+                // Docking can move Settings from the wide sidebar to the icon rail.
+                render(&ctx, &mut app, size, vec![]);
+            }
         }
         let frame = render(&ctx, &mut app, size, vec![]);
         check_guide(&ctx, &frame, Skin::Studio);

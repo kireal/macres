@@ -149,6 +149,7 @@ mod tests {
         let (_, mut app) = crate::ui::tests::fixture();
         app.schedule.paused = true;
         let before = app.current_settings();
+        assert!(!before.byte);
         let mut request = Request {
             settings: Operation::Configure,
             theme: Some(crate::ui::Skin::MacOS),
@@ -156,7 +157,7 @@ mod tests {
             view: Some(View::Swarm),
             monitor: Some(Monitor::Always),
             recording: Some(Mode::Processes),
-            byte: Some(false),
+            byte: Some(true),
             local_containers: Some(true),
             dry_run: true,
         };
@@ -170,7 +171,7 @@ mod tests {
         assert!(app.update_settings(request, |_| Err("busy")).is_err());
         assert_eq!(app.current_settings(), before);
         let result = app.update_settings(request, |_| Ok(true)).unwrap();
-        assert!(result.changed && result.paused && !result.byte);
+        assert!(result.changed && result.paused && result.byte);
         assert_eq!(app.theme, crate::ui::Skin::MacOS);
         assert_eq!(app.current_settings().view, View::Swarm);
         assert_eq!(app.schedule.millis, 5000);

@@ -50,7 +50,8 @@ const themes = {
   }
 };
 const views = {
-  dashboard: ['Dashboard', '1370 × 840', ''],
+  dashboard: ['Default dashboard', '1370 × 840', '-dashboard'],
+  guide: ['Dashboard with guide', '1370 × 840', ''],
   edit: ['Edit Layout', '1370 × 840', '-edit'],
   layout: ['Rearranged dashboard', '1370 × 840', '-layout'],
   compact: ['Compact dashboard', '740 × 480', '-compact'],

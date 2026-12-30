@@ -294,6 +294,7 @@ pub(super) fn check_delayed_snapshot(ctx: &Context, app: &mut App, finish: impl 
 #[test]
 fn a_swarm_draft_pasted_and_submitted_in_one_frame_stays_private() {
     let (ctx, mut app) = launch_fixture(true, "swarm-overview");
+    app.byte.enabled = true;
     let size = vec2(1760., 930.);
     render(&ctx, &mut app, size, vec![]);
     assert!(app.can_mirror());
@@ -313,6 +314,7 @@ fn a_swarm_draft_pasted_and_submitted_in_one_frame_stays_private() {
 #[test]
 fn byte_handles_a_live_app_question_without_waiting_for_another_frame_of_telemetry() {
     let (ctx, mut app) = launch_fixture(true, "swarm-overview");
+    app.byte.enabled = true;
     let size = vec2(1760., 930.);
     render(&ctx, &mut app, size, vec![]);
     ctx.memory_mut(|m| m.request_focus(byte::input_id()));
@@ -336,6 +338,8 @@ fn guide_docks_or_overlays_and_does_not_capture_search_shortcuts() {
     let size = vec2(1760., 930.);
     populate(&mut app, 25);
     let _ = render(&ctx, &mut app, size, vec![]);
+    assert!(!app.byte_docked(&ctx));
+    let _ = render(&ctx, &mut app, size, vec![key(Key::B)]);
     assert!(app.byte_docked(&ctx));
     let _ = render(&ctx, &mut app, size, vec![key(Key::B)]);
     assert!(!app.byte_docked(&ctx));
@@ -1031,7 +1035,7 @@ fn portrait(frame: &FullOutput) -> (Rect, usize, usize) {
 #[test]
 fn portraits_introduce_each_guide_and_return_to_updates_with_motion_off() {
     for size in [vec2(1510., 930.), vec2(960., 680.)] {
-        let (ctx, mut app) = fixture();
+        let (ctx, mut app) = launch_fixture(true, "byte");
         if size.x < 1300. {
             app.dialog = Some(Dialog::Guide);
         }
