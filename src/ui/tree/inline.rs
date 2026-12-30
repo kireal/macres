@@ -74,7 +74,7 @@ impl App {
                     View::Tree.select(&mut self.local_tree);
                 }
             }
-            Pane::Swarm if self.swarm.combined() && !self.table.expanded => {
+            Pane::Swarm if self.swarm_process_card() => {
                 if self.card_tree.take().is_none() {
                     self.card_tree = Some(Panel::top());
                 }

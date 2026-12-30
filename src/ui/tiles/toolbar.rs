@@ -32,7 +32,7 @@ impl Editor {
             undo.left() - presets.right() - 28.,
             28.,
         );
-        let tip = if self.draft.layout.0.iter().all(|tile| !tile.visible) {
+        let tip = if self.draft.layout.iter().all(|tile| !tile.visible) {
             "Choose tiles below or start from a preset."
         } else if help.width() > 430. {
             "Drag a tile to move it or drag its handle to resize."
@@ -79,7 +79,6 @@ impl Editor {
         let mut next = self.draft;
         for (i, tile) in next
             .layout
-            .0
             .iter_mut()
             .enumerate()
             .filter(|(_, t)| !t.visible)
@@ -100,20 +99,38 @@ impl Editor {
 
     fn presets(&mut self, ui: &mut Ui) {
         use Instrument::*;
+        use Kind::*;
         let pal = palette(ui.ctx());
-        for (name, kinds) in [
-            ("Reset", Instrument::ALL.as_slice()),
-            ("Essentials", &[Cpu, Memory, Network][..]),
-            ("Compute", &[Cpu, Gpu, Memory, Power]),
-            ("Transfers", &[Network, Disk]),
-            ("Processes only", &[]),
-        ] {
+        let swarm = matches!(self.layout(), Tiles::Swarm(_));
+        let choices: &[(&str, &[Kind])] = if swarm {
+            &[
+                ("Reset", &Tiles::SWARM),
+                ("Charts only", &Tiles::SWARM[..4]),
+                ("Essentials", &[Chart(Cpu), Chart(Memory), Processes]),
+                ("Processes only", &[Processes]),
+                ("Hosts only", &[]),
+            ]
+        } else {
+            &[
+                ("Reset", &Instrument::ALL.map(Chart)),
+                ("Essentials", &[Chart(Cpu), Chart(Memory), Chart(Network)]),
+                (
+                    "Compute",
+                    &[Chart(Cpu), Chart(Gpu), Chart(Memory), Chart(Power)],
+                ),
+                ("Transfers", &[Chart(Network), Chart(Disk)]),
+                ("Processes only", &[]),
+            ]
+        };
+        for &(name, kinds) in choices {
             let mut preset = if kinds.is_empty() {
                 self.layout()
+            } else if swarm {
+                Tiles::swarm()
             } else {
                 Tiles::default()
             };
-            for tile in &mut preset.0 {
+            for tile in preset.iter_mut() {
                 tile.visible = kinds.contains(&tile.kind);
             }
             let (area, res) = ui.allocate_exact_size(vec2(292., 46.), Sense::click());
@@ -123,26 +140,12 @@ impl Editor {
             }
             let x = area.left() + 9.;
             let y = area.center().y;
-            // Draw the actual row proportions, scaled down from a normal window.
-            let chart = rect(0., 0., 1200., if kinds.len() > 3 { 356. } else { 190. });
-            for (kind, cell) in preset.panels(chart, 190., 28.) {
-                fill(
-                    p,
-                    rect(
-                        x + cell.left() * 0.06,
-                        y - 13. + cell.top() * 0.06,
-                        cell.width() * 0.06,
-                        cell.height() * 0.06,
-                    ),
-                    kind.style(&pal).2,
-                );
-            }
-            for n in 0..if kinds.len() > 3 { 1 } else { 3 } {
-                hline(p, x, y + 11. - n as f32 * 4., 72., pal.muted);
-            }
+            preset.thumbnail(p, pos2(x, y - 13.), 0.06);
             left(p, x + 86., y - 8., name, sans(14.), pal.bright);
             let desc = match kinds.len() {
                 6 => "Original six tiles".to_owned(),
+                5 => "Four charts and processes".to_owned(),
+                4 if swarm => "Hide the process card".to_owned(),
                 0 => "Hide all tiles".to_owned(),
                 _ => kinds
                     .iter()
@@ -162,6 +165,27 @@ impl Editor {
                 self.change(Draft::new(preset));
                 ui.close();
             }
+        }
+    }
+}
+
+impl Tiles {
+    // Use the same geometry for the preset menu and the process card preview.
+    pub(super) fn thumbnail(&self, p: &Painter, origin: Pos2, scale: f32) {
+        let pal = palette(p.ctx());
+        let chart = rect(0., 0., 1200., self.height(190., 138., 28.));
+        for (kind, cell) in self.panels(chart, 190., 28.) {
+            let r = Rect::from_min_size(origin + cell.min.to_vec2() * scale, cell.size() * scale);
+            fill(p, r, kind.style(&pal).2);
+        }
+        for n in 0..if chart.height() > 190. { 1 } else { 3 } {
+            hline(
+                p,
+                origin.x,
+                origin.y + (400. - n as f32 * 66.) * scale,
+                1200. * scale,
+                pal.muted,
+            );
         }
     }
 }

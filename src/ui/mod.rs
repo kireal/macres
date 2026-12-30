@@ -110,6 +110,8 @@ pub struct App {
     sidebar: bool,
     tiles: tiles::Tiles,
     tile_editor: Option<tiles::Editor>,
+    swarm_tiles: tiles::Tiles,
+    swarm_editor: Option<tiles::Editor>,
     motion_override: Option<bool>,
     motion: bool,
     reactions_override: Option<bool>,
@@ -233,6 +235,18 @@ impl App {
                 .copied()
                 .map(Dialog::Instrument),
         };
+        let card_tree = match options.view.as_str() {
+            "swarm-tree" => Some(tree::Panel::top()),
+            "swarm-groups" => Some(tree::Panel::launchers()),
+            "swarm-usage" | "swarm-byte" => Some(tree::Panel::usage()),
+            "swarm-tasks" => Some(tree::Panel::tasks()),
+            _ => None,
+        };
+        if card_tree.is_some() {
+            // A direct launch into Tasks, Usage or Trees needs its card.
+            // Treat it as a launch override, leaving the saved layout alone.
+            prefs.swarm_tiles.show_processes();
+        }
         let mut byte = byte::Byte::new(
             ctx,
             matches!(options.view.as_str(), "byte" | "patterns" | "swarm-byte")
@@ -264,6 +278,8 @@ impl App {
             sidebar: prefs.sidebar,
             tiles: prefs.tiles,
             tile_editor: None,
+            swarm_tiles: prefs.swarm_tiles,
+            swarm_editor: None,
             preferences: (options.snapshot.is_none()
                 && !options.counters_only
                 && !options.still
@@ -310,13 +326,7 @@ impl App {
                 "tree" => Some(tree::Panel::default()),
                 _ => None,
             },
-            card_tree: match options.view.as_str() {
-                "swarm-tree" => Some(tree::Panel::top()),
-                "swarm-groups" => Some(tree::Panel::launchers()),
-                "swarm-usage" | "swarm-byte" => Some(tree::Panel::usage()),
-                "swarm-tasks" => Some(tree::Panel::tasks()),
-                _ => None,
-            },
+            card_tree,
             swarm: {
                 let mut view = swarm::View::new(options.snapshot.is_none());
                 view.sink = recorder.sink.clone();
@@ -356,7 +366,6 @@ impl App {
 
     fn dashboard(&self) -> Dashboard<'_> {
         Dashboard {
-            tiles: self.tiles,
             data: &self.sample,
             history: &self.history,
             seconds: self.window,
@@ -372,6 +381,7 @@ impl App {
         let prefs = Preferences {
             sidebar: self.sidebar,
             tiles: self.tiles,
+            swarm_tiles: self.swarm_tiles,
             theme: self.theme.key,
             millis: self.schedule.millis,
             history: self.window,
@@ -414,13 +424,11 @@ impl App {
                 self.recorder.clear_status(),
                 Some(crate::archive::ClearStatus::Clearing)
             );
-        self.byte.set_swarm(
-            (self.table.pane == Pane::Swarm && self.swarm.combined()).then_some(&self.swarm),
-            self.private,
-        );
-        let combined = self.table.pane == Pane::Swarm && self.swarm.combined();
+        let combined = self.swarm_dashboard();
+        self.byte
+            .set_swarm(combined.then_some(&self.swarm), self.private);
         let context = if combined {
-            self.card_tree.is_some()
+            self.swarm_process_card() && self.card_tree.is_some()
         } else {
             self.local_tree.is_some()
         };
@@ -506,17 +514,37 @@ impl App {
             _ => None,
         }
     }
+    fn swarm_dashboard(&self) -> bool {
+        self.table.pane == Pane::Swarm && self.swarm.combined()
+    }
+
+    fn swarm_process_card(&self) -> bool {
+        self.swarm_dashboard()
+            && !self.table.expanded
+            && self.swarm_editor.is_none()
+            && self.swarm_tiles.processes()
+    }
+
+    fn active_layout(&mut self) -> (&mut tiles::Tiles, &mut Option<tiles::Editor>) {
+        if self.swarm_dashboard() {
+            (&mut self.swarm_tiles, &mut self.swarm_editor)
+        } else {
+            (&mut self.tiles, &mut self.tile_editor)
+        }
+    }
+
     fn edit_layout(&mut self) {
-        self.set_dashboard(false);
-        self.tile_editor
-            .get_or_insert_with(|| tiles::Editor::new(self.tiles));
+        self.table.expanded = false;
+        let (tiles, editor) = self.active_layout();
+        editor.get_or_insert_with(|| tiles::Editor::new(*tiles));
     }
 
     fn finish_layout(&mut self, finish: tiles::Finish) {
-        if let Some(editor) = self.tile_editor.take()
+        let (tiles, editor) = self.active_layout();
+        if let Some(draft) = editor.take()
             && finish == tiles::Finish::Done
         {
-            self.tiles = editor.layout();
+            *tiles = draft.layout();
         }
     }
 
@@ -570,8 +598,7 @@ impl App {
             return;
         }
         if !self.table.expanded
-            && !(self.table.pane == Pane::Swarm && self.swarm.combined())
-            && let Some(editor) = &mut self.tile_editor
+            && let Some(editor) = self.active_layout().1
             && let Some(finish) = editor.keyboard(ctx)
         {
             self.finish_layout(finish);
@@ -602,12 +629,12 @@ impl App {
             };
         }
         if key(Key::G) {
-            if let Some(tree) = self.local_tree.as_mut().or(self.card_tree.as_mut()) {
+            if self.swarm_dashboard() && !self.table.expanded && !self.swarm_process_card() {
+                self.tree = Some(tree::Panel::tasks());
+                self.dialog = Some(Dialog::Tree);
+            } else if let Some(tree) = self.local_tree.as_mut().or(self.card_tree.as_mut()) {
                 tree.toggle_grouping();
-            } else if self.table.pane == Pane::Swarm
-                && self.swarm.combined()
-                && !self.table.expanded
-            {
+            } else if self.swarm_process_card() {
                 self.card_tree = Some(tree::Panel::tasks());
             } else if self.table.pane == Pane::Processes {
                 self.table.toggle_grouping();
@@ -729,8 +756,9 @@ impl App {
             && !self.table.expanded
             && self.dialog.is_none()
             && visible;
+        let rankings = dashboard && (self.swarm_process_card() || self.byte_docked(ctx));
         self.swarm
-            .rankings((dashboard || self.swarm.exploring) && !self.schedule.paused);
+            .rankings((rankings || self.swarm.exploring) && !self.schedule.paused);
         self.swarm.sync(
             ctx,
             self.table.pane == Pane::Swarm,
@@ -748,9 +776,9 @@ impl App {
         if !reporting && !self.byte.wants_tasks() {
             self.task_feed = None;
         }
-        let card = self.card_tree.is_some()
+        let card = self.swarm_process_card()
+            && self.card_tree.is_some()
             && (dashboard || self.dialog == Some(Dialog::Guide))
-            && self.swarm.combined()
             || byte
             || reporting;
         let reading_trees = (self.dialog == Some(Dialog::Tree) || card)
@@ -767,7 +795,7 @@ impl App {
         };
         self.swarm
             .sync_container_detail(ctx, inspecting, self.private);
-        if self.table.pane != Pane::Swarm || !self.swarm.combined() {
+        if !self.swarm_dashboard() {
             self.byte.set_swarm(None, self.private);
         } else if !self.byte_docked(ctx) && self.dialog != Some(Dialog::Guide) {
             self.byte.forget_archive();
@@ -805,7 +833,7 @@ impl App {
     }
 
     fn dashboard_status(&self, ctx: &Context) -> (Tone, &'static str) {
-        let combined = self.table.pane == Pane::Swarm && self.swarm.combined();
+        let combined = self.swarm_dashboard();
         let (mut light, mut state) = self.status(ctx);
         if combined && !self.schedule.paused && !matches!(state, "DELAYED" | "STOPPED") {
             let (live, total) = self.swarm.coverage();
@@ -870,7 +898,7 @@ impl App {
         self.artwork.header(p, r, opening, &pal);
         hline(p, r.left(), r.bottom() - 1.0, r.width(), pal.edge);
         vline(p, x - 1.0, y - 10.0, 20.0, pal.edge);
-        let combined = self.table.pane == Pane::Swarm && self.swarm.combined();
+        let combined = self.swarm_dashboard();
         let (light, state) = self.dashboard_status(ctx);
         let light = light.color(&pal);
         if matches!(pal.id, Skin::MacOS | Skin::Expanse | Skin::Studio) {
@@ -1165,8 +1193,7 @@ impl App {
         )
         .right()
             + 20.0;
-        if !(self.table.pane == Pane::Swarm && self.swarm.combined()) && self.tile_editor.is_none()
-        {
+        if self.active_layout().1.is_none() {
             let edit = rect(x, y - 12., 87., 24.);
             let res = click(ui, edit, "edit-tiles");
             let hot = res.hovered() || res.has_focus();
@@ -1533,37 +1560,10 @@ impl eframe::App for App {
         } else {
             None
         };
-        let combined = self.table.pane == Pane::Swarm && self.swarm.combined();
         if !self.table.expanded {
             let top_h = (r.height() * 0.268).clamp(190.0, 322.0).round();
             let bottom_h = (r.height() * 0.173).clamp(130.0, 224.0).round();
-            // Switching to Swarm or expanding the table suspends the draft.
-            let height = if combined {
-                let height = top_h + bottom_h + gap;
-                let panels = body.with_max_y(body.top() + height);
-                let area =
-                    self.swarm
-                        .overview_graphs(ui, panels, gap, self.window, self.transition);
-                self.swarm_processes(ui, area);
-                height
-            } else if let Some(mut editor) = self.tile_editor.take() {
-                let (height, finish) =
-                    editor.show(ui, &self.dashboard(), body, top_h, bottom_h, gap);
-                self.tile_editor = Some(editor);
-                if let Some(finish) = finish {
-                    self.finish_layout(finish);
-                }
-                height
-            } else {
-                let height = self.tiles.height(top_h, bottom_h, gap);
-                let panels = body.with_max_y(body.top() + height);
-                match self.dashboard().show(ui, panels, top_h, gap) {
-                    Some(tiles::Action::Open(kind)) => self.dialog = Some(Dialog::Instrument(kind)),
-                    Some(tiles::Action::Edit(editor)) => self.tile_editor = Some(editor),
-                    None => (),
-                }
-                height
-            };
+            let height = self.show_tiles(ui, body, top_h, bottom_h, gap);
             body.set_top(body.top() + height + gap);
         }
         match self.table.pane {
@@ -1627,7 +1627,7 @@ impl eframe::App for App {
         if self.table.pane != Pane::Processes {
             self.local_tree = None;
         }
-        if self.table.pane != Pane::Swarm || !self.swarm.combined() || self.table.expanded {
+        if !self.swarm_dashboard() || self.table.expanded || !self.swarm_tiles.processes() {
             self.card_tree = None;
         }
         if self.dialog != Some(Dialog::Tree) {

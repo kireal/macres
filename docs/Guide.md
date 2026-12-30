@@ -63,11 +63,21 @@ Click **Layout** beside uptime, press `⌘L` or choose **View → Edit Layout**.
 
 With the keyboard, use `←` and `→` to select a tile, hold `Shift` to move it, press `+` or `−` to resize and press `Delete` to hide it. Press `A` to focus **Add back**, then `Tab` to choose a tile and `Return` to restore it.
 
-The `1`–`6` shortcuts still open CPU, GPU, Memory, Power, Network and Disk I/O in that order, even for hidden tiles. Swarm and exported snapshots keep their own layouts. The browser’s Explore view adapts to its screen. Mirror shows your window.
+The `1`–`6` shortcuts still open CPU, GPU, Memory, Power, Network and Disk I/O in that order, even for hidden tiles. Exported snapshots use the default layout. The browser’s Explore view adapts to its screen. Mirror shows your window.
 
 | [Edit Layout](themes/index.html#studio/edit) | [Rearranged dashboard](themes/index.html#studio/layout) |
 | --- | --- |
 | [![Drag handles, size selectors and remove buttons in Studio](themes/studio-edit.webp)](themes/studio-edit.webp) | [![Network moved first and enlarged, with Power hidden](themes/studio-layout.webp)](themes/studio-layout.webp) |
+
+## Arrange tiles in Swarm
+
+Select **Swarm** at the top of the window or in the Studio sidebar. Click **Layout** beside the host count or press `⌘L`. The editor uses the [same controls as This Mac](#arrange-tiles-on-this-mac). Each dashboard keeps its own layout and unfinished edits.
+
+- To give the graphs more room, click **×** on **Processes**, then **Done**. Restore it under **Add back**. You can also right-click the card and choose **Hide Processes**.
+- Drag **Processes** to the left or right edge. It spans both rows so the list, Usage and Tasks have room. Use **S**, **M** or **L** to change its width.
+- Choose **Charts only** for all four graphs, **Hosts only** for the machine list, or **Reset** for the original layout.
+
+When the card is hidden, `T` opens process trees and `G` opens Tasks in a separate panel. Closing the panel keeps the card hidden.
 
 ## Read a chart
 
@@ -341,7 +351,7 @@ Byte checks about every ten seconds. Some findings can appear after 15–30 seco
 | Space or Command-P | Pause or resume sampling |
 | 1–6 or Command-1–6 | CPU, GPU, memory, power, network or disk |
 | Command-0 / Command-7 | Dashboard / full process list |
-| Command-L | Open or resume the [layout editor](#arrange-tiles-on-this-mac) |
+| Command-L | Edit the current dashboard on [This Mac](#arrange-tiles-on-this-mac) or [Swarm](#arrange-tiles-in-swarm) |
 | C / Command-8 | Toggle Containers / open Containers |
 | M / Command-K | Toggle Swarm / open Swarm |
 | Command-R | Open the Swarm report |

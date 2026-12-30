@@ -42,6 +42,7 @@ pub(super) struct Preferences {
     pub theme: ThemeKey,
     pub sidebar: bool,
     pub tiles: Tiles,
+    pub swarm_tiles: Tiles,
     pub millis: u64,
     pub history: u64,
     pub recording: crate::archive::Mode,
@@ -72,6 +73,7 @@ impl Default for Preferences {
             theme: ThemeKey::default(),
             sidebar: true,
             tiles: Tiles::default(),
+            swarm_tiles: Tiles::swarm(),
             millis: 1000,
             history: 60,
             recording: crate::archive::Mode::default(),
@@ -126,6 +128,7 @@ impl Preferences {
             match key.trim() {
                 "sidebar" => p.sidebar = val.parse().unwrap_or(p.sidebar),
                 "tiles" => p.tiles = Tiles::parse(val).unwrap_or(p.tiles),
+                "swarm_tiles" => p.swarm_tiles = Tiles::parse_swarm(val).unwrap_or(p.swarm_tiles),
                 // A damaged or temporarily absent pack must not erase the
                 // saved ID when an unrelated setting is written.
                 "theme" => {
@@ -225,7 +228,7 @@ impl Preferences {
             self.topmost,
             self.sort.column.label(),
             self.sort.desc
-        )
+        ) + &format!("swarm_tiles={}\n", self.swarm_tiles.encode())
     }
     fn save_to(&self, path: &Path) -> io::Result<()> {
         if let Some(parent) = path.parent() {
@@ -349,6 +352,7 @@ impl Preferences {
             theme,
             sidebar,
             tiles,
+            swarm_tiles,
             millis,
             history,
             sensors,
@@ -500,6 +504,28 @@ mod tests {
         assert_eq!(
             Preferences::parse("tiles=cpu:S,cpu:L\ninterval_ms=500").tiles,
             initial.tiles
+        );
+    }
+
+    #[test]
+    fn swarm_tiles_merge_separately_and_reject_other_dashboards() {
+        let original = Preferences::default();
+        let local = Preferences::parse("tiles=-gpu:S,cpu:L,disk:M,network:L,power:M,memory:S");
+        let swarm = Preferences::parse("swarm_tiles=-processes:S,cpu:L,disk:M,network:L,memory:S");
+        assert_ne!(original.swarm_tiles, swarm.swarm_tiles);
+        for (mut disk, update) in [(local.clone(), &swarm), (swarm.clone(), &local)] {
+            disk.merge_display(&original, update);
+            assert_eq!(disk.tiles, local.tiles);
+            assert_eq!(disk.swarm_tiles, swarm.swarm_tiles);
+            assert_eq!(Preferences::parse(&disk.encode()), disk);
+        }
+        assert_eq!(
+            Preferences::parse(&format!("swarm_tiles={}", local.tiles.encode())),
+            original
+        );
+        assert_eq!(
+            Preferences::parse(&format!("tiles={}", swarm.swarm_tiles.encode())),
+            original
         );
     }
 

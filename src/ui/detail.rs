@@ -663,7 +663,14 @@ impl App {
         let row = |name: &str, line: f32| {
             left(p, x, line, name, sans(15.0), pal.text);
         };
-        row("This Mac dashboard", y - 42.);
+        row(
+            if self.swarm_dashboard() {
+                "Swarm dashboard"
+            } else {
+                "This Mac dashboard"
+            },
+            y - 42.,
+        );
         right(p, r.right() - 156., y - 42., "Cmd L", mono(12.5), pal.muted);
         if action(
             ui,

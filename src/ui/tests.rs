@@ -947,8 +947,7 @@ fn check_chart_headers(theme: Skin) {
             ..Default::default()
         };
         let mut result = ctx.run_ui(input, |ui| {
-            app.dashboard()
-                .show(ui, Rect::from_min_size(Pos2::ZERO, size), 190., 9.);
+            app.show_tiles(ui, Rect::from_min_size(Pos2::ZERO, size), 190., 130., 9.);
         });
         result.textures_delta.clear();
         let mut plots = vec![];

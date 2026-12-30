@@ -32,16 +32,16 @@ fn sizes_keep_headers_visible_and_reclaim_unused_rows() {
             assert_eq!(default[i].1.x_range(), default[i + 3].1.x_range());
         }
         for n in 0..=6 {
-            for (i, tile) in tiles.0.iter_mut().enumerate() {
+            for (i, tile) in tiles.iter_mut().enumerate() {
                 tile.visible = i < n;
             }
             for a in Size::ALL {
                 for b in Size::ALL {
-                    tiles.0[1].size = a;
-                    tiles.0[2].size = b;
+                    tiles[1].size = a;
+                    tiles[2].size = b;
                     let mut previous = 0.;
                     for size in Size::ALL {
-                        tiles.0[0].size = size;
+                        tiles[0].size = size;
                         let height = tiles.height(190., 130., 9.);
                         assert_eq!(height < 329., n < 4);
                         let area = area.with_max_y(area.top() + height);
@@ -116,8 +116,8 @@ fn settings_drag_resize_hide_restore_and_reset_at_small_size() {
         size,
         pointer(to, PointerButton::Primary, false),
     );
-    assert_eq!(draft(&app).0[4].kind, Instrument::Cpu);
-    assert_eq!(draft(&app).0[0].kind, Instrument::Gpu);
+    assert_eq!(draft(&app)[4].kind, Kind::Chart(Instrument::Cpu));
+    assert_eq!(draft(&app)[0].kind, Kind::Chart(Instrument::Gpu));
     let frame = render(&ctx, &mut app, size, vec![]);
     let small = labels(&frame)
         .find(|(name, _)| *name == "S")
@@ -125,7 +125,7 @@ fn settings_drag_resize_hide_restore_and_reset_at_small_size() {
         .1
         .center();
     click_at(&ctx, &mut app, size, small);
-    assert_eq!(draft(&app).0[0].size, Size::Small);
+    assert_eq!(draft(&app)[0].size, Size::Small);
     render(&ctx, &mut app, size, vec![]);
     let gpu = draft(&app).cells(rect(10., 112., 940., 286.), 147., 9.)[0].1;
     click_at(
@@ -134,15 +134,15 @@ fn settings_drag_resize_hide_restore_and_reset_at_small_size() {
         size,
         pos2(gpu.right() - 23., gpu.bottom() - 23.),
     );
-    assert!(!draft(&app).0[0].visible);
+    assert!(!draft(&app)[0].visible);
     let frame = render(&ctx, &mut app, size, vec![]);
     let add_gpu = labels(&frame)
         .find(|(s, r)| *s == "GPU" && r.top() < 140.)
         .unwrap()
         .1;
     click_at(&ctx, &mut app, size, add_gpu.center());
-    assert!(draft(&app).0[0].visible);
-    assert_eq!(draft(&app).0[0].size, Size::Small);
+    assert!(draft(&app)[0].visible);
+    assert_eq!(draft(&app)[0].size, Size::Small);
     click_label(&ctx, &mut app, size, "Done");
     assert!(app.tile_editor.is_none() && app.schedule.paused);
     render(&ctx, &mut app, size, vec![]);
@@ -153,7 +153,7 @@ fn settings_drag_resize_hide_restore_and_reset_at_small_size() {
     click_label(&ctx, &mut app, size, "Presets");
     click_label(&ctx, &mut app, size, "Reset");
     assert_eq!(draft(&app), Tiles::default());
-    assert_eq!(app.tiles.0[0].kind, Instrument::Gpu);
+    assert_eq!(app.tiles[0].kind, Kind::Chart(Instrument::Gpu));
     render(&ctx, &mut app, size, vec![key(Key::Escape)]);
     assert!(app.tile_editor.is_none() && app.schedule.paused);
 }
@@ -214,7 +214,7 @@ fn secondary_click_and_empty_layout_both_offer_editing() {
     click_label(&ctx, &mut app, size, "Done");
     click_label(&ctx, &mut app, size, "Edit Layout");
     click_label(&ctx, &mut app, size, "MEMORY");
-    assert!(draft(&app).0[2].visible);
+    assert!(draft(&app)[2].visible);
     click_label(&ctx, &mut app, size, "Done");
     render(&ctx, &mut app, size, vec![key(Key::Num1)]);
     assert_eq!(app.dialog, Some(Dialog::Instrument(Instrument::Cpu)));
@@ -238,8 +238,8 @@ fn narrow_tiles_fit_readings_in_either_row_in_every_theme() {
         for height in [130., 190., 224.] {
             let area = rect(0., 0., 940., height * 2. + 9.);
             for _ in 0..6 {
-                app.tiles.0.rotate_left(1);
-                for (i, tile) in app.tiles.0.iter_mut().enumerate() {
+                app.tiles.rotate_left(1);
+                for (i, tile) in app.tiles.iter_mut().enumerate() {
                     tile.size = if i % 3 == 0 { Size::Small } else { Size::Large };
                 }
                 let input = RawInput {
@@ -247,7 +247,7 @@ fn narrow_tiles_fit_readings_in_either_row_in_every_theme() {
                     ..Default::default()
                 };
                 let mut frame = ctx.run_ui(input, |ui| {
-                    app.dashboard().show(ui, area, height, 9.);
+                    app.show_tiles(ui, area, height, height, 9.);
                 });
                 frame.textures_delta.clear();
                 let mut seen = Vec::new();
@@ -286,7 +286,7 @@ fn editing_leaves_room_for_processes_and_all_restore_buttons_after_zoom() {
         let frame = render(&ctx, &mut app, size, vec![]);
         assert_eq!(labels(&frame).filter(|(s, _)| *s == "Size").count(), 6);
         assert!(labels(&frame).any(|(s, _)| s.contains("Worker-")));
-        for tile in &mut app.tile_editor.as_mut().unwrap().draft.layout.0 {
+        for tile in app.tile_editor.as_mut().unwrap().draft.layout.iter_mut() {
             tile.visible = false;
         }
         let frame = render(&ctx, &mut app, size, vec![]);
@@ -294,7 +294,7 @@ fn editing_leaves_room_for_processes_and_all_restore_buttons_after_zoom() {
         let names: Vec<_> = labels(&frame)
             .filter(|(_, r)| (r.center().y - toolbar.center().y).abs() < 2.)
             .collect();
-        for tile in app.tiles.0 {
+        for tile in app.tiles.iter() {
             let title = tile.kind.style(&palette(&ctx)).0;
             let r = names.iter().find(|(s, _)| *s == title).unwrap().1;
             assert!(r.left() > toolbar.right() && r.right() < size.x);
@@ -321,25 +321,25 @@ fn keyboard_edit_history_is_scoped_reversible_and_independent_of_pause() {
     press(&mut app, shortcut(Key::L, Modifiers::COMMAND));
     press(&mut app, key(Key::ArrowRight));
     press(&mut app, shortcut(Key::ArrowRight, Modifiers::SHIFT));
-    assert_eq!(draft(&app).0[2].kind, Instrument::Gpu);
+    assert_eq!(draft(&app)[2].kind, Kind::Chart(Instrument::Gpu));
     let moved = draft(&app);
     press(&mut app, key(Key::Minus));
-    assert_eq!(draft(&app).0[2].size, Size::Small);
+    assert_eq!(draft(&app)[2].size, Size::Small);
     press(&mut app, key(Key::Backspace));
-    assert!(!draft(&app).0[2].visible);
+    assert!(!draft(&app)[2].visible);
     press(&mut app, shortcut(Key::Z, Modifiers::COMMAND));
-    assert!(draft(&app).0[2].visible);
+    assert!(draft(&app)[2].visible);
     press(
         &mut app,
         shortcut(Key::Z, Modifiers::COMMAND | Modifiers::SHIFT),
     );
-    assert!(!draft(&app).0[2].visible);
+    assert!(!draft(&app)[2].visible);
     click_label(&ctx, &mut app, size, "Undo");
     click_label(&ctx, &mut app, size, "Undo");
     assert_eq!(draft(&app), moved);
     press(&mut app, key(Key::Plus));
     assert!(app.tile_editor.as_ref().unwrap().future.is_empty());
-    assert_eq!(draft(&app).0[2].size, Size::Large);
+    assert_eq!(draft(&app)[2].size, Size::Large);
     press(&mut app, key(Key::Space));
     assert!(app.schedule.paused);
     let before = draft(&app);
@@ -358,6 +358,155 @@ fn keyboard_edit_history_is_scoped_reversible_and_independent_of_pause() {
     assert!(app.tile_editor.is_none() && app.dialog.is_none());
     assert_eq!(app.tiles, last);
     assert_ne!(app.tiles, original);
+}
+
+#[test]
+fn swarm_layout_keeps_tiles_readable_and_each_resize_step_distinct() {
+    for width in [906., 940., 1500.] {
+        for left in [false, true] {
+            for mask in 0..32 {
+                let mut tiles = Tiles::swarm();
+                if left {
+                    tiles.rotate_right(1);
+                }
+                for (i, tile) in tiles.iter_mut().enumerate() {
+                    tile.visible = mask & (1 << i) != 0;
+                }
+                for i in 0..tiles.len() {
+                    if !tiles[i].visible {
+                        continue;
+                    }
+                    for other in Size::ALL {
+                        for tile in tiles.iter_mut() {
+                            tile.size = other;
+                        }
+                        let mut prev = 0.;
+                        for size in Size::ALL {
+                            tiles[i].size = size;
+                            let area = rect(15., 92., width, tiles.height(190., 130., 12.));
+                            let cells = tiles.cells(area, 190., 12.);
+                            assert_eq!(cells.len(), tiles.iter().filter(|t| t.visible).count());
+                            for (n, &(j, r)) in cells.iter().enumerate() {
+                                assert!(area.contains_rect(r), "{tiles:?} {r:?}");
+                                assert!(cells[..n].iter().all(|(_, other)| !r.intersects(*other)));
+                                if tiles[j].kind == Kind::Processes {
+                                    assert!(r.width() >= 326. && r.height() >= 300.);
+                                    assert_eq!(r.left() == area.left(), left || cells.len() == 1);
+                                } else {
+                                    assert!(
+                                        r.width() >= 230. && r.height() >= 130.,
+                                        "{tiles:?} {r:?}"
+                                    );
+                                }
+                                if i == j {
+                                    assert!(r.area() > prev, "{width} {tiles:?} {i} {r:?}");
+                                    prev = r.area();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn swarm_layout_drag_resize_and_context_menu_target_the_process_card() {
+    let (ctx, mut app) = fixture();
+    let size = vec2(960., 630.);
+    app.set_dashboard(true);
+    click_label(&ctx, &mut app, size, "Layout");
+    let card = |id| {
+        ctx.read_response(ViewportId::ROOT.root_ui_id().with((id, Kind::Processes)))
+            .unwrap()
+            .rect
+    };
+    let drag = |app: &mut App, from, to| {
+        render(&ctx, app, size, pointer(from, PointerButton::Primary, true));
+        render(&ctx, app, size, vec![Event::PointerMoved(to)]);
+        render(&ctx, app, size, pointer(to, PointerButton::Primary, false));
+        // Hit testing stays on the original cells through release.
+        render(&ctx, app, size, vec![]);
+        render(&ctx, app, size, vec![]);
+    };
+    render(&ctx, &mut app, size, vec![]);
+    let start = card("move-tile");
+    drag(&mut app, start.center(), pos2(115., 177.));
+    assert!(
+        card("move-tile").right() < start.left(),
+        "after {:?}, before {start:?}",
+        card("move-tile")
+    );
+    let grip = card("resize-tile").center();
+    drag(&mut app, grip, grip + vec2(90., 0.));
+    assert!(card("move-tile").width() > start.width());
+    click_label(&ctx, &mut app, size, "Done");
+    assert_eq!(app.swarm_tiles[0].kind, Kind::Processes);
+    assert_eq!(app.swarm_tiles[0].size, Size::Large);
+    for down in [true, false] {
+        render(
+            &ctx,
+            &mut app,
+            size,
+            pointer(pos2(75., 90.), PointerButton::Secondary, down),
+        );
+    }
+    click_label(&ctx, &mut app, size, "Hide PROCESSES");
+    assert!(!app.swarm_editor.as_ref().unwrap().layout().processes());
+    click_label(&ctx, &mut app, size, "Cancel");
+    assert!(app.swarm_tiles.processes());
+    assert_eq!(app.swarm_tiles[0].size, Size::Large);
+}
+
+#[test]
+fn swarm_and_local_edits_keep_separate_drafts_and_shortcuts() {
+    let (ctx, mut app) = fixture();
+    let size = vec2(960., 630.);
+    app.edit_layout();
+    render(&ctx, &mut app, size, vec![key(Key::Delete)]);
+    let local = draft(&app);
+    app.set_dashboard(true);
+    render(
+        &ctx,
+        &mut app,
+        size,
+        vec![shortcut(Key::L, Modifiers::COMMAND)],
+    );
+    assert!(app.swarm_dashboard() && app.swarm_editor.is_some());
+    let current = |app: &App| app.swarm_editor.as_ref().unwrap().layout();
+    click_label(&ctx, &mut app, size, "Presets");
+    click_label(&ctx, &mut app, size, "Charts only");
+    assert!(!current(&app).processes());
+    click_label(&ctx, &mut app, size, "Undo");
+    assert!(current(&app).processes());
+    click_label(&ctx, &mut app, size, "Redo");
+    render(&ctx, &mut app, size, vec![key(Key::Minus)]);
+    assert_eq!(current(&app)[0].size, Size::Small);
+    app.set_dashboard(false);
+    assert_eq!(draft(&app), local);
+    click_label(&ctx, &mut app, size, "Cancel");
+    app.set_dashboard(true);
+    render(
+        &ctx,
+        &mut app,
+        size,
+        vec![shortcut(Key::Enter, Modifiers::COMMAND)],
+    );
+    assert!(!app.swarm_tiles.processes() && app.swarm_editor.is_none());
+    assert_eq!(app.swarm_tiles[0].size, Size::Small);
+    assert_eq!(app.tiles, Tiles::default());
+    app.dialog = Some(Dialog::Settings);
+    click_label(&ctx, &mut app, size, "Edit Layout");
+    click_label(&ctx, &mut app, size, "Presets");
+    click_label(&ctx, &mut app, size, "Hosts only");
+    click_label(&ctx, &mut app, size, "Done");
+    assert!(app.swarm_tiles.iter().all(|t| !t.visible));
+    click_label(&ctx, &mut app, size, "Edit Layout");
+    click_label(&ctx, &mut app, size, "Presets");
+    click_label(&ctx, &mut app, size, "Reset");
+    click_label(&ctx, &mut app, size, "Done");
+    assert_eq!(app.swarm_tiles, Tiles::swarm());
 }
 
 #[test]
@@ -397,12 +546,12 @@ fn a_drag_previews_real_history_and_records_only_the_drop() {
         size,
         pointer(from - vec2(95., 0.), PointerButton::Primary, false),
     );
-    assert_eq!(draft(&app).0[0].size, Size::Medium);
+    assert_eq!(draft(&app)[0].size, Size::Medium);
     assert_eq!(app.tile_editor.as_ref().unwrap().past.len(), 1);
     click_label(&ctx, &mut app, size, "Undo");
     assert_eq!(draft(&app), Tiles::default());
     click_label(&ctx, &mut app, size, "Redo");
-    assert_eq!(draft(&app).0[0].size, Size::Medium);
+    assert_eq!(draft(&app)[0].size, Size::Medium);
     let before = draft(&app);
     render(
         &ctx,
@@ -440,7 +589,7 @@ fn context_actions_target_the_clicked_tile_and_can_be_canceled() {
             );
         }
         click_label(&ctx, &mut app, size, command);
-        let tile = draft(&app).0[4];
+        let tile = draft(&app)[4];
         if command == "Large" {
             assert_eq!(tile.size, Size::Large);
         } else {
@@ -461,11 +610,11 @@ fn keyboard_can_restore_any_hidden_tile_and_text_inputs_keep_shortcuts() {
     render(&ctx, &mut app, size, vec![key(Key::Delete)]);
     render(&ctx, &mut app, size, vec![key(Key::Delete)]);
     let before = draft(&app);
-    assert!(!before.0[0].visible && !before.0[1].visible);
+    assert!(!before[0].visible && !before[1].visible);
     render(&ctx, &mut app, size, vec![key(Key::A)]);
     render(&ctx, &mut app, size, vec![key(Key::Tab)]);
     render(&ctx, &mut app, size, vec![key(Key::Enter)]);
-    assert!(!draft(&app).0[0].visible && draft(&app).0[1].visible);
+    assert!(!draft(&app)[0].visible && draft(&app)[1].visible);
     assert!(app.dialog.is_none());
     app.table.search("typing".into());
     app.table.focus();
@@ -488,7 +637,7 @@ fn preview_controls_and_values_fit_all_themes_and_tile_counts() {
         theme.install(&ctx);
         for count in 0..=6 {
             let mut layout = Tiles::parse("network:S,cpu:L,memory:L,disk:S,power:L,gpu:L").unwrap();
-            for tile in &mut layout.0[count..] {
+            for tile in &mut layout[count..] {
                 tile.visible = false;
             }
             app.tile_editor = Some(Editor::new(layout));

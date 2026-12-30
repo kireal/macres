@@ -12,15 +12,12 @@ struct Grid {
     bottom: f32,
     gap: f32,
     count: usize,
+    hidden: bool,
 }
 
 impl Grid {
     fn bar(&self) -> f32 {
-        34. + if self.count < Instrument::ALL.len() {
-            36.
-        } else {
-            0.
-        }
+        if self.hidden { 70. } else { 34. }
     }
 
     fn height(&self, tiles: Tiles) -> f32 {
@@ -28,6 +25,9 @@ impl Grid {
             return self.bar();
         }
         let normal = tiles.height(self.top, self.bottom, self.gap);
+        if self.count == 1 && tiles.processes() {
+            return normal;
+        }
         (normal + self.bar() + self.gap).min(self.top + self.bottom + self.gap)
     }
 
@@ -41,11 +41,23 @@ impl Grid {
         tiles.cells(r, first, self.gap)
     }
 
-    fn grip(&self, r: Rect) -> Rect {
+    fn grip(&self, tiles: Tiles, i: usize, r: Rect) -> Rect {
         if self.count == 1 {
             return rect(r.center().x - 24., r.bottom() - 11., 48., 12.);
         }
-        let x = if r.right() >= self.area.right() - 1. {
+        let mut trailing = r.right() >= self.area.right() - 1.;
+        if tiles.processes() && tiles[i].kind != Kind::Processes && self.count > 2 {
+            let slot = tiles[..i]
+                .iter()
+                .filter(|t| t.visible && t.kind != Kind::Processes)
+                .count();
+            // An unpaired bottom graph resizes against the row above it.
+            if self.count == 4 && slot == 2 {
+                return rect(r.center().x - 24., r.top() - 1., 48., 12.);
+            }
+            trailing = slot % 2 == 1;
+        }
+        let x = if trailing {
             r.left() + 5.
         } else {
             r.right() - 5.
@@ -60,10 +72,10 @@ impl Grid {
         let mut best = draft;
         let mut distance = f32::INFINITY;
         for size in Size::ALL {
-            draft.layout.0[index].size = size;
+            draft.layout[index].size = size;
             let cells = self.cells(draft.layout);
             let (_, r) = cells.iter().find(|(i, _)| *i == index).unwrap();
-            let d = self.grip(*r).center().distance_sq(pos);
+            let d = self.grip(draft.layout, index, *r).center().distance_sq(pos);
             if d < distance {
                 distance = d;
                 best = draft;
@@ -83,13 +95,14 @@ impl Editor {
         bottom: f32,
         gap: f32,
     ) -> (f32, Option<Finish>) {
-        let count = self.draft.layout.0.iter().filter(|t| t.visible).count();
+        let count = self.draft.layout.iter().filter(|t| t.visible).count();
         let grid = Grid {
             area,
             top,
             bottom,
             gap,
             count,
+            hidden: count < self.draft.layout.len(),
         };
         let cells = grid.cells(self.draft.layout);
         let mut view = self.draft;
@@ -98,7 +111,7 @@ impl Editor {
         // prospective result. Otherwise a wider neighbor can move the
         // destination away from the pointer on every other frame.
         for &(i, r) in &cells {
-            let kind = self.draft.layout.0[i].kind;
+            let kind = self.draft.layout[i].kind;
             let drag = ui
                 .interact(
                     r,
@@ -109,7 +122,8 @@ impl Editor {
             if drag.clicked() || drag.gained_focus() {
                 view.selected = i;
             }
-            let vertical = count == 1;
+            let handle = grid.grip(self.draft.layout, i, r);
+            let vertical = handle.width() > handle.height();
             let cursor = if vertical {
                 CursorIcon::ResizeVertical
             } else {
@@ -117,7 +131,7 @@ impl Editor {
             };
             let grip = ui
                 .interact(
-                    grid.grip(r),
+                    handle,
                     ui.scope_id().with(("resize-tile", kind)),
                     Sense::drag(),
                 )
@@ -134,13 +148,16 @@ impl Editor {
                 let label;
                 if resize {
                     view = grid.resize(self.draft, i, pos);
-                    label = format!("Size {}", view.layout.0[i].size.label());
-                } else if let Some((slot, &(to, _))) = cells
+                    label = format!("Size {}", view.layout[i].size.label());
+                } else if let Some(&(to, _)) = cells
                     .iter()
-                    .enumerate()
-                    .find(|(_, (_, r))| r.expand(gap * 0.5).contains(pos))
+                    .find(|(_, r)| r.expand(gap * 0.5).contains(pos))
                 {
                     view.move_to(i, to);
+                    let slot = view.layout[..view.selected]
+                        .iter()
+                        .filter(|t| t.visible)
+                        .count();
                     label = format!("Position {} of {count}", slot + 1);
                 } else {
                     label = "Release to cancel".into();
@@ -161,11 +178,11 @@ impl Editor {
             grid.cells(view.layout)
         };
         for (i, r) in preview {
-            let tile = view.layout.0[i];
+            let tile = view.layout[i];
             let moving = dragging == Some(tile.kind);
-            tile.preview(ui, dashboard, r, i == view.selected, moving);
-            let grip = grid.grip(r);
-            let grip_size = if count == 1 {
+            tile.preview(ui, dashboard, r, view, moving);
+            let grip = grid.grip(view.layout, i, r);
+            let grip_size = if grip.width() > grip.height() {
                 vec2(32., 3.)
             } else {
                 vec2(3., 26.)
@@ -187,14 +204,14 @@ impl Editor {
             self.change(next);
         }
         let finish = self.toolbar(ui, area);
-        if count < Instrument::ALL.len() {
+        if grid.hidden {
             self.restore_bar(ui, rect(area.left(), area.top() + 38., area.width(), 32.));
         }
         (height, finish)
     }
 }
 
-fn drag_label(ui: &Ui, pos: Pos2, kind: Instrument, label: &str) {
+fn drag_label(ui: &Ui, pos: Pos2, kind: Kind, label: &str) {
     let pal = palette(ui.ctx());
     let (title, glyph, ink) = kind.style(&pal);
     let p = ui
@@ -225,7 +242,7 @@ fn drag_label(ui: &Ui, pos: Pos2, kind: Instrument, label: &str) {
 
 impl Draft {
     fn controls(&self, ui: &Ui, i: usize, r: Rect, next: &mut Draft) {
-        let tile = self.layout.0[i];
+        let tile = self.layout[i];
         let id = tile.kind.key();
         let pal = palette(ui.ctx());
         let y = r.bottom() - 23.;
@@ -253,7 +270,7 @@ impl Draft {
         for (n, size) in Size::ALL.into_iter().enumerate() {
             let cell = rect(x + 32. + n as f32 * 27., y - 12., 26., 24.);
             if choice(ui, cell, id, size.label(), tile.size == size) {
-                next.layout.0[i].size = size;
+                next.layout[i].size = size;
                 next.selected = i;
             }
         }
@@ -271,7 +288,8 @@ impl Draft {
 }
 
 impl Tile {
-    fn preview(self, ui: &Ui, dashboard: &Dashboard<'_>, r: Rect, selected: bool, moving: bool) {
+    fn preview(self, ui: &Ui, dashboard: &Dashboard<'_>, r: Rect, view: Draft, moving: bool) {
+        let selected = view.layout[view.selected].kind == self.kind;
         let p = ui.painter();
         let pal = palette(ui.ctx());
         let (title, glyph, ink) = self.kind.style(&pal);
@@ -313,7 +331,22 @@ impl Tile {
             plot.right() - name.right() - 5.,
             22.,
         );
-        let (metric, extra) = match self.kind {
+        let Kind::Chart(kind) = self.kind else {
+            let mid = plot.center();
+            view.layout.thumbnail(p, mid - vec2(72., 39.), 0.12);
+            let hint = if view
+                .layout
+                .iter()
+                .any(|t| t.visible && t.kind != Kind::Processes)
+            {
+                "Drag to dock on either side"
+            } else {
+                "Top processes · Usage · Tasks"
+            };
+            center(p, mid.x, mid.y + 30., hint, sans(13.), pal.muted);
+            return;
+        };
+        let (metric, extra) = match kind {
             Instrument::Cpu => (Metric::Cpu, None),
             Instrument::Gpu => (Metric::Gpu, None),
             Instrument::Memory => (Metric::Memory, None),
@@ -327,7 +360,7 @@ impl Tile {
         let mut reading = latest(&trace);
         if let Some((other, color)) = extra {
             let second = dashboard.trace(title, other, color);
-            let (first, second_label) = if self.kind == Instrument::Network {
+            let (first, second_label) = if kind == Instrument::Network {
                 ("↓", "↑")
             } else {
                 ("R", "W")

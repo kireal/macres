@@ -5,6 +5,7 @@ use crate::swarm::{
     TopProcess,
     aggregate::{Ranked, Stream, Timeline, Totals},
 };
+use crate::ui::Instrument;
 use chart::{Trace, draw_graph};
 
 #[derive(Default)]
@@ -186,49 +187,48 @@ fn animated(trace: &Trace, current: Option<f32>, tween: f32) -> Option<f32> {
     Some(lerp(prior..=end, tween))
 }
 
-struct Display<'a> {
-    view: &'a View,
-    window: u64,
-    tween: f32,
-}
-
-impl Display<'_> {
-    fn graph(&self, ui: &Ui, area: Rect, metric: Metric) {
+impl View {
+    pub fn overview_graph(&self, ui: &Ui, area: Rect, chart: Instrument, window: u64, tween: f32) {
         let pal = palette(ui.ctx());
-        let board = &self.view.board;
+        let board = &self.board;
         let summary = board.totals;
         let h = &board.history;
         let d = summary.reading;
         let c = summary.coverage;
-        let (title, glyph, color, mask, hint) = match metric {
-            Metric::Cpu => (
+        let (metric, title, glyph, color, mask, hint) = match chart {
+            Instrument::Cpu => (
+                Metric::Cpu,
                 "CPU",
                 Glyph::Cpu,
                 pal.accent,
                 c.cpu,
                 "Busy logical CPUs divided by available CPUs, including fractional limits.",
             ),
-            Metric::Memory => (
+            Instrument::Memory => (
+                Metric::Memory,
                 "MEMORY",
                 Glyph::Ram,
                 pal.memory,
                 c.memory,
                 "Used RAM divided by physical RAM or reported memory limits.",
             ),
-            Metric::Read => (
+            Instrument::Disk => (
+                Metric::Read,
                 "DISK I/O",
                 Glyph::Drive,
                 pal.danger,
                 c.disk,
                 "Read and write rates summed across reporting hosts.",
             ),
-            _ => (
+            Instrument::Network => (
+                Metric::Download,
                 "NETWORK",
                 Glyph::Network,
                 pal.network,
                 c.network,
                 "Interface rates summed by direction. Transfers within Swarm count at each end.",
             ),
+            Instrument::Gpu | Instrument::Power => return,
         };
         let p = &ui.painter().with_clip_rect(area.expand(1.));
         panel(p, area, pal.edge, pal.panel);
@@ -238,7 +238,7 @@ impl Display<'_> {
         glyph.paint(p, pos2(x + 11., y), 22., color);
         let title = left(p, x + 30., y, title, pal.display(23.), pal.bright);
         let count = mask.count_ones() as usize;
-        let all = self.view.coverage().1;
+        let all = self.coverage().1;
         if count != all {
             let header = rect(
                 title.right() + 5.,
@@ -261,12 +261,11 @@ impl Display<'_> {
             Sense::hover(),
         );
         if tip.hovered() {
-            let names = self.view.contributors(mask);
+            let names = self.contributors(mask);
             tip.on_hover_text(format!("{hint}\n{names}"));
         }
         let make = |metric, name, color| {
-            Trace::new(h, self.window, name, metric, color, self.tween)
-                .scope(chart::marker::Scope::Swarm)
+            Trace::new(h, window, name, metric, color, tween).scope(chart::marker::Scope::Swarm)
         };
         let pair = match metric {
             Metric::Read => Some([
@@ -288,7 +287,7 @@ impl Display<'_> {
                 let x = x + idx as f32 * width;
                 let v = match selected {
                     Some(hit) => hit.value(trace),
-                    None => animated(trace, detail::readout(d, trace.metric), self.tween),
+                    None => animated(trace, detail::readout(d, trace.metric), tween),
                 };
                 let text = left(p, x, value_y, trace.name, sans(12.5), pal.muted);
                 let slot = rect(
@@ -319,7 +318,7 @@ impl Display<'_> {
             let selected = draw_graph(ui, plot, std::slice::from_ref(&trace), false, true);
             let value = match selected {
                 Some(hit) => hit.value(&trace),
-                None => animated(&trace, detail::readout(d, metric), self.tween),
+                None => animated(&trace, detail::readout(d, metric), tween),
             };
             let big = left(p, x, value_y, fmt::percent(value), pal.display(35.), color);
             let label = if let Some(hit) = selected {
@@ -468,39 +467,6 @@ impl View {
 }
 
 impl View {
-    pub fn overview_graphs(
-        &self,
-        ui: &Ui,
-        panels: Rect,
-        gap: f32,
-        seconds: u64,
-        tween: f32,
-    ) -> Rect {
-        let display = Display {
-            view: self,
-            window: seconds,
-            tween,
-        };
-        let width = panels.width() - 2. * gap;
-        let right = (width * 0.345).max(326.).round();
-        let half = ((width - right) * 0.5).round();
-        let upper = ((panels.height() - gap) * 0.54).round();
-        let next = panels.top() + upper + gap;
-        for (x, w, a, b) in [
-            (panels.left(), half, Metric::Cpu, Metric::Read),
-            (
-                panels.left() + half + gap,
-                width - right - half,
-                Metric::Memory,
-                Metric::Download,
-            ),
-        ] {
-            display.graph(ui, rect(x, panels.top(), w, upper), a);
-            display.graph(ui, rect(x, next, w, panels.bottom() - next), b);
-        }
-        panels.with_min_x(panels.right() - right)
-    }
-
     pub(in crate::ui) fn tree_ranking(&self) -> (Totals, &[Ranked]) {
         let totals = if self.paused {
             Totals::default()
