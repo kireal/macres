@@ -50,6 +50,13 @@ pub(super) fn install_fonts(ctx: &egui::Context) {
             FontFamily::Proportional,
             include_bytes!("../../assets/fonts/Geist-Medium.ttf").as_slice(),
         ),
+        // Fixed-width digits take precedence, so live readings hold still.
+        // Rebuild with `uv run scripts/figures-font.py`.
+        (
+            "Geist Figures",
+            FontFamily::Proportional,
+            include_bytes!("../../assets/fonts/Geist-Figures.ttf").as_slice(),
+        ),
         (
             "JetBrains",
             FontFamily::Monospace,
