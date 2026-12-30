@@ -99,15 +99,12 @@ pub struct Update {
 pub struct Inbox {
     pub latest: Option<Update>,
     pub history: History,
-    pub journal: Journal,
     pub swarm: VecDeque<(Instant, Option<crate::swarm::Reading>)>,
-    pub patterns: Option<patterns::Reports>,
     baseline: Option<Instant>,
 }
 
 impl Inbox {
     fn publish(&mut self, stamp: Instant, update: Update) {
-        self.journal.push(stamp, &update.data, update.ready);
         // Only the short window required to align a rolling Swarm frame.
         // Keep the actual reading times while AppKit coalesces repaints.
         if self.swarm.len() >= 40 {
@@ -176,9 +173,43 @@ impl Clock {
     }
 }
 
+#[derive(Default)]
+pub struct Advice {
+    pub journal: Journal,
+    pub patterns: Option<patterns::Reports>,
+}
+
+// Each opt-in gets a fresh mailbox. An in-flight sample from a previous
+// session can never repopulate the advisor after a quick off/on change.
+type AdviceSlot = Arc<Mutex<Advice>>;
+
+enum Command {
+    Schedule(Schedule),
+    Advisor(Option<AdviceSlot>),
+    Stop,
+}
+
+struct Advisor {
+    tracker: patterns::Tracker,
+    output: AdviceSlot,
+}
+
+impl Advisor {
+    fn publish(&mut self, stamp: Instant, update: &Update) {
+        // Rank at a reading pace outside the UI's critical section.
+        let reports = self.tracker.update(stamp, &update.data, update.ready);
+        let mut advice = self.output.lock().unwrap();
+        if reports.is_some() {
+            advice.patterns = reports;
+        }
+        advice.journal.push(stamp, &update.data, update.ready);
+    }
+}
+
 pub struct Monitor {
     inbox: Arc<Mutex<Inbox>>,
-    commands: Sender<Option<Schedule>>,
+    advice: Option<AdviceSlot>,
+    commands: Sender<Command>,
     finished: Receiver<()>,
     worker: Option<thread::JoinHandle<()>>,
 }
@@ -193,6 +224,7 @@ impl Monitor {
     pub fn detached() -> Self {
         Self {
             inbox: Arc::new(Mutex::new(Inbox::default())),
+            advice: None,
             commands: mpsc::channel().0,
             finished: mpsc::channel().1,
             worker: None,
@@ -223,6 +255,7 @@ impl Monitor {
             })?;
         Ok(Self {
             inbox,
+            advice: None,
             commands,
             finished,
             worker: Some(worker),
@@ -232,13 +265,13 @@ impl Monitor {
     fn run(
         ctx: egui::Context,
         inbox: Arc<Mutex<Inbox>>,
-        rx: Receiver<Option<Schedule>>,
+        rx: Receiver<Command>,
         mut schedule: Schedule,
         archive: crate::archive::Sink,
     ) {
         let mut recording = archive.local();
         let mut sampler = Sampler::new();
-        let mut tracker = patterns::Tracker::default();
+        let mut advisor: Option<Advisor> = None;
         let mut primed = false;
         let origin = Clock::origin();
         let mut prior = Clock::now();
@@ -262,18 +295,12 @@ impl Monitor {
                     time: SystemTime::now(),
                     ready,
                 };
-                // Track every sample, including while the window is hidden.
-                // Rank at a reading pace, outside the UI's critical section.
                 let stamp = end.stamp(origin);
                 recording.local(&update.data.host, schedule.millis, ready);
-                let reports = tracker.update(stamp, &update.data, ready);
-                {
-                    let mut inbox = inbox.lock().unwrap();
-                    if reports.is_some() {
-                        inbox.patterns = reports;
-                    }
-                    inbox.publish(stamp, update);
+                if let Some(advisor) = &mut advisor {
+                    advisor.publish(stamp, &update);
                 }
+                inbox.lock().unwrap().publish(stamp, update);
                 ctx.request_repaint();
                 if interrupted {
                     sampler.pause();
@@ -294,8 +321,17 @@ impl Monitor {
                     Err(RecvTimeoutError::Disconnected) => return,
                     Ok(m) => m,
                 };
-                let Some(new) = message else {
-                    return;
+                let new = match message {
+                    Command::Stop => return,
+                    Command::Advisor(output) => {
+                        // Drop all per-process bins even if sampling is paused.
+                        advisor = output.map(|output| Advisor {
+                            tracker: Default::default(),
+                            output,
+                        });
+                        continue;
+                    }
+                    Command::Schedule(new) => new,
                 };
                 let resume = schedule.paused && !new.paused;
                 if !schedule.paused && new.paused {
@@ -317,6 +353,10 @@ impl Monitor {
     pub(crate) fn send_test_sample(&self, stamp: Instant, update: Update) {
         self.inbox.lock().unwrap().publish(stamp, update);
     }
+    #[cfg(test)]
+    pub(crate) fn send_test_advice(&self, advice: Advice) {
+        *self.advice.as_ref().unwrap().lock().unwrap() = advice;
+    }
     pub fn take(&self) -> Inbox {
         // Only the most recent process table is needed. Preserve the complete
         // rolling chart window even when the UI hasn't painted for minutes.
@@ -326,7 +366,21 @@ impl Monitor {
         updates
     }
     pub fn change(&self, schedule: Schedule) {
-        let _ = self.commands.send(Some(schedule));
+        let _ = self.commands.send(Command::Schedule(schedule));
+    }
+    pub fn advising(&self) -> bool {
+        self.advice.is_some()
+    }
+    pub fn set_advisor(&mut self, on: bool) {
+        if self.advising() != on {
+            self.advice = on.then(AdviceSlot::default);
+            let _ = self.commands.send(Command::Advisor(self.advice.clone()));
+        }
+    }
+    pub fn take_advice(&self) -> Option<Advice> {
+        self.advice
+            .as_ref()
+            .map(|slot| std::mem::take(&mut *slot.lock().unwrap()))
     }
     pub fn stopped(&self) -> bool {
         self.worker
@@ -337,7 +391,7 @@ impl Monitor {
 
 impl Drop for Monitor {
     fn drop(&mut self) {
-        let _ = self.commands.send(None);
+        let _ = self.commands.send(Command::Stop);
         // Let drivers shut down on the owner thread. Never block the window
         // indefinitely on an unresponsive native provider at process exit.
         if self
@@ -354,6 +408,52 @@ impl Drop for Monitor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn late_advice_cannot_reach_a_new_session() {
+        let mut monitor = Monitor::detached();
+        assert!(monitor.take_advice().is_none());
+        monitor.set_advisor(true);
+        let mut old = Advisor {
+            tracker: Default::default(),
+            output: monitor.advice.clone().unwrap(),
+        };
+        let at = Instant::now();
+        let sample = Update {
+            data: Sample::default(),
+            at,
+            time: SystemTime::now(),
+            ready: true,
+        };
+        old.publish(at, &sample);
+        monitor.set_advisor(true);
+        assert_eq!(monitor.take_advice().unwrap().journal.latest(), Some(at));
+        monitor.set_advisor(false);
+        assert!(monitor.take_advice().is_none());
+        monitor.set_advisor(true);
+        old.publish(at + Duration::from_secs(1), &sample);
+        let fresh = monitor.take_advice().unwrap();
+        assert!(fresh.journal.latest().is_none() && fresh.patterns.is_none());
+    }
+
+    #[test]
+    fn paused_worker_releases_advisor_without_another_sample() {
+        let schedule = Schedule {
+            paused: true,
+            millis: 5000,
+            gpu_sensors: false,
+        };
+        let mut monitor = Monitor::start(Default::default(), schedule, Default::default()).unwrap();
+        monitor.set_advisor(true);
+        let old = Arc::downgrade(monitor.advice.as_ref().unwrap());
+        monitor.set_advisor(false);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while old.strong_count() > 0 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(old.strong_count(), 0);
+        assert!(monitor.take().latest.is_none() && !monitor.stopped());
+    }
 
     #[test]
     fn slower_collections_and_cadence_changes_cannot_create_micro_samples() {

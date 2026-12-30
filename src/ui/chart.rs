@@ -602,6 +602,15 @@ struct Cached {
     geometry: Arc<Mesh>,
 }
 
+// A detail panel has a separate scope for each host. Keep meshes only while
+// the chart is being painted, so visiting a host doesn't pin its last series.
+type TraceCache = cache::FramePublisher<Id, Cached>;
+
+// Covered windows can run logic without a paint pass to evict stale charts.
+pub(super) fn release_meshes(ctx: &Context) {
+    ctx.memory_mut(|m| *m.caches.cache::<TraceCache>() = TraceCache::default());
+}
+
 fn draw_trace(
     ui: &Ui,
     p: &Painter,
@@ -613,7 +622,8 @@ fn draw_trace(
 ) -> Plot {
     let p = p.with_clip_rect(r);
     let id = ui.scope_id().with(("trace", t.metric, invert, style));
-    let cache = ui.data(|d| d.get_temp::<Cached>(id));
+    let cache = ui.memory_mut(|m| m.caches.cache::<TraceCache>().get(&id).cloned());
+    let publish = |value| ui.memory_mut(|m| m.caches.cache::<TraceCache>().set(id, value));
     let mut previous_scale = cache.as_ref().map_or(top, |c| c.plot.scale);
     if let Some(c) = &cache
         && Arc::ptr_eq(&c.data, &t.data)
@@ -648,6 +658,10 @@ fn draw_trace(
         None
     };
     if animated && slide.is_none() {
+        // The previous scale must survive every frame of a transition.
+        if let Some(previous) = cache {
+            publish(previous);
+        }
         let mesh = plot.mesh(t, 0);
         if !mesh.vertices.is_empty() {
             p.add(mesh);
@@ -664,19 +678,13 @@ fn draw_trace(
             tween: 1.0,
             ..t.clone()
         };
-        let mesh = Arc::new(plot.mesh(&final_frame, 0));
-        ui.data_mut(|d| {
-            d.insert_temp(
-                id,
-                Cached {
-                    data: t.data.clone(),
-                    plot,
-                    geometry: mesh.clone(),
-                },
-            )
-        });
-        mesh
+        Arc::new(plot.mesh(&final_frame, 0))
     };
+    publish(Cached {
+        data: t.data.clone(),
+        plot,
+        geometry: geometry.clone(),
+    });
     if let Some((seam, first)) = slide {
         let drift = (r.width() - 4.) * timeline.shift / timeline.seconds;
         let mut prefix = (*geometry).clone();
@@ -1054,7 +1062,7 @@ fn paint_graph(
         return Some(Inspection::Gap { age });
     };
     let selected = Inspection::Sample { index, age };
-    if marker_hit.is_some() {
+    if marker_hit.is_some() && marker::current(ui.ctx()).is_some() {
         return Some(selected);
     }
     vline(&p, pt.x, g.top(), g.height(), pal.text);
@@ -1097,6 +1105,72 @@ mod tests {
                 ..Default::default()
             }),
         }
+    }
+
+    #[test]
+    fn chart_cache_reuses_visible_meshes_and_releases_closed_panels() {
+        use eframe::App as _;
+        let (ctx, mut app) = crate::ui::tests::fixture();
+        let draw = |trace: &Trace, top| {
+            let mut out = ctx.run_ui(RawInput::default(), |ui| {
+                let plot = draw_trace(
+                    ui,
+                    ui.painter(),
+                    rect(0., 0., 300., 120.),
+                    trace,
+                    top,
+                    false,
+                    TraceStyle::Area,
+                );
+                assert_eq!(plot.previous_scale, 50.);
+            });
+            out.textures_delta.clear();
+            out.shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    Shape::Mesh(mesh) => Some(Arc::downgrade(mesh)),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let trace = |tween| {
+            test_trace(
+                Metric::Cpu,
+                vec![(1., Some(25.)), (0., Some(38.))],
+                60.,
+                60.,
+                tween,
+            )
+        };
+        let first = trace(1.);
+        let mesh = draw(&first, 50.);
+        for _ in 0..3 {
+            assert!(mesh.ptr_eq(&draw(&first, 50.)));
+        }
+        let mut next = trace(0.25);
+        for t in [0.25, 0.5, 0.75, 1.] {
+            next.tween = t;
+            draw(&next, 100.);
+        }
+        assert!(mesh.upgrade().is_none());
+        let series = Arc::downgrade(&next.data);
+        drop(next);
+        assert!(series.upgrade().is_some());
+        ctx.run_ui(RawInput::default(), |_| {})
+            .textures_delta
+            .clear();
+        assert!(series.upgrade().is_none());
+        // An authenticated mirror still needs the sampler while the desktop
+        // is covered, but it must not pin the previous desktop frame.
+        app.viewer.connect_test_client(&ctx);
+        let last = draw(&first, 50.);
+        assert!(last.upgrade().is_some());
+        let mut raw = RawInput::default();
+        raw.viewports.entry(ViewportId::ROOT).or_default().occluded = Some(true);
+        let mut frame = eframe::Frame::_new_kittest();
+        let _ = ctx.run_logic(&raw, |ctx| app.logic(ctx, &mut frame));
+        assert!(app.swarm.mirrored);
+        assert!(last.upgrade().is_none());
     }
 
     #[test]

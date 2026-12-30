@@ -177,17 +177,7 @@ pub(super) fn human(data: &Value) -> String {
         );
     }
     for h in data["hosts"].as_array().into_iter().flatten() {
-        let _ = writeln!(
-            text,
-            "\n{}  #{}  {}  {}",
-            h["name"].as_str().unwrap_or(""),
-            h["id"],
-            h["platform"].as_str().unwrap_or(""),
-            h["processor"].as_str().unwrap_or("")
-        );
-        if h["nested"] == true {
-            let _ = writeln!(text, "  Guest · excluded from Swarm totals");
-        }
+        host_heading(&mut text, h);
         if let Some(list) = h["sessions"].as_array() {
             for s in list {
                 let _ = writeln!(
@@ -253,25 +243,39 @@ pub(super) fn human(data: &Value) -> String {
             }
             text.push('\n');
         }
-        let mut load = |r: &Value| {
-            let _ = writeln!(
-                text,
-                "  {}   CPU {} avg / {} peak   {} spare cores avg   {} RAM minimum available   {} disk minimum free   {} covered",
-                date(&r["start_ms"]),
-                number(&r["avg_cpu_pct"], 1., "%"),
-                number(&r["peak_cpu_pct"], 1., "%"),
-                number(&r["avg_spare_cores"], 1., ""),
-                number(&r["min_available_ram_bytes"], GIB, " GiB"),
-                number(&r["min_free_disk_bytes"], GIB, " GiB"),
-                number(&r["coverage_pct"], 1., "%")
-            );
-        };
         if !h["load"].is_null() {
-            load(&h["load"]);
-        }
-        for r in h["buckets"].as_array().into_iter().flatten() {
-            load(r);
+            load_line(&mut text, &h["load"]);
         }
     }
     text
+}
+
+pub(super) fn host_heading(text: &mut String, h: &Value) {
+    use std::fmt::Write;
+    let _ = writeln!(
+        text,
+        "\n{}  #{}  {}  {}",
+        h["name"].as_str().unwrap_or(""),
+        h["id"],
+        h["platform"].as_str().unwrap_or(""),
+        h["processor"].as_str().unwrap_or("")
+    );
+    if h["nested"] == true {
+        let _ = writeln!(text, "  Guest · excluded from Swarm totals");
+    }
+}
+
+pub(super) fn load_line(text: &mut String, r: &Value) {
+    use std::fmt::Write;
+    let _ = writeln!(
+        text,
+        "  {}   CPU {} avg / {} peak   {} spare cores avg   {} RAM minimum available   {} disk minimum free   {} covered",
+        date(&r["start_ms"]),
+        number(&r["avg_cpu_pct"], 1., "%"),
+        number(&r["peak_cpu_pct"], 1., "%"),
+        number(&r["avg_spare_cores"], 1., ""),
+        number(&r["min_available_ram_bytes"], GIB, " GiB"),
+        number(&r["min_free_disk_bytes"], GIB, " GiB"),
+        number(&r["coverage_pct"], 1., "%")
+    );
 }

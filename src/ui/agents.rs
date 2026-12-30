@@ -49,7 +49,7 @@ impl Board {
         r: Rect,
         y: f32,
         private: bool,
-        guide: &super::byte::Byte,
+        guide: Option<&super::byte::Byte>,
     ) {
         let pal = palette(ui.ctx());
         self.reader.refresh_button(ui, r, y);
@@ -74,10 +74,14 @@ impl Board {
         let top = r.top();
         let note = rect(x, top + 8., r.width(), 70.);
         field(p, note, pal.line, pal.inset);
-        guide.avatar(p, rect(x + 13., top + 19., 48., 48.));
+        let mut label = x + 14.;
+        if let Some(guide) = guide {
+            guide.avatar(p, rect(x + 13., top + 19., 48., 48.));
+            label += 62.;
+        }
         left(
             p,
-            x + 76.,
+            label,
             top + 31.,
             "Agents report their own jobs. Holds end 2 minutes after a missed check-in.",
             sans(14.5),
@@ -85,7 +89,7 @@ impl Board {
         );
         left(
             p,
-            x + 76.,
+            label,
             top + 55.,
             "Unconfirmed processes may still be running. Recent entries stay visible for 24 hours.",
             sans(13.),

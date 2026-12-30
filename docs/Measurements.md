@@ -89,7 +89,7 @@ Historical reports use observed core-time and byte-time directly. The [CLI](CLI.
 
 ## Byte and privacy
 
-Byte summarizes up to one hour of local measurements. It can identify spikes, sustained activity, leading processes, memory changes and energy use. The energy figure integrates watts over the observed time in watt-hours. A reading includes its coverage and power scope. Measurements from incompatible power scopes stay separate. A process leading at a peak is a clue to investigate, and other processes can contribute too.
+Enable [Advisor](Guide.md#ask-byte) in Settings for local summaries and App Patterns. Byte summarizes up to one hour of measurements since opt-in. It can identify spikes, sustained activity, leading processes, memory changes and energy use. The energy figure integrates watts over the observed time in watt-hours. A reading includes its coverage and power scope. Measurements from incompatible power scopes stay separate. A process leading at a peak is a clue to investigate, and other processes can contribute too.
 
 [App Patterns](Guide.md#app-patterns) tracks live processes by PID and start time. It checks for increasing CPU and RAM use, sustained CPU or GPU activity, repeated CPU bursts, heavy writes and network transfers. Quitting a process removes it from the tracker on the next complete samples. The host journal can still name a past leader.
 

@@ -98,6 +98,6 @@ async function checkGallery() {
   click('[data-report=report-tasks]');
   check(location.hash === '#macos/report-tasks/studio', 'report comparison');
   await navigate('#constructor/__proto__/bad');
-  check(get('primary').src.endsWith('/night-dashboard.webp') && get('divider').hidden, 'unknown IDs');
+  check(get('primary').src.endsWith('/macos-dashboard.webp') && get('divider').hidden, 'unknown IDs');
   return 'pass';
 }

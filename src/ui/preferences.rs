@@ -54,6 +54,7 @@ pub(super) struct Preferences {
     /// None follows the Mac's Reduce Motion setting across launches.
     pub motion: Option<bool>,
     pub byte_reactions: Option<bool>,
+    pub advisor: bool,
     pub byte: bool,
     pub lookback: u64,
     pub grouped: bool,
@@ -84,6 +85,7 @@ impl Default for Preferences {
             sensors: true,
             motion: None,
             byte_reactions: None,
+            advisor: false,
             byte: false,
             lookback: 900,
             grouped: false,
@@ -100,16 +102,11 @@ impl ThemeKey {
     /// Reading a theme for an agent must distinguish a new profile from
     /// an inaccessible one. In particular a dry run never creates a file.
     pub(crate) fn saved() -> Result<Self, &'static str> {
-        let path = location().ok_or("Cannot find MacRes settings.")?;
-        match Preferences::read(&path) {
-            Ok(prefs) => Ok(prefs.theme),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(_) => Err("Cannot read saved MacRes settings."),
-        }
+        Ok(Preferences::saved()?.theme)
     }
 
     pub(crate) fn save(self) -> Result<bool, &'static str> {
-        Preferences::save_settings(&crate::control::settings::Request {
+        Preferences::configure(&crate::control::settings::Request {
             settings: crate::control::settings::Operation::Configure,
             theme: Some(self),
             ..Default::default()
@@ -118,6 +115,14 @@ impl ThemeKey {
 }
 
 impl Preferences {
+    /// Analysis and wide-panel visibility. A saved panel alone cannot opt in.
+    pub(super) fn advisor_at_launch(&self, view: &str) -> (bool, bool) {
+        match view {
+            "byte" | "patterns" | "swarm-byte" => (true, true),
+            "dashboard" | "groups" => (self.advisor, false),
+            _ => (self.advisor, self.advisor && self.byte),
+        }
+    }
     fn parse(text: &str) -> Self {
         let mut p = Self::default();
         for line in text.lines() {
@@ -168,6 +173,7 @@ impl Preferences {
                 "gpu_sensors" => p.sensors = val.parse().unwrap_or(p.sensors),
                 "motion" => p.motion = val.parse().ok(),
                 "byte_reactions" => p.byte_reactions = val.parse().ok(),
+                "advisor" => p.advisor = val.parse().unwrap_or(false),
                 "byte" => p.byte = val.parse().unwrap_or(p.byte),
                 "lookback_s" => {
                     p.lookback = val
@@ -190,9 +196,15 @@ impl Preferences {
         p
     }
     pub fn load() -> Self {
-        location()
-            .and_then(|path| Self::read(&path).ok())
-            .unwrap_or_default()
+        Self::saved().unwrap_or_default()
+    }
+    fn saved() -> Result<Self, &'static str> {
+        let path = location().ok_or("Cannot find MacRes settings.")?;
+        match Self::read(&path) {
+            Ok(prefs) => Ok(prefs),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(_) => Err("Cannot read saved MacRes settings."),
+        }
     }
     fn read(path: &Path) -> io::Result<Self> {
         // A damaged line should not invalidate other settings.
@@ -201,7 +213,7 @@ impl Preferences {
     }
     fn encode(&self) -> String {
         format!(
-            "theme={}{}\nsidebar={}\ntiles={}\ninterval_ms={}\nhistory_s={}\nrecording={}\nbackground_swarm={}\nlocal_containers={}\nviewer_port={}\nviewer_host={}\ngpu_sensors={}\nmotion={}\nbyte_reactions={}\nbyte={}\nlookback_s={}\ngroup={}\npin={}\nsort={}\ndescending={}\n",
+            "theme={}{}\nsidebar={}\ntiles={}\ninterval_ms={}\nhistory_s={}\nrecording={}\nbackground_swarm={}\nlocal_containers={}\nviewer_port={}\nviewer_host={}\ngpu_sensors={}\nmotion={}\nbyte_reactions={}\nadvisor={}\nbyte={}\nlookback_s={}\ngroup={}\npin={}\nsort={}\ndescending={}\n",
             if matches!(self.theme, ThemeKey::Local(_)) {
                 "local:"
             } else {
@@ -222,6 +234,7 @@ impl Preferences {
                 .map_or("system", |on| if on { "true" } else { "false" }),
             self.byte_reactions
                 .map_or("system", |on| if on { "true" } else { "false" }),
+            self.advisor,
             self.byte,
             self.lookback,
             self.grouped,
@@ -283,7 +296,8 @@ impl Preferences {
         })
     }
 
-    pub fn apply_settings(&mut self, r: &crate::control::settings::Request) {
+    pub fn apply_settings(&mut self, r: &crate::control::settings::Request) -> bool {
+        let before = self.clone();
         if let Some(v) = r.theme {
             self.theme = v;
         }
@@ -296,21 +310,19 @@ impl Preferences {
         if let Some(v) = r.monitor {
             self.background_swarm = v == crate::control::settings::Monitor::Always;
         }
-        if let Some(v) = r.byte {
-            self.byte = v;
-        }
+        (self.advisor, self.byte) = r.advisor_state(self.advisor, self.byte);
         if let Some(v) = r.local_containers {
             self.local_containers = v;
         }
+        *self != before
     }
 
-    pub fn save_settings(r: &crate::control::settings::Request) -> Result<bool, &'static str> {
+    pub fn configure(r: &crate::control::settings::Request) -> Result<bool, &'static str> {
+        if r.dry_run {
+            return Ok(Self::saved()?.apply_settings(r));
+        }
         let mut changed = false;
-        Self::update(|p| {
-            let before = p.clone();
-            p.apply_settings(r);
-            changed = *p != before;
-        })?;
+        Self::update(|p| changed = p.apply_settings(r))?;
         Ok(changed)
     }
 
@@ -358,6 +370,7 @@ impl Preferences {
             sensors,
             motion,
             byte_reactions,
+            advisor,
             byte,
             lookback,
             grouped,
@@ -431,18 +444,24 @@ mod tests {
         );
     }
     #[test]
-    fn guide_starts_hidden_and_respects_saved_visibility_across_themes() {
+    fn advisor_requires_opt_in_and_keeps_visibility_separate_across_themes() {
+        assert!(!Preferences::default().advisor);
+        assert!(!Preferences::parse("byte=true\n").advisor);
+        assert!(!Preferences::parse("advisor=invalid\nbyte=true\n").advisor);
         assert!(!Preferences::default().byte);
         assert!(!Preferences::parse("interval_ms=5000\n").byte);
-        for visible in [false, true] {
-            let mut prefs = Preferences::parse(&format!("byte={visible}\n"));
+        for (advisor, visible) in [(false, false), (false, true), (true, false), (true, true)] {
+            let mut prefs = Preferences::parse(&format!("advisor={advisor}\nbyte={visible}\n"));
             for theme in Skin::ALL {
                 prefs.apply_settings(&crate::control::settings::Request {
                     theme: Some(theme.into()),
                     ..Default::default()
                 });
                 prefs = Preferences::parse(&prefs.encode());
+                assert_eq!(prefs.advisor, advisor);
                 assert_eq!(prefs.byte, visible);
+                assert_eq!(prefs.advisor_at_launch(""), (advisor, advisor && visible));
+                assert_eq!(prefs.advisor_at_launch("dashboard"), (advisor, false));
             }
         }
     }
@@ -452,7 +471,7 @@ mod tests {
         let saved =
             "tiles=-gpu:S,cpu:L,disk:M,network:L,power:M,memory:S\nbyte=false\nhistory_s=900\n";
         let prefs = Preferences::parse(&format!("theme=terminal\n{saved}"));
-        assert_eq!(prefs.theme, Skin::Night.into());
+        assert_eq!(prefs.theme, Skin::MacOS.into());
         assert_eq!(prefs, Preferences::parse(saved));
         assert_eq!(prefs.history, 900);
         assert!(!prefs.byte);
@@ -463,7 +482,7 @@ mod tests {
     #[test]
     fn theme_round_trips_and_only_an_explicit_change_wins_the_merge() {
         let legacy = Preferences::parse("interval_ms=5000\nbyte=false\n");
-        assert_eq!(legacy.theme, Skin::Night.into());
+        assert_eq!(legacy.theme, Skin::MacOS.into());
         for theme in Skin::ALL {
             let mut disk = legacy.clone();
             disk.apply_settings(&crate::control::settings::Request {
@@ -505,6 +524,19 @@ mod tests {
             Preferences::parse("tiles=cpu:S,cpu:L\ninterval_ms=500").tiles,
             initial.tiles
         );
+    }
+
+    #[test]
+    fn fresh_defaults_leave_saved_theme_and_visible_processes_alone() {
+        let fresh = Preferences::parse("");
+        assert_eq!(fresh.theme, Skin::MacOS.into());
+        assert!(!fresh.swarm_tiles.processes());
+        let saved = Preferences::parse(
+            "theme=night\nswarm_tiles=cpu:M,memory:M,disk:M,network:M,processes:M",
+        );
+        assert_eq!(saved.theme, Skin::Night.into());
+        assert!(saved.swarm_tiles.processes());
+        assert_eq!(Preferences::parse(&saved.encode()), saved);
     }
 
     #[test]

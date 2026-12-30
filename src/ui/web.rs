@@ -349,6 +349,12 @@ mod tests {
     use crate::ui::{dashboard::Instrument, tests::fixture};
     use std::net::TcpListener;
 
+    impl Viewer {
+        pub(in crate::ui) fn connect_test_client(&mut self, ctx: &Context) {
+            self.server = Some(Server::watched_fixture(ctx));
+        }
+    }
+
     #[test]
     fn settings_never_start_a_listener_in_exports_or_from_saved_preferences() {
         let p = Preferences {

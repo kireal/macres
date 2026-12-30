@@ -75,7 +75,7 @@ let pose = 1;
 // Only known IDs can be used to construct image paths.
 function readSelection() {
   const [first, page, second] = location.hash.slice(1).split('/');
-  left = keys.includes(first) ? first : 'night';
+  left = keys.includes(first) ? first : 'macos';
   compare = keys.includes(second) && second !== left;
   right = compare ? second : left === 'night' ? 'expanse' : 'night';
   if (instruments.has(page)) {

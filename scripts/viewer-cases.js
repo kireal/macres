@@ -23,7 +23,7 @@
     const swarm = host(0, 15, "Swarm");
     swarm.tasks = [{name:"Top", cpu:13.4, ram:20000, host:1}];
     return {
-      interval:500, scope:"swarm", paused:false, coverage:[3,3,3,3,3],
+      theme:"night", interval:500, scope:"swarm", paused:false, coverage:[3,3,3,3,3],
       gap_ms:7500, tab:"swarm", hosts:[host(0, 10, "This Mac"), ...peers], swarm, process_hosts:3
     };
   }
@@ -38,6 +38,7 @@
   }
 
   check(innerWidth === window.expectedWidth, "unexpected viewport");
+  check(document.documentElement.dataset.theme==="macos", "macOS before the first snapshot");
   show(data(host(7, 21, "Zeta"), host(9, 39, "alpha")));
   const ranked=find("#ranking button");
   const peer=find('#rows button[data-host="1"]');
@@ -334,6 +335,9 @@
   click("#replayToggle");
   slider.value="596"; slider.dispatchEvent(new Event("input"));
   const pinned=find("#replayTime").textContent;
+  show({...themed,advisor:false});
+  check(find("#replayTime").textContent===pinned && find("#speech").textContent.includes("reported") &&
+    !find(".scene").offsetWidth && !find("#guide").offsetWidth,"Advisor off preserves Replay without a guide");
   for (const skin of guides) {
     show({...themed,theme:skin[0]});
     for (const metric of ["memory","network","disk","cpu"]) {
@@ -348,6 +352,18 @@
   touch(.6,6,peakY);
   const peakTime=find("#topic").textContent;
   check(find("#speech").textContent.includes("CPU peaked at 83.0%"),"Quill inspects the exact CPU peak");
+  show({...themed,theme:"studio",advisor:false});
+  check(!find("#prompts").offsetWidth && !find(".scene").offsetWidth && !find("#guide").offsetWidth &&
+    find("#resume").offsetWidth && find("#speech").textContent.includes("CPU 83.0%") &&
+    find("#topic").textContent===peakTime,"Advisor off keeps selected measurements and Live");
+  const tableTop=find("#list").offsetTop;
+  click("#resume");
+  check(find("#list").offsetTop===tableTop,"clearing the cursor leaves the table in place");
+  check(!find("#byte").offsetWidth && find("#rows").offsetWidth && !find("#speech").textContent &&
+    find("#cards").clientWidth>=find("#area").clientWidth-1,"charts fill the guide column");
+  show({...themed,theme:"studio",advisor:true});
+  check(find("#prompts").offsetWidth && find(".scene").offsetWidth,"Advisor can be re-enabled without reloading");
+  touch(.6,6,peakY);
   for (const skin of guides) {
     show({...themed,theme:skin[0]});
     checkGuide(skin,peakTime);
@@ -421,8 +437,8 @@
   check(!meter([1,2],a.plot.points).bitmap && !meter([1],a.plot.points,[],100).bitmap,
     "overlaid series and cross-host Replay retain curves");
   show({...themed,theme:"unrecognized"});
-  check(document.documentElement.dataset.theme==="night", "unknown themes fall back to Night Pixel");
-  checkGuide(guides.find(([theme])=>theme==="night"));
+  check(document.documentElement.dataset.theme==="macos", "unknown themes fall back to macOS");
+  checkGuide(guides.find(([theme])=>theme==="macos"));
   click('[data-scope="swarm"]');
   click("#replayToggle");
   inspector.clear();

@@ -19,14 +19,24 @@ pub(in crate::ui) struct Highlight {
     pub foreground: bool,
 }
 
+#[derive(Clone, Copy, Default)]
+struct Hover {
+    advisor: bool,
+    highlight: Option<Highlight>,
+}
+
 fn key() -> Id {
     Id::unique("macres-chart-peak")
 }
-pub(in crate::ui) fn reset(ctx: &Context) {
-    ctx.data_mut(|d| d.remove::<Highlight>(key()));
+pub(in crate::ui) fn reset(ctx: &Context, advisor: bool) {
+    ctx.data_mut(|d| {
+        let hover = d.get_temp_mut_or_default::<Hover>(key());
+        hover.advisor = advisor;
+        hover.highlight = None;
+    });
 }
 pub(in crate::ui) fn current(ctx: &Context) -> Option<Highlight> {
-    ctx.data(|d| d.get_temp(key()))
+    ctx.data(|d| d.get_temp::<Hover>(key())?.highlight)
 }
 
 fn label_bounds(area: Rect, point: Pos2, size: Vec2, reserved: Rect, invert: bool) -> Option<Rect> {
@@ -110,17 +120,19 @@ pub(super) fn show(
     if !hot {
         return None;
     }
+    // The label always snaps to the peak. Only an active guide replaces
+    // the ordinary sample readout with its own explanation.
     ui.ctx().data_mut(|d| {
-        d.insert_temp(
-            key(),
-            Highlight {
+        let hover = d.get_temp_mut_or_default::<Hover>(key());
+        if hover.advisor {
+            hover.highlight = Some(Highlight {
                 spike,
                 scope: trace.scope,
                 plot: bounds,
                 age,
                 foreground: ui.layer_id().order == Order::Foreground,
-            },
-        )
+            });
+        }
     });
     Some((index, age, point))
 }

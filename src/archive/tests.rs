@@ -750,7 +750,7 @@ fn locked_writer_reopens_and_does_not_repeat_a_failed_clear() {
 fn two_connections_in_one_minute_keep_guest_history_out_of_physical_capacity() {
     let f = Fixture::new();
     let mut recorder = Recorder::start(Some(f.0.clone()), Mode::Processes);
-    let at = utc() - 5000;
+    let at = utc() / MINUTE * MINUTE - MINUTE;
     let a = observation(at + 1000, 1000, 90.);
     let dev = a.device.clone();
     recorder.sink.post(Message::Record(a));
@@ -772,10 +772,39 @@ fn two_connections_in_one_minute_keep_guest_history_out_of_physical_capacity() {
     assert_eq!(h["load"]["session_count"], 2);
     assert_eq!(h["load"]["avg_cpu_pct"], 50.);
     assert_eq!(q["swarm"]["avg_cpu_pct"], 90.);
-    assert_eq!(
-        f.query("report --since 1m --by minute", at + 5000, 0)["swarm"]["avg_cpu_pct"],
-        90.
-    );
+    let report = f.query("report --since 1m --by minute", at + 5000, 0);
+    let bucket = &report["hosts"][0]["buckets"][0];
+    assert_eq!(bucket["avg_cpu_pct"], 50.);
+    assert!(bucket.get("all_nested").is_none() && bucket.get("any_nested").is_none());
+    assert_eq!(report["swarm"], q["swarm"]);
+    assert_eq!(report["swarm_buckets"][0]["avg_cpu_pct"], 90.);
+    assert_eq!(report["swarm_buckets"][0]["hosts_contributing"], 1);
+}
+
+#[test]
+fn report_escapes_names_and_keeps_private_and_empty_responses_intact() {
+    let f = Fixture::new();
+    let mut db = Writer::open(&f.0, BASE).unwrap();
+    let mut point = observation(BASE + 1000, 1000, 15.);
+    let name = r#"Lab "M2" \ β"#;
+    Arc::make_mut(&mut point.device).name = name.into();
+    db.record(point);
+    db.flush(BASE + 1000, 0, false).unwrap();
+    let now = BASE + 2000;
+    let report = f.query("report --by minute --since 1m", now, 0);
+    assert_eq!(report["hosts"][0]["name"], name);
+    assert_eq!(report["hosts"][0]["processor"], "Apple M4");
+    let private = f.query("report --by minute --since 1m --private", now, 0);
+    assert_eq!(private["hosts"][0]["name"], "Host 1");
+    assert!(private["hosts"][0].get("processor").is_none());
+    assert_eq!(report["swarm_buckets"], private["swarm_buckets"]);
+    let (code, text) = cli::result(&["report".into(), "--private".into()], Some(&f.0), now);
+    assert_eq!(code, 0);
+    assert!(text.contains("Host 1") && text.contains("CPU 15.0% avg"));
+    assert!(!text.contains("Lab") && !text.contains("Apple M4"));
+    let none = f.query("report --host #99", now, 2);
+    assert_eq!(none["hosts"], serde_json::json!([]));
+    assert_eq!(none["swarm_buckets"], serde_json::json!([]));
 }
 
 #[test]

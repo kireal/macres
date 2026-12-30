@@ -281,7 +281,7 @@ impl App {
                             content,
                             y,
                             self.private,
-                            &self.byte,
+                            self.monitor.advising().then_some(&self.byte),
                         );
                     }
                     Dialog::Report => {
@@ -698,15 +698,34 @@ impl App {
         }
         self.history_picker(ui, rect(r.right() - 288., y + 30., 291., 30.), "view-span");
         hline(p, x, y + 71.0, r.width(), pal.line);
+        let split = r.center().x;
+        vline(p, split, y + 80., 39., pal.line);
         if toggle(
             ui,
-            r,
+            r.with_max_x(split - 17.),
             y + 99.0,
             "Always on top",
             "Keep the monitor above other windows.",
             self.topmost,
         ) {
             self.pin(ui.ctx());
+        }
+        let guide = pal.guide.name();
+        let advising = self.monitor.advising();
+        if toggle(
+            ui,
+            r.with_min_x(split + 17.),
+            y + 99.,
+            "Advisor",
+            if advising {
+                "Off clears advice and app patterns."
+            } else {
+                "Local advice and app patterns."
+            },
+            advising,
+        ) {
+            self.set_advisor(ui.ctx(), !advising);
+            self.save_display();
         }
         if toggle(
             ui,
@@ -719,22 +738,7 @@ impl App {
             self.schedule.gpu_sensors = !self.schedule.gpu_sensors;
             self.monitor.change(self.schedule);
         }
-        let guide = pal.guide.name();
-        let reactions = format!("{guide} reactions");
-        for (line, name, setting, enabled) in [
-            (
-                y + 207.,
-                "Smooth updates",
-                &mut self.motion_override,
-                &mut self.motion,
-            ),
-            (
-                y + 247.,
-                reactions.as_str(),
-                &mut self.reactions_override,
-                &mut self.byte_reactions,
-            ),
-        ] {
+        let motion_row = |line: f32, name: &str, setting: &mut Option<bool>, enabled: &mut bool| {
             row(name, line);
             for (i, (label, value)) in [("System", None), ("On", Some(true)), ("Off", Some(false))]
                 .into_iter()
@@ -746,6 +750,30 @@ impl App {
                     *enabled = value.unwrap_or_else(super::preferences::system_motion);
                 }
             }
+        };
+        motion_row(
+            y + 207.,
+            "Smooth updates",
+            &mut self.motion_override,
+            &mut self.motion,
+        );
+        if self.monitor.advising() {
+            motion_row(
+                y + 247.,
+                &format!("{guide} reactions"),
+                &mut self.reactions_override,
+                &mut self.byte_reactions,
+            );
+        } else {
+            row("Advisor reactions", y + 247.);
+            right(
+                p,
+                r.right(),
+                y + 247.,
+                "Enable Advisor to use reactions",
+                sans(13.),
+                pal.muted,
+            );
         }
         left(
             p,
@@ -799,7 +827,11 @@ impl App {
         for (i, (key, action)) in [
             ("Space", "Pause or resume"),
             ("1–6", "Open a panel"),
-            ("B", shortcut.as_str()),
+            if self.monitor.advising() {
+                ("B", shortcut.as_str())
+            } else {
+                ("Cmd L", "Edit layout")
+            },
             ("Cmd F", "Filter list"),
             ("G", "Group by app"),
             ("F", "Full list"),
@@ -1011,6 +1043,7 @@ impl App {
         }
         if y + 314. < r.bottom() - 50.
             && row.count == 1
+            && self.monitor.advising()
             && let Some(note) = self.byte.process_note(row.pid, row.started)
         {
             Glyph::Talk.paint(p, pos2(x + 8., y + 303.), 16., pal.secondary);
@@ -1089,6 +1122,7 @@ pub(super) fn action(ui: &Ui, r: Rect, name: &str, glyph: Glyph) -> bool {
 fn toggle(ui: &Ui, r: Rect, y: f32, name: &str, hint: &str, on: bool) -> bool {
     let pal = palette(ui.ctx());
     let response = click(ui, rect(r.left(), y - 23.0, r.width(), 51.0), name);
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, on, name));
     let hot = response.hovered() || response.has_focus();
     let painter = ui.painter().clone();
     let p = &painter;
@@ -1100,7 +1134,14 @@ fn toggle(ui: &Ui, r: Rect, y: f32, name: &str, hint: &str, on: bool) -> bool {
         sans(15.0),
         if hot { pal.bright } else { pal.text },
     );
-    left(p, r.left(), y + 13.0, hint, sans(12.7), pal.muted);
+    fit(
+        p,
+        rect(r.left(), y + 4., r.width() - 52., 18.),
+        hint,
+        sans(12.7),
+        pal.muted,
+        false,
+    );
     switch(p, r.right(), y, on);
     response.clicked()
 }

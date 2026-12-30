@@ -344,7 +344,7 @@ impl App {
         } else {
             title.right()
         };
-        let draggable = r.with_min_x(x).with_max_x(r.right() - 274.);
+        let draggable = r.with_min_x(x).with_max_x(self.controls_left(r, true));
         let opening = draggable.with_min_x(end.max(desc.right()));
         self.artwork.header(p, r, opening, &pal);
         super::title_drag(ui, draggable, 0);

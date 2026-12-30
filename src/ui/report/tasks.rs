@@ -143,7 +143,14 @@ impl Scope {
 }
 
 impl View {
-    pub fn show(&mut self, ui: &mut Ui, r: Rect, y: f32, guide: &Byte, data: Arc<Snapshot>) {
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        r: Rect,
+        y: f32,
+        guide: Option<&Byte>,
+        data: Arc<Snapshot>,
+    ) {
         let pal = palette(ui.ctx());
         let frozen = self.frozen.is_some();
         if action(
@@ -280,8 +287,11 @@ impl View {
         let header = list.with_max_y(list.top() + 34.);
         self.rows(ui, header, list.bottom(), footer, &scope, selected);
         field(&p, note, pal.edge, pal.inset);
-        let x = note.left() + 62.;
-        guide.avatar(&p, rect(note.left() + 10., note.center().y - 20., 40., 40.));
+        let mut x = note.left() + 12.;
+        if let Some(guide) = guide {
+            guide.avatar(&p, rect(note.left() + 10., note.center().y - 20., 40., 40.));
+            x += 50.;
+        }
         let tip = if n > 0 {
             data.describe(scope.job(selected.unwrap_or(0)).0, host, self.ram)
         } else if host.is_some_and(|i| !data.hosts[i].measured) || data.coverage().0 == 0 {

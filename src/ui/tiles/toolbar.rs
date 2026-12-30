@@ -104,8 +104,8 @@ impl Editor {
         let swarm = matches!(self.layout(), Tiles::Swarm(_));
         let choices: &[(&str, &[Kind])] = if swarm {
             &[
-                ("Reset", &Tiles::SWARM),
-                ("Charts only", &Tiles::SWARM[..4]),
+                ("Reset", &Tiles::SWARM[..4]),
+                ("All tiles", &Tiles::SWARM),
                 ("Essentials", &[Chart(Cpu), Chart(Memory), Processes]),
                 ("Processes only", &[Processes]),
                 ("Hosts only", &[]),
@@ -145,7 +145,7 @@ impl Editor {
             let desc = match kinds.len() {
                 6 => "Original six tiles".to_owned(),
                 5 => "Four charts and processes".to_owned(),
-                4 if swarm => "Hide the process card".to_owned(),
+                4 if swarm => "Four charts only".to_owned(),
                 0 => "Hide all tiles".to_owned(),
                 _ => kinds
                     .iter()
