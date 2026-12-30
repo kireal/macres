@@ -117,13 +117,12 @@ jobs:
 
           **New in this release**
 
-          - Press `⌘,` or `F1` and choose a portrait under **Theme**. [Compare the five themes](https://github.com/kireal/macres/blob/v0.6.2/docs/Themes.md). Night Pixel with Byte remains the default. Try Expanse with Vega, Winamp Classic with Riff, macOS with Mica or Studio with Quill.
-          - Winamp Classic shows CPU, GPU, memory, power, network and disk history as equalizer-style LED bars on the dashboard.
-          - Studio pairs a light dashboard and a collapsible navigation sidebar with Quill the owl. The guide also appears in Swarm History, Tasks now and the Agent Board.
-          - Press `⌘L` to arrange This Mac. Drag to move or resize tiles, hide or restore them, try presets and undo changes before saving. Your layout stays in place when you change themes.
-          - Make a theme with `macres theme new harbor --base studio` or ask the skill to create one. Edit the JSON and optional PNGs, then apply your changes without rebuilding. See the [five packs and format rules](https://github.com/kireal/macres/tree/v0.6.2/themes) and [Aurora example](https://github.com/kireal/macres/tree/v0.6.2/docs/theme-packs/aurora).
-          - Switch themes even while paused. Each companion explains the same readings in its own words. MacRes keeps your draft and time window, and the browser viewer follows your selection.
-          - Preview a theme for one launch with `macres --theme expanse`. Save your choice with `macres theme set studio` or the [bundled local skill](https://github.com/kireal/macres/blob/v0.6.2/docs/Themes.md#install-the-local-theme-skill), even with MacRes closed.
+          - **Advisor is off by default**, including after an upgrade. Charts, recording, History and Swarm reports still work. Turn on **Settings → Advisor** for local analysis and App Patterns. Press `B` to show or hide the guide. Turning Advisor off clears its in-memory history.
+          - **Lower memory use.** MacRes releases unused chart buffers and stores the same hour of readings more compactly. In a [synthetic four-host benchmark](https://github.com/kireal/macres/pull/14), a seven-day Swarm report in the terminal used 13 MiB at peak, down from 195 MiB.
+          - **Arrange This Mac and Swarm separately.** Press `⌘L` to move, resize or hide tiles. Hide Processes in Swarm for wider charts, or choose **Hosts only**. Switch themes without losing your layouts.
+          - **[Choose from five themes](https://github.com/kireal/macres/blob/v0.6.2/docs/Themes.md)** in Settings (`⌘,` or `F1`). Try Night Pixel, Expanse, Winamp Classic with LED meters, macOS or Studio. Press `Control-B` to hide or show Studio’s sidebar. With Advisor on, each theme has its own guide.
+          - **Create a theme** with `macres theme new harbor --base studio` or the [local theme skill](https://github.com/kireal/macres/blob/v0.6.2/docs/Themes.md#install-the-local-theme-skill). Edit the JSON and optional PNGs, then apply the pack without rebuilding. See the [pack format](https://github.com/kireal/macres/tree/v0.6.2/themes) and [Aurora example](https://github.com/kireal/macres/tree/v0.6.2/docs/theme-packs/aurora).
+          - **Close the window to keep recording in the background.** Click the Dock icon to return. Use `⌘Q` to quit.
 
           **Upgrading**
 
