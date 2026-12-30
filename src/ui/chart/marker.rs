@@ -29,6 +29,12 @@ pub(in crate::ui) fn current(ctx: &Context) -> Option<Highlight> {
     ctx.data(|d| d.get_temp(key()))
 }
 
+/// Align to device pixels. The slight bias settles exact halves, which would
+/// otherwise round either way as a peak scrolls.
+fn snap(at: Pos2, ppp: f32) -> Pos2 {
+    (at * ppp + Vec2::splat(0.01)).round() / ppp
+}
+
 fn label_bounds(area: Rect, point: Pos2, size: Vec2, reserved: Rect, invert: bool) -> Option<Rect> {
     let safe = area.shrink(2.);
     if size.x > safe.width() || size.y > safe.height() {
@@ -48,7 +54,7 @@ fn label_bounds(area: Rect, point: Pos2, size: Vec2, reserved: Rect, invert: boo
         if invert { above } else { below },
     ]
     .into_iter()
-    .map(|origin| Rect::from_min_size(origin.round(), size))
+    .map(|origin| Rect::from_min_size(origin, size))
     .find(|r| safe.contains_rect(*r) && !r.intersects(reserved))
 }
 
@@ -71,6 +77,9 @@ pub(super) fn show(
     if !bounds.contains(point) || spike.value < plot.scale * 0.24 || bounds.height() < 22. {
         return None;
     }
+    // The curve moves by fractions of a pixel, but text and boxes land on whole
+    // ones. Place them all from one aligned anchor so they step together.
+    let point = snap(point, plot.ppp);
     let color = trace.color;
     let font = mono(if bounds.width() < 180. { 10.5 } else { 11.5 });
     let galley = p.layout_no_wrap(format::metric(trace.metric, Some(spike.value)), font, color);
@@ -80,7 +89,8 @@ pub(super) fn show(
         galley.size() + vec2(9., 4.),
         reserved,
         plot.invert,
-    );
+    )
+    .map(|r| Rect::from_min_size(snap(r.min, plot.ppp), r.size()));
     let hot = cursor.is_some_and(|pt| {
         pt.distance_sq(point) <= 64. || label.is_some_and(|r| r.expand(2.).contains(pt))
     });
@@ -97,13 +107,14 @@ pub(super) fn show(
             blend(pal.inset, color, 0.09),
         );
         p.galley(
-            (label.center() - galley.size() * 0.5).round(),
+            snap(label.center() - galley.size() * 0.5, plot.ppp),
             galley,
             color,
         );
     }
     let box_size = if hot { 9. } else { 7. };
-    let marker = Rect::from_center_size(point, Vec2::splat(box_size));
+    let size = Vec2::splat(box_size);
+    let marker = Rect::from_min_size(snap(point - size * 0.5, plot.ppp), size);
     fill(p, marker.expand(1.), pal.inset);
     fill(p, marker, ink);
     fill(p, marker.shrink(2.), pal.inset);
@@ -128,6 +139,9 @@ pub(super) fn show(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    type IVec = (i32, i32);
+
     #[test]
     fn peak_labels_avoid_borders_peak_and_scale() {
         for w in [145., 205., 460.] {
@@ -155,5 +169,94 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn a_scrolling_peak_moves_its_marker_and_label_together() {
+        for ppp in [1., 1.76, 2.] {
+            let ctx = Context::default();
+            Skin::Studio.install(&ctx);
+            let area = rect(10., 10., 445., 88.);
+            let points: Vec<_> = (0..=60)
+                .rev()
+                .map(|i| (i as f32, Some(if i == 20 { 90. } else { 4. })))
+                .collect();
+            let mut data = Series {
+                points,
+                seconds: 60.,
+                previous_seconds: 60.,
+                ..Default::default()
+            };
+            data.spike = Some(Spike {
+                index: 40,
+                value: 90.,
+                at: std::time::Instant::now(),
+                metric: Metric::Memory,
+                quiet: 4.,
+                interval: 1.,
+                concurrent: None,
+            });
+            let mut trace = Trace {
+                name: "test",
+                metric: Metric::Memory,
+                color: Color32::RED,
+                data: Arc::new(data),
+                tween: 0.,
+                scope: Scope::Local,
+            };
+            let plot = Plot {
+                bright: Color32::WHITE,
+                area,
+                scale: 100.,
+                previous_scale: 100.,
+                ppp,
+                invert: false,
+                style: TraceStyle::Area,
+                color: Color32::RED,
+            };
+            let mut offsets: Option<Vec<IVec>> = None;
+            for frame in 0..60 {
+                trace.tween = frame as f32 / 60.;
+                let mut input = RawInput::default();
+                input
+                    .viewports
+                    .get_mut(&ViewportId::ROOT)
+                    .unwrap()
+                    .native_pixels_per_point = Some(ppp);
+                let mut out = FullOutput::default();
+                for _ in 0..2 {
+                    out = ctx.run_ui(input.clone(), |ui| {
+                        let p = ui.painter().clone();
+                        show(ui, &p, area, Rect::NOTHING, None, &trace, plot);
+                    });
+                }
+                // Where egui draws each part, in whole device pixels.
+                let drawn: Vec<IVec> = out
+                    .shapes
+                    .iter()
+                    .filter_map(|s| match &s.shape {
+                        Shape::Rect(r) => Some(r.rect.min),
+                        Shape::Text(t) => Some(t.pos),
+                        _ => None,
+                    })
+                    .map(|at| ((at.x * ppp).round() as i32, (at.y * ppp).round() as i32))
+                    .collect();
+                assert_eq!(drawn.len(), 5, "label, text and three marker boxes");
+                let first = drawn[0];
+                let relative: Vec<_> = drawn
+                    .iter()
+                    .map(|d| (d.0 - first.0, d.1 - first.1))
+                    .collect();
+                assert_eq!(
+                    offsets.get_or_insert_with(|| relative.clone()),
+                    &relative,
+                    "{ppp} frame {frame}"
+                );
+                // The marker stays within a pixel of the unrounded curve.
+                let peak = plot.position(&Timeline::new(&trace), 40, 90.);
+                let marker = drawn[3].0 as f32 + 3.5 * ppp;
+                assert!((marker - peak.x * ppp).abs() <= 1.05, "{ppp} frame {frame}");
+            }
+        }
     }
 }
