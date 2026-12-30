@@ -192,6 +192,8 @@ fn studio_packs_keep_their_mark_and_header_on_the_toolbar_rail_and_sidebar() {
             .read_response(ViewportId::ROOT.root_ui_id().with("speed"))
             .unwrap();
         assert!(banner.right() <= speed.rect.left());
+        let toggle = ctx.read_response(ViewportId::ROOT.root_ui_id().with("toggle-sidebar"));
+        assert_eq!(toggle.is_some(), size.x > 960.);
     }
 }
 
@@ -496,6 +498,55 @@ fn studio_settings_routes_keep_the_active_guide() {
         click_at(&ctx, &mut app, size, pos2(5., 5.));
     }
     assert_eq!(app.dialog, None);
+}
+
+#[test]
+fn studio_sidebar_toggles_without_switching_views_or_the_guide() {
+    let (ctx, mut app) = fixture();
+    let root = ViewportId::ROOT.root_ui_id();
+    let toggle = || ctx.read_response(root.with("toggle-sidebar"));
+    let settings = || ctx.read_response(root.with(("studio-link", Glyph::Settings)));
+    let ctrl_b = || {
+        [true, false]
+            .map(|pressed| Event::Key {
+                key: Key::B,
+                physical_key: Some(Key::B),
+                pressed,
+                repeat: false,
+                modifiers: Modifiers::CTRL,
+            })
+            .to_vec()
+    };
+    let wide = vec2(1370., 840.);
+    render(&ctx, &mut app, wide, ctrl_b());
+    assert!(toggle().is_none() && app.sidebar && !app.byte.enabled);
+    app.theme = Skin::Studio.design();
+    app.theme.install(&ctx);
+    app.set_dashboard(true);
+    render(&ctx, &mut app, vec2(960., 630.), ctrl_b());
+    assert!(toggle().is_none() && app.sidebar);
+    for size in [vec2(1024., 720.), wide] {
+        render(&ctx, &mut app, size, vec![]);
+        assert!(settings().is_some());
+        render(&ctx, &mut app, size, ctrl_b());
+        assert!(!app.sidebar, "Control-B at {size:?}");
+        render(&ctx, &mut app, size, vec![]);
+        assert!(settings().is_none());
+        assert!(ctx.read_response(root.with("settings")).is_some());
+        click_at(&ctx, &mut app, size, toggle().unwrap().rect.center());
+        render(&ctx, &mut app, size, vec![]);
+        assert!(settings().is_some() && app.sidebar);
+        assert!(app.swarm.combined() && !app.byte.enabled && app.dialog.is_none());
+    }
+    click_at(&ctx, &mut app, wide, toggle().unwrap().rect.center());
+    assert!(!app.sidebar);
+    render(&ctx, &mut app, wide, ctrl_b());
+    assert!(app.sidebar);
+    render(&ctx, &mut app, wide, vec![key(Key::B)]);
+    assert!(app.sidebar && app.byte.enabled);
+    ctx.memory_mut(|m| m.request_focus(byte::input_id()));
+    render(&ctx, &mut app, wide, ctrl_b());
+    assert!(app.sidebar && app.byte.enabled);
 }
 
 #[test]

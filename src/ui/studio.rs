@@ -5,8 +5,8 @@ use super::*;
 
 const RAIL: f32 = 54.;
 
-fn sidebar_width(width: f32, gutter: f32, guide: bool) -> f32 {
-    let room = width - gutter - 906. - if guide { 286. } else { 0. };
+pub(super) fn sidebar_width(width: f32, margin: f32, gap: f32, guide: bool) -> f32 {
+    let room = width - 2. * margin - 906. - if guide { 286. + gap } else { 0. };
     if room >= 126. {
         room.min(194.)
     } else if room >= RAIL {
@@ -113,14 +113,57 @@ impl Sidebar<'_> {
 }
 
 impl App {
-    pub(super) fn studio_sidebar(&mut self, ui: &Ui, area: Rect, margin: f32, gap: f32) -> Rect {
-        let pal = palette(ui.ctx());
-        let show_guide = self.byte_docked(ui.ctx()) && self.dialog != Some(Dialog::Guide);
-        let gutter = 2. * margin + if show_guide { gap } else { 0. };
-        let width = sidebar_width(area.width(), gutter, show_guide);
-        if width == 0. {
-            return area;
+    pub(super) fn sidebar_button(&mut self, ui: &Ui, x: f32, y: f32) -> f32 {
+        let ctx = ui.ctx();
+        let pal = palette(ctx);
+        let r = rect(x, y - 17., 34., 34.);
+        let label = if self.sidebar {
+            "Hide sidebar"
+        } else {
+            "Show sidebar"
+        };
+        let response = click(ui, r, "toggle-sidebar").on_hover_text(format!("{label}  [Ctrl B]"));
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
+        let hot = response.hovered() || response.has_focus();
+        if hot {
+            ui.painter().rect_filled(r, 7., pal.edge);
         }
+        let ink = if hot || self.sidebar {
+            pal.accent
+        } else {
+            pal.text
+        };
+        let frame = Rect::from_center_size(r.center(), vec2(19., 15.));
+        let stroke = Stroke::new(1.6, ink);
+        ui.painter()
+            .rect_stroke(frame, 3., stroke, StrokeKind::Middle);
+        ui.painter()
+            .vline(frame.left() + 6., frame.y_range(), stroke);
+        let shortcut = ctx.input(|i| {
+            i.events.iter().any(|event| {
+                matches!(
+                    event,
+                    Event::Key {
+                        key: Key::B,
+                        modifiers: Modifiers::CTRL,
+                        pressed: true,
+                        repeat: false,
+                        ..
+                    }
+                )
+            })
+        });
+        if response.clicked()
+            || (shortcut && self.dialog.is_none() && !Self::shortcuts_blocked(ctx))
+        {
+            self.sidebar = !self.sidebar;
+            ctx.request_discard("Sidebar toggled");
+        }
+        r.right() + 9.
+    }
+
+    pub(super) fn studio_sidebar(&mut self, ui: &Ui, area: Rect, width: f32) -> Rect {
+        let pal = palette(ui.ctx());
         let r = area.with_max_x(area.left() + width);
         let rail = width == RAIL;
         let p = ui.painter();
@@ -253,7 +296,7 @@ impl App {
         area.with_min_x(r.right())
     }
 
-    pub(super) fn studio_title(&self, ui: &Ui, r: Rect, margin: f32) {
+    pub(super) fn studio_title(&mut self, ui: &Ui, r: Rect, margin: f32) {
         let pal = palette(ui.ctx());
         let p = ui.painter();
         let combined = self.table.pane == Pane::Swarm && self.swarm.combined();
@@ -268,7 +311,8 @@ impl App {
         } else {
             "Overview"
         };
-        let x = (r.left() + margin).max(84. / ui.ctx().zoom_factor());
+        let start = (r.left() + margin).max(84. / ui.ctx().zoom_factor());
+        let x = self.sidebar_button(ui, start, r.center().y);
         let y = r.center().y + 3.;
         let title = left(
             p,
@@ -300,7 +344,7 @@ impl App {
         } else {
             title.right()
         };
-        let draggable = r.with_max_x(r.right() - 274.);
+        let draggable = r.with_min_x(x).with_max_x(r.right() - 274.);
         let opening = draggable.with_min_x(end.max(desc.right()));
         self.artwork.header(p, r, opening, &pal);
         super::title_drag(ui, draggable, 0);

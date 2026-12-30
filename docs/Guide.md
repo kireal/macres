@@ -347,6 +347,7 @@ Byte checks about every ten seconds. Some findings can appear after 15–30 seco
 | Command-R | Open the Swarm report |
 | Command-9 | Open App Patterns |
 | B / Command-B | Toggle the current guide / ask a question |
+| Control-B | Hide or show the sidebar in Studio and themes based on it |
 | F / G | Toggle full list / group by application in Processes |
 | T | Open Tree from the Mac process views, return to Process from Tree, or toggle trees on the Swarm dashboard |
 | G in Swarm | Open Tasks from the CPU ranking or toggle launcher grouping in a tree |

@@ -107,6 +107,7 @@ pub struct App {
     last_read: Option<Instant>,
     waiting_since: Option<Instant>,
     preferences: Option<Preferences>,
+    sidebar: bool,
     tiles: tiles::Tiles,
     tile_editor: Option<tiles::Editor>,
     motion_override: Option<bool>,
@@ -260,6 +261,7 @@ impl App {
             history: History::default(),
             last_read: None,
             waiting_since: Some(Instant::now()),
+            sidebar: prefs.sidebar,
             tiles: prefs.tiles,
             tile_editor: None,
             preferences: (options.snapshot.is_none()
@@ -368,6 +370,7 @@ impl App {
             return;
         };
         let prefs = Preferences {
+            sidebar: self.sidebar,
             tiles: self.tiles,
             theme: self.theme.key,
             millis: self.schedule.millis,
@@ -517,8 +520,8 @@ impl App {
         }
     }
 
-    fn keyboard(&mut self, ctx: &egui::Context) {
-        if ctx.memory(|m| {
+    fn shortcuts_blocked(ctx: &egui::Context) -> bool {
+        ctx.memory(|m| {
             swarm::typing(m)
                 || tree::typing(m)
                 || m.has_focus(table::search_id())
@@ -527,10 +530,11 @@ impl App {
                 || m.has_focus(byte::input_id())
                 || m.had_focus_last_frame(byte::input_id())
                 || m.had_focus_last_frame(table::search_id())
-        }) {
-            return;
-        }
-        if Popup::is_any_open(ctx) {
+        }) || Popup::is_any_open(ctx)
+    }
+
+    fn keyboard(&mut self, ctx: &egui::Context) {
+        if Self::shortcuts_blocked(ctx) {
             return;
         }
         let key = |k| ctx.input_mut(|i| i.consume_key(Modifiers::NONE, k));
@@ -824,7 +828,7 @@ impl App {
         })
     }
 
-    fn header(&mut self, ui: &Ui, r: Rect) {
+    fn header(&mut self, ui: &Ui, r: Rect, restore_sidebar: bool) {
         let pal = palette(ui.ctx());
         let p = ui.painter();
         let y = r.center().y;
@@ -839,7 +843,10 @@ impl App {
 
         let start = r.right() - 316.;
         // Keep the native traffic lights accessible even at the smallest zoom.
-        let brand_x = r.left() + (78. / ctx.zoom_factor()).max(74.);
+        let mut brand_x = r.left() + (78. / ctx.zoom_factor()).max(74.);
+        if restore_sidebar {
+            brand_x = self.sidebar_button(ui, brand_x, y);
+        }
         let size = if big { 52.0 } else { 44.0 };
         let name = appearance::brand(
             p,
@@ -890,7 +897,8 @@ impl App {
             );
         }
         for (i, area) in [
-            r.with_max_x(toggle.left() - 3.),
+            r.with_min_x(if restore_sidebar { brand_x } else { r.left() })
+                .with_max_x(toggle.left() - 3.),
             r.with_min_x(toggle.right() + 3.).with_max_x(start - 3.),
         ]
         .into_iter()
@@ -1486,18 +1494,24 @@ impl eframe::App for App {
         let margin = if compact { 10.0 } else { 15.0 };
         let gap = if compact { 9.0 } else { 12.0 };
         let footer_h = if compact { 34.0 } else { 40.0 };
-        let original_left = r.left();
-        let r = if pal.id == Skin::Studio {
-            self.studio_sidebar(ui, r, margin, gap)
+        let show_guide = self.byte_docked(&ctx) && self.dialog != Some(Dialog::Guide);
+        let sidebar = if pal.id == Skin::Studio {
+            studio::sidebar_width(r.width(), margin, gap, show_guide)
+        } else {
+            0.
+        };
+        let show_sidebar = sidebar > 0. && self.sidebar;
+        let r = if show_sidebar {
+            self.studio_sidebar(ui, r, sidebar)
         } else {
             r
         };
         let title = r.with_max_y(r.top() + header_h);
-        if r.left() > original_left {
+        if show_sidebar {
             self.studio_title(ui, title, margin);
             self.header_controls(ui, title, true);
         } else {
-            self.header(ui, title);
+            self.header(ui, title, sidebar > 0.);
         }
         let mut body = rect(
             r.left() + margin,
@@ -1505,7 +1519,7 @@ impl eframe::App for App {
             r.width() - margin * 2.0,
             r.height() - header_h - footer_h - gap,
         );
-        let dock = if self.byte_docked(&ctx) && self.dialog != Some(Dialog::Guide) {
+        let dock = if show_guide {
             let width = if body.width() >= 1640. {
                 324.
             } else if body.width() >= 1440. {

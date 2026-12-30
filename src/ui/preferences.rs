@@ -40,6 +40,7 @@ impl MonitoringSave {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Preferences {
     pub theme: ThemeKey,
+    pub sidebar: bool,
     pub tiles: Tiles,
     pub millis: u64,
     pub history: u64,
@@ -69,6 +70,7 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             theme: ThemeKey::default(),
+            sidebar: true,
             tiles: Tiles::default(),
             millis: 1000,
             history: 60,
@@ -122,6 +124,7 @@ impl Preferences {
             };
             let val = val.trim();
             match key.trim() {
+                "sidebar" => p.sidebar = val.parse().unwrap_or(p.sidebar),
                 "tiles" => p.tiles = Tiles::parse(val).unwrap_or(p.tiles),
                 // A damaged or temporarily absent pack must not erase the
                 // saved ID when an unrelated setting is written.
@@ -195,13 +198,14 @@ impl Preferences {
     }
     fn encode(&self) -> String {
         format!(
-            "theme={}{}\ntiles={}\ninterval_ms={}\nhistory_s={}\nrecording={}\nbackground_swarm={}\nlocal_containers={}\nviewer_port={}\nviewer_host={}\ngpu_sensors={}\nmotion={}\nbyte_reactions={}\nbyte={}\nlookback_s={}\ngroup={}\npin={}\nsort={}\ndescending={}\n",
+            "theme={}{}\nsidebar={}\ntiles={}\ninterval_ms={}\nhistory_s={}\nrecording={}\nbackground_swarm={}\nlocal_containers={}\nviewer_port={}\nviewer_host={}\ngpu_sensors={}\nmotion={}\nbyte_reactions={}\nbyte={}\nlookback_s={}\ngroup={}\npin={}\nsort={}\ndescending={}\n",
             if matches!(self.theme, ThemeKey::Local(_)) {
                 "local:"
             } else {
                 ""
             },
             self.theme.key(),
+            self.sidebar,
             self.tiles.encode(),
             self.millis,
             self.history,
@@ -343,6 +347,7 @@ impl Preferences {
         }
         merge!(
             theme,
+            sidebar,
             tiles,
             millis,
             history,
@@ -544,6 +549,7 @@ mod tests {
         let closing = Preferences {
             millis: 5000,
             grouped: true,
+            sidebar: false,
             ..original.clone()
         };
         let guard = crate::config_lock::ConfigLock::acquire(&dir).unwrap();
