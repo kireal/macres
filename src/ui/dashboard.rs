@@ -3,7 +3,6 @@ use super::{
     format as fmt,
     glyph::Glyph,
     style::*,
-    tiles::{Action, Tiles},
 };
 use crate::{
     history::{History, Metric, percent},
@@ -60,7 +59,6 @@ impl Instrument {
 }
 
 pub struct Dashboard<'a> {
-    pub(super) tiles: Tiles,
     pub data: &'a Sample,
     pub history: &'a History,
     pub seconds: u64,
@@ -130,30 +128,7 @@ impl Dashboard<'_> {
         }
     }
 
-    pub(super) fn show(&self, ui: &Ui, r: Rect, top_height: f32, gap: f32) -> Option<Action> {
-        let mut panels = self.tiles.panels(r, top_height, gap).peekable();
-        if panels.peek().is_none() {
-            return super::detail::action(
-                ui,
-                r.with_max_x(r.left() + 136.),
-                "Edit Layout",
-                Glyph::Edit,
-            )
-            .then(|| Action::Edit(super::tiles::Editor::new(self.tiles)));
-        }
-        let mut action = None;
-        for (kind, panel) in panels {
-            if self.instrument(ui, panel, kind) {
-                action = Some(Action::Open(kind));
-            }
-            if let Some(edit) = self.tiles.context_menu(ui, panel, kind) {
-                action = Some(edit);
-            }
-        }
-        action
-    }
-
-    fn instrument(&self, ui: &Ui, r: Rect, kind: Instrument) -> bool {
+    pub(super) fn instrument(&self, ui: &Ui, r: Rect, kind: Instrument) -> bool {
         let pal = palette(ui.ctx());
         let (title, glyph, accent) = kind.style(&pal);
         let response = click(ui, r, ("panel", kind));

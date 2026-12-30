@@ -10,7 +10,7 @@ pub(super) struct Draft {
 
 impl Draft {
     pub fn new(layout: Tiles) -> Self {
-        let selected = layout.0.iter().position(|t| t.visible).unwrap_or(0);
+        let selected = layout.iter().position(|t| t.visible).unwrap_or(0);
         Self { layout, selected }
     }
 
@@ -18,14 +18,14 @@ impl Draft {
         let mut index = i;
         loop {
             index = index.checked_add_signed(step)?;
-            if self.layout.0.get(index)?.visible {
+            if self.layout.get(index)?.visible {
                 return Some(index);
             }
         }
     }
 
     pub fn hide(&mut self, i: usize) {
-        self.layout.0[i].visible = false;
+        self.layout[i].visible = false;
         self.selected = self
             .neighbor(i, 1)
             .or_else(|| self.neighbor(i, -1))
@@ -33,12 +33,11 @@ impl Draft {
     }
 
     pub fn move_to(&mut self, from: usize, to: usize) {
-        self.layout.move_to(from, to);
-        self.selected = to;
+        self.selected = self.layout.move_to(from, to);
     }
 
     fn resize(&mut self, step: isize) {
-        let tile = &mut self.layout.0[self.selected];
+        let tile = &mut self.layout[self.selected];
         let n = Size::ALL.iter().position(|&s| s == tile.size).unwrap();
         if tile.visible
             && let Some(&size) = n.checked_add_signed(step).and_then(|n| Size::ALL.get(n))
@@ -133,7 +132,7 @@ impl Editor {
             }
             let key = |k| hit(Modifiers::NONE, k);
             if key(Key::A) {
-                self.focus_add = next.layout.0.iter().any(|t| !t.visible);
+                self.focus_add = next.layout.iter().any(|t| !t.visible);
             } else if key(Key::Minus) {
                 next.resize(-1);
             } else if key(Key::Plus) || key(Key::Equals) {
@@ -148,7 +147,7 @@ impl Editor {
 }
 
 impl Tiles {
-    pub fn context_menu(&self, ui: &Ui, panel: Rect, kind: Instrument) -> Option<Action> {
+    pub fn context_menu(&self, ui: &Ui, panel: Rect, kind: Kind) -> Option<Editor> {
         let mut edit = None;
         ui.interact(
             panel,
@@ -157,14 +156,14 @@ impl Tiles {
         )
         .container_context_menu(|ui| {
             let mut editor = Editor::new(*self);
-            let i = self.0.iter().position(|t| t.kind == kind).unwrap();
+            let i = self.iter().position(|t| t.kind == kind).unwrap();
             editor.draft.selected = i;
             let mut next = editor.draft;
             let mut open = ui.button("Edit Layout").clicked();
             ui.separator();
             for (size, label) in Size::ALL.into_iter().zip(["Small", "Medium", "Large"]) {
-                if ui.selectable_label(self.0[i].size == size, label).clicked() {
-                    next.layout.0[i].size = size;
+                if ui.selectable_label(self[i].size == size, label).clicked() {
+                    next.layout[i].size = size;
                     open = true;
                 }
             }
@@ -178,7 +177,7 @@ impl Tiles {
             }
             if open {
                 editor.change(next);
-                edit = Some(Action::Edit(editor));
+                edit = Some(editor);
                 ui.close();
             }
         });

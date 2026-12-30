@@ -523,6 +523,49 @@ fn scope_click(ctx: &Context, app: &mut App, size: Vec2, caption: &str) {
 }
 
 #[test]
+fn hiding_processes_expands_charts_without_leaving_swarm_or_polling_for_ranks() {
+    let (ctx, mut app) = fixture();
+    let size = vec2(1370., 840.);
+    let root = ViewportId::ROOT.root_ui_id();
+    let cpu = || {
+        ctx.read_response(root.with(("combined", Metric::Cpu)))
+            .unwrap()
+            .rect
+    };
+    app.set_dashboard(true);
+    render(&ctx, &mut app, size, vec![]);
+    let width = cpu().width();
+    assert!(app.swarm.board.ranking_enabled);
+    click_label(&ctx, &mut app, size, "Layout");
+    render(&ctx, &mut app, size, vec![]);
+    let hide = ctx.read_response(root.with("hide-processes")).unwrap();
+    click_at(&ctx, &mut app, size, hide.rect.center());
+    click_label(&ctx, &mut app, size, "Done");
+    let out = render(&ctx, &mut app, size, vec![]);
+    assert!(app.swarm_dashboard() && !app.swarm_tiles.processes());
+    assert!(!app.swarm.board.ranking_enabled && app.swarm.board.ranked.is_empty());
+    assert!(!labels(&out).any(|(s, _)| s == "PROCESSES"));
+    assert!(cpu().width() > width);
+    for k in [Key::T, Key::G] {
+        render(&ctx, &mut app, size, vec![key(k)]);
+        assert_eq!(app.dialog, Some(Dialog::Tree));
+        assert_eq!(app.tree.as_ref().unwrap().is_tasks(), k == Key::G);
+        render(&ctx, &mut app, size, vec![key(Key::Escape)]);
+        assert!(app.card_tree.is_none() && !app.swarm_tiles.processes());
+    }
+    app.byte.enabled = true;
+    render(&ctx, &mut app, size, vec![]);
+    assert!(app.swarm.board.ranking_enabled);
+    app.byte.enabled = false;
+    click_label(&ctx, &mut app, size, "Layout");
+    click_label(&ctx, &mut app, size, "PROCESSES");
+    click_label(&ctx, &mut app, size, "Done");
+    render(&ctx, &mut app, size, vec![]);
+    assert!(app.swarm_tiles.processes() && app.swarm.board.ranking_enabled);
+    assert_eq!(cpu().width(), width);
+}
+
+#[test]
 fn top_switch_works_in_small_and_large_windows_and_restores_prior_pane() {
     for size in [vec2(740., 480.), vec2(960., 630.), vec2(1760., 930.)] {
         let (ctx, mut app) = fixture();
