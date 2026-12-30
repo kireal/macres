@@ -3,7 +3,7 @@
 use super::*;
 use crate::swarm::{
     TopProcess,
-    aggregate::{Ranked, Stream, Timeline, Totals},
+    aggregate::{Frame, Ranked, Stream, Timeline, Totals},
 };
 use crate::ui::Instrument;
 use chart::{Trace, draw_graph};
@@ -17,6 +17,8 @@ pub(super) struct Board {
     local: Stream,
     local_top: Vec<TopProcess>,
     timeline: Timeline,
+    pending: glide::Queue<Frame>,
+    pub(super) motion: glide::Mode,
     pub(super) history: History,
     totals: Totals,
     at: Option<Instant>,
@@ -57,6 +59,7 @@ impl Board {
     pub(super) fn suspend(&mut self) {
         self.clear_ranking();
         self.timeline = Timeline::default();
+        self.pending = glide::Queue::default();
         self.changed = None;
     }
 
@@ -79,9 +82,25 @@ impl Board {
                 streams[i + 1] = &p.stream;
             }
         }
-        let Some(frame) = self.timeline.advance(&streams[..=peers.len()], now, period) else {
-            return self.timeline.wait();
-        };
+        let frame = self.timeline.advance(&streams[..=peers.len()], now, period);
+        let mut wait = self.timeline.wait();
+        // A frame waits until the charts have finished the interval before it.
+        let now = Instant::now();
+        if let Some(frame) = frame {
+            self.pending.push(now, frame);
+        }
+        while let Some((arrived, frame)) = self.pending.next(now, self.motion) {
+            self.publish(frame, peers);
+            let interval = self.changed.and_then(|_| self.history.last_interval());
+            self.pending.clock.advance(now, arrived, interval);
+        }
+        if let Some(left) = self.pending.wait(now) {
+            wait = Some(wait.map_or(left, |w| w.min(left)));
+        }
+        wait
+    }
+
+    fn publish(&mut self, frame: Frame, peers: &[Peer]) {
         if frame.discontinuous {
             self.continuity = self.continuity.wrapping_add(1);
         }
@@ -111,7 +130,6 @@ impl Board {
             }) & self.totals.coverage.cpu;
             self.ranked = aggregate::rank(&self.totals, &all, &self.ranked);
         }
-        None
     }
 }
 
@@ -172,6 +190,9 @@ impl View {
     pub fn transition_at(&self) -> Option<Instant> {
         self.board.changed
     }
+    pub fn combined_clock(&self) -> &glide::Clock {
+        &self.board.pending.clock
+    }
 }
 fn animated(trace: &Trace, current: Option<f32>, tween: f32) -> Option<f32> {
     let end = current?;
@@ -188,7 +209,15 @@ fn animated(trace: &Trace, current: Option<f32>, tween: f32) -> Option<f32> {
 }
 
 impl View {
-    pub fn overview_graph(&self, ui: &Ui, area: Rect, chart: Instrument, window: u64, tween: f32) {
+    pub fn overview_graph(
+        &self,
+        ui: &Ui,
+        area: Rect,
+        chart: Instrument,
+        window: u64,
+        glide: f32,
+        tween: f32,
+    ) {
         let pal = palette(ui.ctx());
         let board = &self.board;
         let summary = board.totals;
@@ -265,7 +294,7 @@ impl View {
             tip.on_hover_text(format!("{hint}\n{names}"));
         }
         let make = |metric, name, color| {
-            Trace::new(h, window, name, metric, color, tween).scope(chart::marker::Scope::Swarm)
+            Trace::new(h, window, name, metric, color, glide).scope(chart::marker::Scope::Swarm)
         };
         let pair = match metric {
             Metric::Read => Some([

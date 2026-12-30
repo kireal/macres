@@ -249,7 +249,15 @@ impl App {
                                 ui,
                                 content,
                                 *idx,
-                                &self.history,
+                                super::glide::Source {
+                                    history: &self.history,
+                                    glide: super::glide::position(
+                                        ctx,
+                                        &self.glide_clock,
+                                        self.last_read,
+                                        self.window,
+                                    ),
+                                },
                                 self.window,
                                 local
                             ),
@@ -721,37 +729,39 @@ impl App {
         }
         let guide = pal.guide.name();
         let reactions = format!("{guide} reactions");
-        for (line, name, setting, enabled) in [
-            (
-                y + 207.,
-                "Smooth updates",
-                &mut self.motion_override,
-                &mut self.motion,
-            ),
-            (
-                y + 247.,
-                reactions.as_str(),
-                &mut self.reactions_override,
-                &mut self.byte_reactions,
-            ),
-        ] {
-            row(name, line);
-            for (i, (label, value)) in [("System", None), ("On", Some(true)), ("Off", Some(false))]
-                .into_iter()
-                .enumerate()
-            {
-                let item = rect(r.right() - 215. + i as f32 * 73., line - 15., 68., 30.);
-                if choice(ui, item, name, label, *setting == value) {
-                    *setting = value;
-                    *enabled = value.unwrap_or_else(super::preferences::system_motion);
-                }
+        let line = y + 207.;
+        row("Smooth updates", line);
+        for (i, value) in Motion::ALL.into_iter().enumerate() {
+            let item = rect(r.right() - 288. + i as f32 * 73., line - 15., 68., 30.);
+            let selected = self.motion_override == value;
+            if choice(ui, item, "Smooth updates", value.label(), selected) {
+                self.motion_override = value;
+                self.motion = value.enabled();
+            }
+        }
+        let line = y + 247.;
+        row(&reactions, line);
+        for (i, (label, value)) in [("System", None), ("On", Some(true)), ("Off", Some(false))]
+            .into_iter()
+            .enumerate()
+        {
+            let item = rect(r.right() - 215. + i as f32 * 73., line - 15., 68., 30.);
+            if choice(
+                ui,
+                item,
+                &reactions,
+                label,
+                self.reactions_override == value,
+            ) {
+                self.reactions_override = value;
+                self.byte_reactions = value.unwrap_or_else(super::preferences::system_motion);
             }
         }
         left(
             p,
             x,
             y + 275.,
-            "System follows Reduce Motion in macOS.",
+            "System follows Reduce Motion in macOS. Glide keeps charts moving and uses more CPU.",
             sans(12.7),
             pal.muted,
         );

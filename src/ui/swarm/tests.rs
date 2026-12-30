@@ -1,8 +1,8 @@
 //! In-memory exercises. No SSH, preferences or saved machine names.
 use super::*;
 use crate::ui::{
-    App, Dialog,
-    tests::{click_at, click_label, designs, fixture, key, labels, render},
+    App, Dialog, Motion,
+    tests::{click_at, click_label, designs, fixture, fixture_with_still, key, labels, render},
 };
 
 fn host(name: &str, label: &str) -> Peer {
@@ -1743,5 +1743,114 @@ fn connecting_cannot_turn_the_same_click_into_disconnect() {
         click_at(&ctx, &mut app, size, fixed[i].center());
         assert_eq!(buttons(&mut app), fixed);
         assert_eq!(app.swarm.peers[0].held, i == 1);
+    }
+}
+
+/// Where the CPU curve in a machine's row is drawn.
+fn sparkline(out: &FullOutput) -> Rect {
+    out.shapes
+        .iter()
+        .find(|s| {
+            matches!(&s.shape, Shape::Mesh(m) if m.calc_bounds().is_finite())
+                && (29. ..=31.).contains(&s.clip_rect.height())
+        })
+        .expect("a sparkline")
+        .clip_rect
+}
+
+#[test]
+fn a_gliding_chart_paces_points_without_delaying_the_value_or_status() {
+    let mut peer = host("studio", "");
+    peer.motion = glide::Mode::Glide;
+    let at = Instant::now();
+    let send = |peer: &mut Peer, ms, cpu| {
+        peer.record(
+            at + Duration::from_millis(ms),
+            Status::Live(at + Duration::from_millis(ms), reading(cpu)),
+        );
+    };
+    let points = |peer: &Peer| peer.history.series(Metric::Cpu, 60).points.len();
+    send(&mut peer, 0, 10.);
+    send(&mut peer, 1000, 20.);
+    assert_eq!(points(&peer), 2);
+    // The interval up to 1000 ms is still being drawn.
+    send(&mut peer, 2000, 30.);
+    assert_eq!(points(&peer), 2);
+    assert!(matches!(peer.status, Status::Live(_, data) if data.cpu == Some(30.)));
+    assert!(peer.pending.wait(Instant::now()).unwrap() > Duration::from_millis(500));
+    // Turning motion off, pausing or covering the window draws it at once.
+    peer.motion = glide::Mode::Still;
+    peer.play();
+    assert_eq!(points(&peer), 3);
+    assert!(peer.pending.wait(Instant::now()).is_none());
+}
+
+#[test]
+fn every_swarm_chart_glides_in_the_list_and_the_machine_dialog() {
+    let (ctx, mut app) = fixture_with_still(false);
+    let size = vec2(1370., 840.);
+    app.motion = true;
+    app.motion_override = Motion::Glide;
+    app.table.pane = Pane::Swarm;
+    app.swarm.peers = vec![host("studio", "Studio")];
+    let fill = |app: &mut App| {
+        let now = Instant::now();
+        app.history = History::default();
+        let peer = &mut app.swarm.peers[0];
+        peer.forget();
+        for i in (0..30).rev() {
+            let at = now - Duration::from_millis(500 + i * 1000);
+            app.history.push(at, &sample(reading(20. + i as f32)));
+            peer.history.push(at, &sample(reading(20. + i as f32)));
+        }
+        let read = now - Duration::from_millis(500);
+        peer.status = Status::Live(read, reading(20.));
+        let interval = Some(Duration::from_secs(1));
+        app.last_read = Some(read);
+        app.glide_clock = glide::Clock::new(read, interval);
+        peer.pending.clock = glide::Clock::new(read, interval);
+        peer.charted = Some(read);
+    };
+    let halfway = |app: &App, ctx: &Context| {
+        let source = app.swarm.peers[0].source(ctx, 60);
+        assert!((0.4..0.8).contains(&source.glide), "{}", source.glide);
+    };
+    for expanded in [false, true] {
+        app.table.expanded = expanded;
+        app.dialog = None;
+        fill(&mut app);
+        render(&ctx, &mut app, size, vec![]);
+        halfway(&app, &ctx);
+    }
+    app.table.expanded = false;
+    app.dialog = Some(Dialog::Mac(1));
+    fill(&mut app);
+    render(&ctx, &mut app, size, vec![]);
+    halfway(&app, &ctx);
+    app.schedule.paused = true;
+    render(&ctx, &mut app, size, vec![]);
+    assert_eq!(app.swarm.peers[0].source(&ctx, 60).glide, 1.);
+}
+
+#[test]
+fn the_sparkline_keeps_its_place_as_the_number_changes_width() {
+    let (ctx, mut app) = fixture();
+    let size = vec2(1370., 840.);
+    app.table.pane = Pane::Swarm;
+    app.table.expanded = true;
+    app.swarm.peers = vec![host("studio", "Studio")];
+    app.swarm.sync(&ctx, true, false, 1000, None);
+    let now = Instant::now();
+    let mut seen = None;
+    for (i, cpu) in [9.5, 80.5, 100.].into_iter().enumerate() {
+        let at = now + Duration::from_secs(i as u64);
+        app.swarm.peers[0].record(at, Status::Live(at, reading(cpu)));
+        for _ in 0..2 {
+            render(&ctx, &mut app, size, vec![]);
+        }
+        let out = render(&ctx, &mut app, size, vec![]);
+        assert!(labels(&out).any(|(s, _)| s == fmt::percent(Some(cpu))));
+        let area = sparkline(&out);
+        assert_eq!(*seen.get_or_insert(area), area, "{cpu}");
     }
 }

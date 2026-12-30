@@ -51,8 +51,8 @@ pub(super) struct Preferences {
     pub viewer_port: u16,
     pub viewer_host: String,
     pub sensors: bool,
+    pub motion: Motion,
     /// None follows the Mac's Reduce Motion setting across launches.
-    pub motion: Option<bool>,
     pub byte_reactions: Option<bool>,
     pub byte: bool,
     pub lookback: u64,
@@ -60,6 +60,53 @@ pub(super) struct Preferences {
     pub topmost: bool,
     pub sort: Sort,
 }
+/// How charts and meters move between readings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Motion {
+    /// Follow the Mac's Reduce Motion setting across launches.
+    #[default]
+    System,
+    /// A short slide when a reading arrives, then rest.
+    On,
+    /// Scroll charts for the whole interval between readings.
+    Glide,
+    Off,
+}
+impl Motion {
+    pub const ALL: [Self; 4] = [Self::System, Self::On, Self::Glide, Self::Off];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::System => "System",
+            Self::On => "On",
+            Self::Glide => "Glide",
+            Self::Off => "Off",
+        }
+    }
+    pub fn enabled(self) -> bool {
+        match self {
+            Self::System => system_motion(),
+            Self::On | Self::Glide => true,
+            Self::Off => false,
+        }
+    }
+    // On and Off keep the values written by earlier versions.
+    fn key(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::On => "true",
+            Self::Glide => "glide",
+            Self::Off => "false",
+        }
+    }
+    fn parse(value: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|m| m.key() == value)
+            .unwrap_or_default()
+    }
+}
+
 pub(super) fn system_motion() -> bool {
     unsafe extern "C" {
         fn mr_reduce_motion() -> bool;
@@ -82,7 +129,7 @@ impl Default for Preferences {
             viewer_port: 8787,
             viewer_host: String::new(),
             sensors: true,
-            motion: None,
+            motion: Motion::default(),
             byte_reactions: None,
             byte: false,
             lookback: 900,
@@ -166,7 +213,7 @@ impl Preferences {
                         .unwrap_or(p.history)
                 }
                 "gpu_sensors" => p.sensors = val.parse().unwrap_or(p.sensors),
-                "motion" => p.motion = val.parse().ok(),
+                "motion" => p.motion = Motion::parse(val),
                 "byte_reactions" => p.byte_reactions = val.parse().ok(),
                 "byte" => p.byte = val.parse().unwrap_or(p.byte),
                 "lookback_s" => {
@@ -218,8 +265,7 @@ impl Preferences {
             self.viewer_port,
             self.viewer_host,
             self.sensors,
-            self.motion
-                .map_or("system", |on| if on { "true" } else { "false" }),
+            self.motion.key(),
             self.byte_reactions
                 .map_or("system", |on| if on { "true" } else { "false" }),
             self.byte,
@@ -539,7 +585,7 @@ mod tests {
     }
     #[test]
     fn unrelated_changes_preserve_system_motion_and_explicit_overrides() {
-        for motion in [None, Some(false), Some(true)] {
+        for motion in Motion::ALL {
             let settings = Preferences {
                 millis: 500,
                 motion,
@@ -547,14 +593,15 @@ mod tests {
             };
             assert_eq!(Preferences::parse(&settings.encode()), settings);
         }
-        assert_eq!(Preferences::parse("motion=bad").motion, None);
-        assert_eq!(Preferences::parse("motion=system").motion, None);
+        assert_eq!(Preferences::parse("motion=bad").motion, Motion::System);
+        assert_eq!(Preferences::parse("motion=system").motion, Motion::System);
+        assert_eq!(Preferences::parse("motion=true").motion, Motion::On);
     }
     #[test]
     fn older_preferences_keep_byte_independent_of_chart_motion() {
         let mut prefs =
             Preferences::parse("interval_ms=5000\nhistory_s=3600\nmotion=false\nbyte=true\n");
-        assert_eq!(prefs.motion, Some(false));
+        assert_eq!(prefs.motion, Motion::Off);
         assert_eq!(prefs.byte_reactions, None);
         assert!(prefs.byte);
         assert!(!prefs.background_swarm);
@@ -654,7 +701,7 @@ mod tests {
             viewer_host: "monitor.example.org".into(),
             background_swarm: true,
             sensors: false,
-            motion: Some(false),
+            motion: Motion::Glide,
             millis: 500,
             grouped: true,
             ..Default::default()

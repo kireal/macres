@@ -62,13 +62,15 @@ pub struct Dashboard<'a> {
     pub data: &'a Sample,
     pub history: &'a History,
     pub seconds: u64,
+    /// Position of charts and of readouts between the last two readings.
+    pub glide: f32,
     pub tween: f32,
     pub previous_cores: &'a [f32],
 }
 
 impl Dashboard<'_> {
     pub fn trace(&self, name: &'static str, metric: Metric, color: Color32) -> Trace {
-        Trace::new(self.history, self.seconds, name, metric, color, self.tween)
+        Trace::new(self.history, self.seconds, name, metric, color, self.glide)
     }
 
     fn meter(&self, metric: Metric, value: Option<f32>) -> f32 {

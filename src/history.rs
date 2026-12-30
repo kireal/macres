@@ -278,6 +278,13 @@ impl History {
         }
     }
 
+    /// Time between the last two readings, unless a gap separates them.
+    pub fn last_interval(&self) -> Option<Duration> {
+        let mut recent = self.records.iter().rev().map(|r| r.at);
+        let step = recent.next()?.duration_since(recent.next()?);
+        (!step.is_zero() && step <= MAX_GAP).then_some(step)
+    }
+
     pub fn elapsed_seconds(&self) -> u64 {
         self.records
             .front()

@@ -10,7 +10,7 @@ mod overview;
 mod tests;
 mod trees;
 
-use super::{Pane, chart, format as fmt, glyph::Glyph, reader::Reader, style::*};
+use super::{Pane, chart, format as fmt, glide, glyph::Glyph, reader::Reader, style::*};
 use crate::{
     history::{History, Metric, percent},
     swarm::{
@@ -24,6 +24,8 @@ use eframe::egui::*;
 use std::time::{Duration, Instant};
 
 const STALE: Duration = Duration::from_secs(7);
+/// Seconds of CPU history beside each machine.
+pub(super) const SPARKLINE: u64 = 60;
 
 pub(super) enum Action {
     None,
@@ -120,6 +122,11 @@ struct Peer {
     watch: Watch,
     status: Status,
     history: History,
+    /// Points that wait for the chart to finish the interval before them.
+    /// Status and current values never wait.
+    pending: glide::Queue<(Instant, Sample)>,
+    charted: Option<Instant>,
+    motion: glide::Mode,
     held: bool,
     stream: aggregate::Stream,
     model: Option<std::sync::Arc<str>>,
@@ -134,10 +141,38 @@ impl Peer {
             watch: Watch::new(host),
             status: Status::Connecting,
             history: History::default(),
+            pending: glide::Queue::default(),
+            charted: None,
+            motion: glide::Mode::default(),
             held: false,
             stream: aggregate::Stream::default(),
             model: None,
             stale_after: STALE,
+        }
+    }
+    fn chart(&mut self, stamp: Instant, sample: Sample) {
+        self.pending.push(Instant::now(), (stamp, sample));
+        self.play();
+    }
+    /// Add the points that are due to the chart.
+    fn play(&mut self) {
+        let now = Instant::now();
+        while let Some((arrived, (stamp, sample))) = self.pending.next(now, self.motion) {
+            self.history.push(stamp, &sample);
+            let interval = self.history.last_interval();
+            self.pending.clock.advance(now, arrived, interval);
+            self.charted = interval.map(|_| now);
+        }
+    }
+    fn forget(&mut self) {
+        self.history = History::default();
+        self.pending = glide::Queue::default();
+        self.charted = None;
+    }
+    fn source(&self, ctx: &Context, window: u64) -> glide::Source<'_> {
+        glide::Source {
+            history: &self.history,
+            glide: glide::position(ctx, &self.pending.clock, self.charted, window),
         }
     }
     fn restart(&mut self) {
@@ -151,7 +186,7 @@ impl Peer {
         if !self.held && !matches!(self.status, Status::Trouble(_, None)) {
             if matches!(self.status, Status::Live(..)) {
                 // Break the trace on resume. A paused chart keeps its last value.
-                self.history.push(stamp, &Sample::default());
+                self.chart(stamp, Sample::default());
             }
             self.restart();
         }
@@ -176,10 +211,10 @@ impl Peer {
         match incoming {
             Status::Live(_, reading) => {
                 self.stream.push(stamp, reading);
-                self.history.push(stamp, &sample(reading));
+                self.chart(stamp, sample(reading));
             }
             _ if matches!(self.status, Status::Live(..)) => {
-                self.history.push(stamp, &Sample::default());
+                self.chart(stamp, Sample::default());
                 if matches!(incoming, Status::Measuring) {
                     self.stream.interrupt();
                     // A late response is a hole in the chart.
@@ -489,13 +524,19 @@ impl View {
         // just like the dashboard. Use the same sleep-inclusive history clock.
         let enabled = visible || self.background;
         let active = enabled && !paused;
+        let motion = glide::Mode::get(ctx);
+        self.board.motion = motion;
+        for peer in &mut self.peers {
+            peer.motion = motion;
+            peer.play();
+        }
         if !visible && self.visible && self.combined() {
             self.leave_combined();
         }
         if !enabled && self.enabled {
             self.board = overview::Board::default();
             for peer in &mut self.peers {
-                peer.history = History::default();
+                peer.forget();
                 peer.stream.clear();
                 if !matches!(peer.status, Status::Trouble(_, None)) {
                     peer.watch = Watch::new(peer.watch.host.clone());
@@ -513,7 +554,7 @@ impl View {
                 for peer in &mut self.peers {
                     if matches!(peer.status, Status::Live(at, _) if at.elapsed() >= peer.stale_after)
                     {
-                        peer.history.push(history_time(), &Sample::default());
+                        peer.chart(history_time(), Sample::default());
                         peer.status = Status::Measuring;
                     }
                 }
@@ -571,7 +612,10 @@ impl View {
                 }
             }
             if repaint {
-                ctx.request_repaint_after(Duration::from_secs(1));
+                let now = Instant::now();
+                let waiting = self.peers.iter().filter_map(|p| p.pending.wait(now));
+                let next = waiting.min().unwrap_or(Duration::from_secs(1));
+                ctx.request_repaint_after(next);
             }
         }
         if active {
@@ -596,7 +640,7 @@ impl View {
         let peer = &mut self.peers[index];
         peer.restart();
         peer.held = true;
-        peer.history = History::default();
+        peer.forget();
         self.changed = true;
     }
     pub fn focus(&mut self) {

@@ -37,7 +37,7 @@ fn pulse_icon_matches_macos_dock_insets() {
 pub(super) fn fixture() -> (egui::Context, App) {
     fixture_with_still(true)
 }
-fn fixture_with_still(still: bool) -> (egui::Context, App) {
+pub(super) fn fixture_with_still(still: bool) -> (egui::Context, App) {
     launch_fixture(still, "")
 }
 
@@ -821,10 +821,10 @@ fn measure_live_monitor() {
     let size = vec2(1760., 930.);
     let threads = std::thread::available_parallelism().unwrap().get();
     // Use a repeatable schedule. Run the normal sensor pipeline and render a
-    // 215 ms transition with the same 29 ms pacing as the interactive app.
+    // 215 ms transition at 29 ms intervals. The app follows the display.
     // No native window, Metal context, vsync or presentation is involved.
     for (motion, duration, warm_up) in [(true, 4, true), (true, 20, false), (false, 12, false)] {
-        app.motion_override = Some(motion);
+        app.motion_override = if motion { Motion::On } else { Motion::Off };
         app.motion = motion;
         let mut last = app.last_read;
         let mut frames = 0;
@@ -1852,4 +1852,53 @@ fn a_named_highlight_opens_one_match_or_filters_to_every_instance() {
     app.follow(crate::ui::byte::Lead::Name("Closed app".into()));
     assert!(app.dialog.is_none());
     assert_eq!(app.table.filter, "Closed app");
+}
+
+#[test]
+fn glide_moves_charts_for_the_whole_interval_but_settles_readouts() {
+    let (ctx, mut app) = fixture_with_still(false);
+    let size = vec2(1370., 840.);
+    let now = Instant::now();
+    app.history = History::default();
+    for age in [2000, 1000, 0] {
+        let at = now - Duration::from_millis(age);
+        app.history.push(at, &app.sample);
+    }
+    let progress = |app: &mut App, ms| {
+        let read = Instant::now() - Duration::from_millis(ms);
+        app.last_read = Some(read);
+        app.glide_clock = glide::Clock::new(read, app.history.last_interval());
+        render(&ctx, app, size, vec![]);
+        (app.glide, app.transition)
+    };
+    app.motion = true;
+    app.motion_override = Motion::On;
+    assert_eq!(progress(&mut app, 500), (1., 1.));
+
+    app.motion_override = Motion::Glide;
+    let (early, readout) = progress(&mut app, 100);
+    assert!((0.1..0.3).contains(&early) && readout < 1.);
+    let (middle, readout) = progress(&mut app, 500);
+    assert!((0.5..0.7).contains(&middle), "{middle}");
+    assert_eq!(readout, 1.);
+    // A late reading must not push the curve beyond its resting place.
+    assert_eq!(progress(&mut app, 1500), (1., 1.));
+    app.schedule.paused = true;
+    assert_eq!(progress(&mut app, 500), (1., 1.));
+    app.schedule.paused = false;
+
+    // There is no interval to scroll across after a gap in sampling.
+    app.history.push(now + Duration::from_secs(60), &app.sample);
+    assert_eq!(progress(&mut app, 500), (1., 1.));
+}
+
+#[test]
+fn settings_offer_glide_without_changing_guide_reactions() {
+    let (ctx, mut app) = fixture_with_still(false);
+    let size = vec2(1370., 840.);
+    let reactions = app.reactions_override;
+    app.dialog = Some(Dialog::Settings);
+    click_label(&ctx, &mut app, size, "Glide");
+    assert!(app.motion && app.motion_override == Motion::Glide);
+    assert_eq!(app.reactions_override, reactions);
 }

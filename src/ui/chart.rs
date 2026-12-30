@@ -595,14 +595,34 @@ impl Plot {
     }
 }
 
+/// A line without axes or inspection, on a fixed scale.
+pub(super) fn sparkline(p: &Painter, area: Rect, trace: &Trace, scale: f32) {
+    let plot = Plot {
+        bright: palette(p.ctx()).bright,
+        area,
+        color: trace.color,
+        scale,
+        previous_scale: scale,
+        ppp: p.ctx().pixels_per_point(),
+        invert: false,
+        style: TraceStyle::Line,
+    };
+    let mesh = plot.mesh(trace, 0);
+    if !mesh.vertices.is_empty() {
+        p.with_clip_rect(area.intersect(p.clip_rect())).add(mesh);
+    }
+}
+
 /// Small group charts use the dashboard's stroke and fill. Break paths
 /// wherever the selected activity was absent from an observation.
+/// Returns the point where the curve crosses the column at `x`.
 pub(super) fn group_curve(
     p: &Painter,
     area: Rect,
     color: Color32,
     points: impl Iterator<Item = Option<Pos2>>,
-) {
+    x: f32,
+) -> Option<Pos2> {
     let plot = Plot {
         bright: palette(p.ctx()).bright,
         area,
@@ -615,10 +635,14 @@ pub(super) fn group_curve(
     };
     let mut mesh = Mesh::default();
     let mut path = Vec::new();
+    let mut hit = None;
     for point in points.chain([None]) {
         if let Some(pt) = point {
             path.push(pt);
         } else if !path.is_empty() {
+            if path[path.len() - 1].x >= x - 0.01 {
+                hit = hit.or_else(|| crossing(&path, x + 0.01));
+            }
             plot.stroke(&mut path, &mut mesh);
             path.clear();
         }
@@ -626,6 +650,15 @@ pub(super) fn group_curve(
     if !mesh.vertices.is_empty() {
         p.add(Shape::mesh(mesh));
     }
+    hit
+}
+
+/// The scale a trace is drawn at, and the one it had before this reading.
+#[derive(Clone)]
+struct Scale {
+    data: Arc<Series>,
+    previous: f32,
+    current: f32,
 }
 
 #[derive(Clone)]
@@ -647,12 +680,23 @@ fn draw_trace(
     let p = p.with_clip_rect(r);
     let id = ui.scope_id().with(("trace", t.metric, invert, style));
     let cache = ui.data(|d| d.get_temp::<Cached>(id));
-    let mut previous_scale = cache.as_ref().map_or(top, |c| c.plot.scale);
-    if let Some(c) = &cache
-        && Arc::ptr_eq(&c.data, &t.data)
-    {
-        previous_scale = c.plot.previous_scale;
-    }
+    // Geometry is cached only at rest, which a gliding chart never reaches.
+    // Remember the scale per reading, or each one would replay the last change.
+    let previous_scale = ui.data_mut(|d| {
+        let last = d.get_temp_mut_or_insert_with(id.with("scale"), || Scale {
+            data: t.data.clone(),
+            previous: top,
+            current: top,
+        });
+        if !Arc::ptr_eq(&last.data, &t.data) {
+            *last = Scale {
+                data: t.data.clone(),
+                previous: last.current,
+                current: top,
+            };
+        }
+        last.previous
+    });
     let plot = Plot {
         bright: palette(p.ctx()).bright,
         area: r,
@@ -1289,6 +1333,80 @@ mod tests {
                 labels.push(label.unwrap());
             }
             assert!(labels.windows(2).all(|l| l[0] == l[1]), "{labels:?}");
+        }
+    }
+
+    #[test]
+    fn gliding_curves_never_jump_or_pulse_between_readings() {
+        use crate::telemetry::Sample;
+        let area = rect(0., 0., 604., 80.);
+        let start = std::time::Instant::now();
+        // Fill the window, then scroll it. One early spike changes the scale.
+        for (metric, window) in [(Metric::Cpu, 60), (Metric::Memory, 60), (Metric::Cpu, 30)] {
+            let ctx = Context::default();
+            Skin::Studio.install(&ctx);
+            let mut history = History::default();
+            let mut last: Option<Pos2> = None;
+            let mut handover = None;
+            // The first frame also completes the previous change of scale.
+            let mut was_settled = false;
+            let mut scale = 0.;
+            for second in 0..90_u64 {
+                let mut data = Sample::default();
+                data.host.cpu_valid = true;
+                data.host.cpu_pct = if second == 8 {
+                    35.
+                } else {
+                    (second * 7 % 9) as f32
+                };
+                data.host.memory.total = 100;
+                data.host.memory.used = second * 37 % 60;
+                history.push(start + std::time::Duration::from_secs(second), &data);
+                if second < 3 {
+                    continue;
+                }
+                // The chart rests once at launch. From then on a new reading
+                // always replaces the frame that would have come to rest.
+                let mut settled = false;
+                for frame in 0..60 {
+                    let tween = if second == 3 { 1. } else { frame as f32 / 60. };
+                    let trace = Trace::new(&history, window, "test", metric, Color32::RED, tween);
+                    let top = scale_max(std::slice::from_ref(&trace));
+                    if frame == 0 {
+                        settled = top == scale;
+                        scale = top;
+                    }
+                    let mut plot = None;
+                    let _ = ctx.run_ui(RawInput::default(), |ui| {
+                        let p = ui.painter().clone();
+                        let style = TraceStyle::Area;
+                        plot = Some(draw_trace(ui, &p, area, &trace, top, false, style));
+                    });
+                    // Follow measured points by age, also from the last frame of
+                    // one reading to the first frame of the next.
+                    let points = &trace.data.points;
+                    let time = Timeline::new(&trace);
+                    let at = |back: usize| {
+                        let i = points.len() - back;
+                        plot.unwrap().position(&time, i, points[i].1.unwrap())
+                    };
+                    let (old, steady) = if frame == 0 {
+                        (handover, was_settled)
+                    } else {
+                        (last, settled)
+                    };
+                    if let Some(old) = old {
+                        let step = at(3) - old;
+                        assert!(
+                            step.x.abs() < 6. && (!steady || step.y.abs() < 0.01),
+                            "{metric:?} {second}s frame {frame} moved {step:?}"
+                        );
+                    }
+                    last = Some(at(3));
+                    handover = Some(at(2));
+                }
+                was_settled = settled;
+            }
         }
     }
 

@@ -21,6 +21,7 @@ impl App {
         }
         self.table.expanded = false;
         self.transition = 1.;
+        self.glide = 1.;
     }
 
     pub(super) fn handle_command(

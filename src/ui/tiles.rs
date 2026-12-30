@@ -411,8 +411,14 @@ impl App {
             match kind {
                 Kind::Processes => self.swarm_processes(ui, panel),
                 Kind::Chart(chart) if swarm => {
-                    self.swarm
-                        .overview_graph(ui, panel, chart, self.window, self.transition);
+                    self.swarm.overview_graph(
+                        ui,
+                        panel,
+                        chart,
+                        self.window,
+                        self.glide,
+                        self.transition,
+                    );
                 }
                 Kind::Chart(chart) => {
                     if self.dashboard().instrument(ui, panel, chart) {
