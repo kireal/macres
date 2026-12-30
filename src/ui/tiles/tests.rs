@@ -276,7 +276,7 @@ fn narrow_tiles_fit_readings_in_either_row_in_every_theme() {
 fn editing_leaves_room_for_processes_and_all_restore_buttons_after_zoom() {
     let (ctx, mut app) = fixture();
     app.edit_layout();
-    app.byte.enabled = true;
+    app.set_advisor(&ctx, true);
     for window in [vec2(740., 480.), vec2(1300., 810.), vec2(3840., 2160.)] {
         for _ in 0..3 {
             render(&ctx, &mut app, window / ctx.zoom_factor(), vec![]);

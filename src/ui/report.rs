@@ -130,7 +130,7 @@ impl State {
         self.result.is_some()
     }
 
-    fn show(&mut self, ui: &mut Ui, area: Rect, y: f32, guide: &Byte, private: bool) {
+    fn show(&mut self, ui: &mut Ui, area: Rect, y: f32, guide: Option<&Byte>, private: bool) {
         let pal = palette(ui.ctx());
         let x = area.right() - 307.;
         for (i, (label, minutes)) in [("1h", 60), ("24h", 1440), ("7d", 10080)]
@@ -343,7 +343,7 @@ impl Replay {
         &mut self,
         ui: &mut Ui,
         area: Rect,
-        guide: &Byte,
+        guide: Option<&Byte>,
         data: &Report,
         profile: &mut Profile,
     ) {
@@ -589,7 +589,7 @@ impl Replay {
         }
     }
 
-    fn note(&self, ui: &Ui, area: Rect, data: &Report, guide: &Byte) {
+    fn note(&self, ui: &Ui, area: Rect, data: &Report, guide: Option<&Byte>) {
         let pal = palette(ui.ctx());
         let h = &data.hosts[self.host];
         let u = &h.points[self.bin];
@@ -635,8 +635,11 @@ impl Replay {
         let p = ui.painter();
         panel(p, area, pal.edge, pal.inset);
         let y = area.center().y;
-        guide.avatar(p, rect(area.left() + 12., y - 24., 48., 48.));
-        let x = area.left() + 74.;
+        let mut x = area.left() + 14.;
+        if let Some(guide) = guide {
+            guide.avatar(p, rect(area.left() + 12., y - 24., 48., 48.));
+            x += 60.;
+        }
         let name = left(p, x, y - 11., &when, mono(13.), pal.warning);
         let label = format!("{}   ·   {headline}", h.name);
         fit(
@@ -813,10 +816,22 @@ impl super::App {
             let data = tasks.frozen.clone().unwrap_or_else(|| {
                 self.task_snapshot(ui.ctx(), self.table.pane == super::Pane::Swarm)
             });
-            tasks.show(ui, area, y, &self.byte, data);
+            tasks.show(
+                ui,
+                area,
+                y,
+                self.monitor.advising().then_some(&self.byte),
+                data,
+            );
             self.report.tasks = Some(tasks);
         } else {
-            self.report.show(ui, area, y, &self.byte, self.private);
+            self.report.show(
+                ui,
+                area,
+                y,
+                self.monitor.advising().then_some(&self.byte),
+                self.private,
+            );
         }
     }
 }

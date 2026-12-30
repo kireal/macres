@@ -247,16 +247,23 @@ impl App {
             // Treat it as a launch override, leaving the saved layout alone.
             prefs.swarm_tiles.show_processes();
         }
+        let guide_view = matches!(options.view.as_str(), "byte" | "patterns" | "swarm-byte");
+        let advising = guide_view || prefs.advisor;
         let mut byte = byte::Byte::new(
             ctx,
-            matches!(options.view.as_str(), "byte" | "patterns" | "swarm-byte")
-                || (!matches!(options.view.as_str(), "dashboard" | "groups") && prefs.byte),
+            guide_view
+                || (advising
+                    && !matches!(options.view.as_str(), "dashboard" | "groups")
+                    && prefs.byte),
             prefs.lookback,
         );
         if options.view == "patterns" {
             byte.open_patterns();
         }
         let recorder = crate::archive::Recorder::new(options.snapshot.is_none(), prefs.recording);
+        let mut monitor = start(ctx.clone(), schedule, recorder.sink.clone())?;
+        monitor.set_advisor(advising);
+        menu::advisor(advising);
         let control = options
             .snapshot
             .is_none()
@@ -266,7 +273,7 @@ impl App {
             theme,
             theme_error,
             theme_picker: None,
-            monitor: start(ctx.clone(), schedule, recorder.sink.clone())?,
+            monitor,
             viewer: web::Viewer::new(&prefs, control.is_some()),
             control,
             confirm_clear: false,
@@ -388,7 +395,8 @@ impl App {
             sensors: self.schedule.gpu_sensors,
             motion: self.motion_override,
             byte_reactions: self.reactions_override,
-            byte: self.byte.enabled,
+            advisor: self.monitor.advising(),
+            byte: self.byte.panel_open,
             lookback: self.byte.window,
             grouped: self.table.grouped,
             topmost: self.topmost,
@@ -415,8 +423,26 @@ impl App {
             WindowLevel::Normal
         }));
     }
+    fn set_advisor(&mut self, ctx: &egui::Context, on: bool) {
+        if self.monitor.advising() == on {
+            return;
+        }
+        self.monitor.set_advisor(on);
+        menu::advisor(on);
+        // Reset questions, reports, process names and any pending lookups.
+        // The chart history and the separate SQLite recorder stay intact.
+        self.byte = byte::Byte::new(ctx, on, self.byte.window);
+        if !on {
+            ctx.memory_mut(|m| m.surrender_focus(byte::input_id()));
+            ctx.data_mut(|d| d.remove::<egui::text_edit::TextEditState>(byte::input_id()));
+        }
+    }
+
     fn byte_docked(&self, ctx: &egui::Context) -> bool {
-        self.byte.enabled && ctx.content_rect().width() >= 1300.0 && !self.table.expanded
+        self.monitor.advising()
+            && self.byte.panel_open
+            && ctx.content_rect().width() >= 1300.0
+            && !self.table.expanded
     }
     fn draw_byte(&mut self, ui: &mut Ui, area: Rect) -> bool {
         self.byte.archive_enabled = self.capture.is_none()
@@ -491,10 +517,13 @@ impl App {
         self.table.rank(column);
     }
     fn toggle_byte(&mut self, ctx: &egui::Context) {
+        if !self.monitor.advising() {
+            return;
+        }
         if ctx.content_rect().width() < 1300.0 || self.table.expanded {
             self.dialog = Some(Dialog::Guide);
         } else {
-            self.byte.enabled = !self.byte.enabled;
+            self.byte.panel_open = !self.byte.panel_open;
         }
     }
     fn focus_filter(&mut self) {
@@ -856,6 +885,16 @@ impl App {
         })
     }
 
+    fn controls_left(&self, r: Rect, sidebar: bool) -> f32 {
+        let width = match (sidebar, self.monitor.advising()) {
+            (true, true) => 274.,
+            (true, false) => 169.,
+            (false, true) => 316.,
+            (false, false) => 212.,
+        };
+        r.right() - width
+    }
+
     fn header(&mut self, ui: &Ui, r: Rect, restore_sidebar: bool) {
         let pal = palette(ui.ctx());
         let p = ui.painter();
@@ -869,7 +908,7 @@ impl App {
             fill(p, r, pal.header);
         }
 
-        let start = r.right() - 316.;
+        let start = self.controls_left(r, false);
         // Keep the native traffic lights accessible even at the smallest zoom.
         let mut brand_x = r.left() + (78. / ctx.zoom_factor()).max(74.);
         if restore_sidebar {
@@ -880,7 +919,7 @@ impl App {
             p,
             rect(brand_x + 4., y - size / 2., size, size),
             self.logo.id(),
-            &self.byte,
+            self.monitor.advising().then_some(&self.byte),
             &pal,
         );
         let x = name.right() + 19.0;
@@ -1002,7 +1041,11 @@ impl App {
         let pal = palette(ctx);
         let p = ui.painter();
         let y = r.center().y;
-        let origin = r.right() - if sidebar { 113. } else { 51. };
+        let origin = if sidebar {
+            self.controls_left(r, true) + 161.
+        } else {
+            r.right() - 51.
+        };
         if !sidebar
             && button(
                 ui,
@@ -1082,6 +1125,41 @@ impl App {
                 }
             }
         });
+        let first = if self.monitor.advising() {
+            self.guide_button(ui, sidebar, origin, speed)
+        } else {
+            speed
+        };
+        if sidebar {
+            return;
+        }
+        let start = self.controls_left(r, false);
+        if self.viewer.enabled() {
+            let color = if self.viewer.watching() {
+                pal.accent
+            } else {
+                pal.network
+            };
+            fill(p, rect(origin + 2., y + 12., 30., 3.), color);
+        }
+        if self.recorder.problem().is_some() {
+            fill(p, rect(origin + 28., y - 16., 6., 6.), pal.warning);
+        }
+        let gap = Rect::from_min_max(pos2(start, r.top()), pos2(first.left() - 1.0, r.bottom()));
+        if gap.is_positive()
+            && ui
+                .interact(gap, ui.scope_id().with("title-gap"), Sense::drag())
+                .drag_started()
+        {
+            ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+        }
+    }
+
+    fn guide_button(&mut self, ui: &Ui, sidebar: bool, origin: f32, speed: Rect) -> Rect {
+        let ctx = ui.ctx();
+        let pal = palette(ctx);
+        let p = ui.painter();
+        let y = speed.center().y;
         let name = pal.guide.name();
         let width = p.layout_no_wrap(name.into(), sans(14.), pal.text).size().x;
         // Give longer names the full button instead of cutting them off
@@ -1137,29 +1215,7 @@ impl App {
         {
             self.toggle_byte(ctx);
         }
-        if sidebar {
-            return;
-        }
-        let start = r.right() - 316.;
-        if self.viewer.enabled() {
-            let color = if self.viewer.watching() {
-                pal.accent
-            } else {
-                pal.network
-            };
-            fill(p, rect(origin + 2., y + 12., 30., 3.), color);
-        }
-        if self.recorder.problem().is_some() {
-            fill(p, rect(origin + 28., y - 16., 6., 6.), pal.warning);
-        }
-        let gap = Rect::from_min_max(pos2(start, r.top()), pos2(guide.left() - 1.0, r.bottom()));
-        if gap.is_positive()
-            && ui
-                .interact(gap, ui.scope_id().with("title-gap"), Sense::drag())
-                .drag_started()
-        {
-            ctx.send_viewport_cmd(ViewportCommand::StartDrag);
-        }
+        guide
     }
 
     fn history_picker(&mut self, ui: &Ui, r: Rect, id: &str) {
@@ -1440,7 +1496,9 @@ impl eframe::App for App {
             self.container_feed
                 .poll(ctx, active && self.last_read.is_some(), self.private)
         {
-            self.byte.set_containers(Some(&engines));
+            if self.monitor.advising() {
+                self.byte.set_containers(Some(&engines));
+            }
             self.containers.set(engines);
         }
         if self.schedule.paused {
@@ -1450,12 +1508,14 @@ impl eframe::App for App {
         }
         self.swarm.record_intervals(inbox.swarm);
         self.history.append(inbox.history);
-        self.byte.journal.append(inbox.journal, self.private);
-        // Private snapshots never receive process identities from the tracker.
-        if !self.private
-            && let Some(reports) = inbox.patterns
-        {
-            self.byte.set_patterns(reports);
+        if let Some(advice) = self.monitor.take_advice() {
+            self.byte.journal.append(advice.journal, self.private);
+            // Private snapshots never receive process identities from the tracker.
+            if !self.private
+                && let Some(reports) = advice.patterns
+            {
+                self.byte.set_patterns(reports);
+            }
         }
         if let Some(mut update) = inbox.latest
             && (update.ready || self.last_read.is_none())
@@ -1489,7 +1549,9 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let pal = palette(ui.ctx());
         let ctx = ui.ctx().clone();
-        self.byte.set_guide(pal.guide.clone());
+        if self.monitor.advising() {
+            self.byte.set_guide(pal.guide.clone());
+        }
         if self.dialog != Some(Dialog::Settings) {
             self.theme_picker = None;
         }
@@ -1607,7 +1669,7 @@ impl eframe::App for App {
         if let Some(side) = dock
             && self.draw_byte(ui, side)
         {
-            self.byte.enabled = false;
+            self.byte.panel_open = false;
         }
         self.footer(
             ui,
@@ -1639,7 +1701,8 @@ impl eframe::App for App {
         if self.dialog != Some(Dialog::Agents) {
             self.agents = None;
         }
-        if let Some(mark) = chart::marker::current(&ctx)
+        if self.monitor.advising()
+            && let Some(mark) = chart::marker::current(&ctx)
             && (mark.foreground || (dock.is_none() && self.dialog.is_none()))
         {
             self.byte.spike_card(&ctx, mark, self.schedule.paused);

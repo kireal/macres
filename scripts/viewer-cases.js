@@ -334,6 +334,9 @@
   click("#replayToggle");
   slider.value="596"; slider.dispatchEvent(new Event("input"));
   const pinned=find("#replayTime").textContent;
+  show({...themed,advisor:false});
+  check(find("#replayTime").textContent===pinned && find("#speech").textContent.includes("reported") &&
+    !find(".scene").offsetWidth && !find("#guide").offsetWidth,"Advisor off preserves Replay without a guide");
   for (const skin of guides) {
     show({...themed,theme:skin[0]});
     for (const metric of ["memory","network","disk","cpu"]) {
@@ -348,6 +351,16 @@
   touch(.6,6,peakY);
   const peakTime=find("#topic").textContent;
   check(find("#speech").textContent.includes("CPU peaked at 83.0%"),"Quill inspects the exact CPU peak");
+  show({...themed,theme:"studio",advisor:false});
+  check(!find("#prompts").offsetWidth && !find(".scene").offsetWidth && !find("#guide").offsetWidth &&
+    find("#resume").offsetWidth && find("#speech").textContent.includes("CPU 83.0%") &&
+    find("#topic").textContent===peakTime,"Advisor off keeps selected measurements and Live");
+  click("#resume");
+  check(!find("#byte").offsetWidth && find("#rows").offsetWidth && !find("#speech").textContent &&
+    find("#cards").clientWidth>=find("#area").clientWidth-1,"charts fill the guide column");
+  show({...themed,theme:"studio",advisor:true});
+  check(find("#prompts").offsetWidth && find(".scene").offsetWidth,"Advisor can be re-enabled without reloading");
+  touch(.6,6,peakY);
   for (const skin of guides) {
     show({...themed,theme:skin[0]});
     checkGuide(skin,peakTime);

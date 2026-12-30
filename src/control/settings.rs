@@ -11,11 +11,13 @@ pub(super) const USAGE: &str = "MacRes · settings for the running app
   macres settings configure [--view this-mac|swarm] [--interval-ms 500|1000|2000|5000]
       [--theme ID]
       [--monitor swarm|always] [--recording off|load|processes]
-      [--byte on|off] [--local-containers on|off] [--dry-run] [--json]
+      [--advisor on|off] [--byte on|off] [--local-containers on|off] [--dry-run] [--json]
 
 Run MacRes on this account. Use --dry-run to preview without saving or connecting.
 For themes with the app open or closed, use macres theme --help.
 --view changes the live dashboard for this session. Other choices are saved.
+--advisor controls local analysis and App Patterns. Off clears its in-memory history.
+--byte shows or hides the guide while Advisor is on. It does not stop analysis.
 --monitor swarm monitors saved hosts in Swarm only. always includes This Mac.
 Switching to Swarm or choosing always may trigger SSH approval. Paused stays paused.
 processes saves sampled names for seven days. off keeps existing history.
@@ -53,6 +55,8 @@ pub struct Request {
     pub interval_ms: Option<u64>,
     pub monitor: Option<Monitor>,
     pub recording: Option<Mode>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub advisor: Option<bool>,
     pub byte: Option<bool>,
     pub local_containers: Option<bool>,
     pub dry_run: bool,
@@ -63,6 +67,7 @@ impl Request {
             || self.interval_ms.is_some()
             || self.monitor.is_some()
             || self.recording.is_some()
+            || self.advisor.is_some()
             || self.byte.is_some()
             || self.local_containers.is_some()
     }
@@ -82,6 +87,9 @@ impl Request {
             .is_some_and(|v| !crate::ui::CADENCES.contains(&v))
         {
             return Err(INTERVAL);
+        }
+        if self.advisor == Some(false) && self.byte == Some(true) {
+            return Err("Cannot show the guide with Advisor off.");
         }
         Ok(())
     }
@@ -117,6 +125,9 @@ pub struct Status {
     pub interval_ms: u64,
     pub monitor: Monitor,
     pub recording: Mode,
+    // An older app may support panel visibility without a master switch.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub advisor: Option<bool>,
     pub byte: bool,
     pub local_containers: bool,
     pub paused: bool,
@@ -182,6 +193,7 @@ pub(super) fn parse(args: &[String]) -> Result<Request, &'static str> {
                     _ => return Err("Choose --monitor swarm or always."),
                 });
             }
+            "--advisor" if req.advisor.is_none() => req.advisor = Some(toggle(args.next())?),
             "--byte" if req.byte.is_none() => req.byte = Some(toggle(args.next())?),
             "--local-containers" if req.local_containers.is_none() => {
                 req.local_containers = Some(toggle(args.next())?);
@@ -230,12 +242,13 @@ pub(super) fn format(req: &Request, state: &Status, json: bool) -> String {
     };
     let paused = if state.paused { " · paused" } else { "" };
     format!(
-        "{prefix}{view}{paused} · {} · {} ms · monitor {monitor} · recording {} · {} {} · local container detail {}",
+        "{prefix}{view}{paused} · {} · {} ms · monitor {monitor} · recording {} · advisor {} · {} panel {} · local container detail {}",
         state
             .labels()
             .map_or("Themes unavailable", |(name, _)| name),
         state.interval_ms,
         state.recording.label(),
+        state.advisor.map_or("unavailable", yes),
         state.labels().map_or("Guide", |(_, guide)| guide),
         yes(state.byte),
         yes(state.local_containers)
@@ -261,6 +274,8 @@ mod tests {
         assert_eq!(req.monitor, Some(Monitor::Always));
         assert_eq!(req.recording, Some(Mode::Load));
         assert_eq!(req.local_containers, Some(false));
+        let hidden = read("configure --advisor on --byte off").unwrap();
+        assert_eq!((hidden.advisor, hidden.byte), (Some(true), Some(false)));
         assert!(!read("configure --view this-mac").unwrap().persists());
         for theme in Skin::ALL {
             let req = read(&format!("configure --theme {}", theme.key())).unwrap();
@@ -277,6 +292,9 @@ mod tests {
             "status --dry-run",
             "configure --interval-ms 1",
             "configure --byte yes",
+            "configure --advisor yes",
+            "configure --advisor on --advisor off",
+            "configure --advisor off --byte on",
             "configure --monitor automatic",
             "configure --recording all",
             "configure --view swarm --view this-mac",

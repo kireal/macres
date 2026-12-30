@@ -37,7 +37,7 @@ Quill is an owl who keeps track of busy periods and the apps that led them. Ask 
 
 ## Compare reports
 
-The small portrait follows the selected guide, even when the main guide panel is hidden. **Reports** in the gallery lets you compare [Swarm History](themes/index.html#macos/report/studio), [Tasks now](themes/index.html#night/report-tasks/expanse) and the [Agent Board](themes/index.html#winamp/agents/macos). All names and values in these examples are simulated.
+With **Settings → Advisor** enabled, the small portrait follows the selected guide, even when the main guide panel is hidden. Turning Advisor off also removes these portraits. **Reports** in the gallery lets you compare [Swarm History](themes/index.html#macos/report/studio), [Tasks now](themes/index.html#night/report-tasks/expanse) and the [Agent Board](themes/index.html#winamp/agents/macos). All names and values in these examples are simulated.
 
 | [macOS · Mica](themes/macos-report.webp) | [Studio · Quill](themes/studio-report.webp) |
 | --- | --- |
@@ -61,7 +61,7 @@ In the app, press `1`–`6` to open a panel and `Esc` to return. The table repor
 
 ## Meet the guides
 
-The dashboard guide starts hidden. Press `B` or click the guide’s name to open it. MacRes remembers whether you keep the panel open on wide windows, even when you change themes. In compact windows the guide opens over the dashboard.
+Turn on **Settings → Advisor** to start [local analysis](Guide.md#ask-byte). Advisor starts off. Once enabled, press `B` or click the guide’s name to show or hide it. MacRes remembers whether you keep the panel open on wide windows, even when you change themes. In compact windows the guide opens over the dashboard.
 
 Press `⌘B` and ask “Who are you?” or address a question to the guide, such as “Vega, CPU peak”. **Recap**, **Briefing**, **Replay**, **Summary** and **Overview** all ask for the same overview.
 
@@ -103,7 +103,7 @@ target/debug/macres --theme night --view cpu
 target/debug/macres --theme studio
 ```
 
-The launch flag alone leaves your saved theme intact. A snapshot starts with Night Pixel unless you pass a theme. For a running app, [settings commands](CLI.md#configure-the-running-app) can preview or save a selection. The existing `--byte` switch controls whichever companion is active.
+The launch flag alone leaves your saved theme intact. A snapshot starts with Night Pixel unless you pass a theme. For a running app, [settings commands](CLI.md#configure-the-running-app) can preview or save a selection. Use `--advisor on` to start analysis and `--byte on|off` to control panel visibility.
 
 ## Extend the collection
 
@@ -121,7 +121,7 @@ macres theme install ./docs/theme-packs/aurora
 macres theme set aurora
 ```
 
-Open **Settings → Theme → Local** to see it. Press `B` to show Lumi if the guide is hidden. Return to **Built-in** to select any of the five originals.
+Open **Settings → Theme → Local** to see it. With **Advisor** enabled, press `B` to show Lumi if the panel is hidden. Return to **Built-in** to select any of the five originals.
 
 ### Make a theme with your own files
 

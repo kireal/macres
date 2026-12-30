@@ -109,7 +109,7 @@ Click a chart and choose **Top processes** to close it and rank this Mac’s pro
 
 ### Inspect a burst
 
-On a mostly quiet CPU, GPU, network or disk graph, MacRes marks one exceptional reading. Hover over the square or its label. Byte shows how far it rose above the quiet level. A local observation can include a busy process sampled at that moment. A transfer can show the estimated bytes in the interval. On a remote or combined chart, Byte sticks to that chart’s measurements. Move away to return to your conversation.
+On a mostly quiet CPU, GPU, network or disk graph, MacRes marks one exceptional reading. Hover over the square or its label. With [Advisor](#ask-byte) on, Byte shows how far it rose above the quiet level. A local observation can include a busy process sampled at that moment. A transfer can show the estimated bytes in the interval. On a remote or combined chart, Byte sticks to that chart’s measurements. Move away to return to your conversation.
 
 ![Four labeled peaks with Byte explaining the CPU reading](Bursts.png)
 
@@ -309,7 +309,9 @@ Destinations and labels are in `~/Library/Application Support/MacRes/swarm.json`
 
 ## Ask Byte
 
-The dashboard starts with the guide hidden. Press `B` or click the guide’s name to show it. Press `⌘B` to open the question field directly. MacRes keeps your saved panel preference when you upgrade or change themes.
+**Advisor is off by default**, including on upgrades from versions that only saved panel visibility. Open **Settings** with `⌘,` and turn on **Advisor** to start local analysis and App Patterns. On a wide dashboard the guide opens alongside the charts. In a compact window, press `B` to open it.
+
+Press `B` or click the guide’s name to show or hide the panel. Analysis continues while the panel is hidden. Turning **Advisor** off in Settings stops its analysis and clears its journal, app patterns and questions. Charts, recording, saved History and Swarm reports keep working. Switching themes preserves both settings.
 
 Byte is the default guide. The [other themes](Themes.md) pair Expanse with Vega, Winamp Classic with Riff, macOS with Mica and Studio with Quill. The examples below work with every guide. The overview button reads **Recap**, **Briefing**, **Replay**, **Summary** or **Overview** depending on the guide.
 
@@ -321,7 +323,7 @@ In **Usage**, **Tasks** or **Tree**, try **Task CPU** or **Task RAM**. Click a m
 
 In the combined **Swarm** dashboard, try **Last hour**, **CPU jumps**, **Fit 4 agents** or type `CPU for Python now`, `Who started Python?`, `Who started Python on Studio?`, `disk peak` or `efficiency 7d`. Byte uses live CPU leaders for current process questions, the local agent board for declarations and the SQLite archive for history. [See how Byte interprets the evidence](SwarmAnalytics.md#ask-byte).
 
-On **This Mac**, Byte uses the selected **15 minutes**, **30 minutes** or **1 hour** of local activity. The coverage line shows the observed duration. History begins when you open MacRes. Averages, traffic and energy use elapsed time and exclude pauses and long gaps. **Top apps** counts how long a process led the CPU or GPU readings. That can differ from its total CPU time. A process leading during a spike is a useful place to investigate.
+On **This Mac**, Byte uses the selected **15 minutes**, **30 minutes** or **1 hour** of local activity. The coverage line shows the observed duration. Local coverage begins when you enable Advisor or open MacRes with it enabled. Averages, traffic and energy use elapsed time and exclude pauses and long gaps. **Top apps** counts how long a process led the CPU or GPU readings. That can differ from its total CPU time. A process leading during a spike is a useful place to investigate.
 
 Byte uses local rules without an account or network service. Byte’s journal and questions stay in memory and disappear on exit. The [SQLite archive](CLI.md) persists separately from that journal. A disk leader’s total counts only the intervals it led. An asterisk marks incomplete coverage.
 
@@ -329,7 +331,7 @@ Click the portrait during automatic observations or ask “Who are you?” for a
 
 ### App patterns
 
-Press `⌘9` or open **App Patterns** in Byte. Choose **15 min**, **30 min** or **1 hour**. Click a row to see what changed for that process and its PID. Click the tab again to cycle through findings. **Highlights** returns to the whole Mac. Individual process details also show a pattern when one is available.
+With **Advisor** on, press `⌘9` or open **App Patterns** in Byte. Choose **15 min**, **30 min** or **1 hour**. Click a row to see what changed for that process and its PID. Click the tab again to cycle through findings. **Highlights** returns to the whole Mac. Individual process details also show a pattern when one is available.
 
 | Ask Byte | What Byte looks for |
 | --- | --- |
@@ -355,8 +357,8 @@ Byte checks about every ten seconds. Some findings can appear after 15–30 seco
 | C / Command-8 | Toggle Containers / open Containers |
 | M / Command-K | Toggle Swarm / open Swarm |
 | Command-R | Open the Swarm report |
-| Command-9 | Open App Patterns |
-| B / Command-B | Toggle the current guide / ask a question |
+| Command-9 | Open App Patterns when Advisor is on |
+| B / Command-B | Show or hide the guide / ask a question when Advisor is on |
 | Control-B | Hide or show the sidebar in Studio and themes based on it |
 | F / G | Toggle full list / group by application in Processes |
 | T | Open Tree from the Mac process views, return to Process from Tree, or toggle trees on the Swarm dashboard |
@@ -374,7 +376,7 @@ Byte checks about every ten seconds. Some findings can appear after 15–30 seco
 
 In **MacRes 0.6.2** or later, press `⌘,` or `F1` and choose a portrait under **Theme** to change the dashboard and its companion. Night Pixel is the default. You can [compare all five designs](Themes.md), [create your own pack](Themes.md#extend-the-collection) or [use the local theme skill](Themes.md#install-the-local-theme-skill). When local packs are available, choose **Local** above the portraits. Select a theme again to reload edits. Switching themes preserves your tile layout, graph range, filter, pause state and conversation.
 
-Choose a sample interval of 0.5, 1, 2 or 5 seconds for all hosts. **Smooth updates** animates charts and meters. **Byte reactions** takes the current guide’s name and controls the portrait separately. Both follow the Mac’s Reduce Motion preference when set to **System**. Turn smooth updates off and leave reactions on to keep the guide responsive between readings, even at five-second intervals. MacRes keeps sampling in the background while the computer is awake. Pause to stop sampling, the network helper and any Swarm connections. On resume, a fresh pair of samples supplies the first rates.
+Choose a sample interval of 0.5, 1, 2 or 5 seconds for all hosts. **Smooth updates** animates charts and meters. With **Advisor** on, the **reactions** setting takes the current guide’s name and controls the portrait separately. Both follow the Mac’s Reduce Motion preference when set to **System**. Turn smooth updates off and leave reactions on to keep the guide responsive between readings, even at five-second intervals. MacRes keeps sampling in the background while the computer is awake. Pause to stop sampling, the network helper and any Swarm connections. On resume, a fresh pair of samples supplies the first rates.
 
 From 0.6.1, closing the window hides MacRes. Sampling, recording and viewer sharing continue. Click its Dock icon to return, or press `⌘Q` to quit. In earlier versions, closing the window quits.
 
@@ -382,7 +384,7 @@ MacRes saves preferences when you close the window or quit, in `~/Library/Applic
 
 ## View on a phone or computer
 
-Open **Settings → Viewer** and choose **Enable**, then **Copy link**. Close Settings to share the dashboard. The browser opens in **Explore**. Choose This Mac or Swarm, inspect a host, expand a chart and slide along it to ask Byte about a reading. Browser navigation stays on that device. **Mirror** shows the rendered Mac window, including visible names, searches and Byte messages. App settings and machine controls stay on the Mac.
+Open **Settings → Viewer** and choose **Enable**, then **Copy link**. Close Settings to share the dashboard. The browser opens in **Explore**. Choose This Mac or Swarm, inspect a host, expand a chart and slide along it to inspect a reading. With Advisor on, the guide adds context. Browser navigation stays on that device. **Mirror** shows the rendered Mac window, including visible names, searches and Byte messages. App settings and machine controls stay on the Mac.
 
 The viewer binds to this Mac only, starts off every launch and issues a fresh private link each time it starts. To read it on another device, use a private connection. See [Viewer](Viewer.md) for SSH, Tailscale Serve, a private HTTPS proxy and local CLI controls.
 
@@ -402,6 +404,7 @@ Adjust the path if you installed the app in your own Applications folder. For a 
 
 - `--view` accepts `dashboard`, `byte`, `patterns`, `processes`, `groups`, `tree`, `tasks`, `usage`, `containers`, `swarm`, `swarm-overview`, `swarm-tree`, `swarm-groups`, `swarm-tasks`, `swarm-usage`, `swarm-byte`, `swarm-settings`, `history`, `report`, `agents`, `fleets`, `fleet-tree`, `fleet-launchers`, `fleet-tasks`, `cpu`, `gpu`, `memory`, `power`, `network`, `disk`, `settings` and `licenses`.
 - `--theme` accepts `night`, `expanse`, `winamp`, `macos`, `studio` and installed local IDs from `macres theme list`. It previews the theme for this launch. To save one, use Settings in a normal session or [`macres theme set`](CLI.md#choose-a-theme). Snapshots ignore saved preferences and default to Night Pixel.
+- `--view byte`, `--view patterns` and `--view swarm-byte` explicitly enable Advisor for that launch only. Your saved Advisor setting stays unchanged.
 - `--view groups` opens the dashboard with application grouping on for this launch.
 - `--size WIDTHxHEIGHT` uses logical points. PNGs use the display’s backing resolution.
 - `--still` starts with chart motion and guide reactions off. `--counters-only` skips optional Apple silicon sensors for that session.

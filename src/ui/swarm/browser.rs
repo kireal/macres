@@ -15,6 +15,7 @@ struct Dashboard {
     theme_revision: Option<String>,
     interval: u64,
     paused: bool,
+    advisor: bool,
     scope: &'static str,
     tab: &'static str,
     hosts: Vec<Machine>,
@@ -261,6 +262,7 @@ impl App {
             theme_revision: self.theme.local_revision(),
             interval: self.schedule.millis,
             paused: self.schedule.paused,
+            advisor: self.monitor.advising(),
             scope: if view.combined() { "swarm" } else { "local" },
             tab: match self.table.pane {
                 Pane::Swarm => "swarm",

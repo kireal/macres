@@ -280,16 +280,23 @@ const inspector = (() => {
 
 
   function byte() {
+    const advising=data.advisor!==false;
+    $("byte").hidden=!advising && !cursor;
+    $("resume").hidden=!cursor;
+    if ($("byte").hidden) {
+      $("speech").textContent="";
+      $("topic").textContent="";
+      return;
+    }
     const m=view(), row=current(m);
     let text, pose=0;
-    $("resume").hidden=!cursor;
     $("topic").textContent=cursor?localTime(cursor.at):machine<0?"Swarm guide":guide.role;
     if (cursor) {
       const cols=spec[cursor.key][1];
       const p=cursor.row;
       const peak=m.plot.bursts.find(([col,age])=>cols.includes(col) && Math.abs(m.plot.stamp-age-cursor.at)<3);
-      if (!p || cols.every(col=>!number(p[col]))) text="I have no reading here. Slide along the graph to find a measured point.";
-      else if (peak && number(p[peak[0]])) {
+      if (!p || cols.every(col=>!number(p[col]))) text=advising?"I have no reading here. Slide along the graph to find a measured point.":"No reading at this time.";
+      else if (advising && peak && number(p[peak[0]])) {
         text=names[peak[0]]+guide.peak+value(peak[0],p[peak[0]])+". Nearby quiet readings were around "+value(peak[0],peak[2])+".";
         pose=3;
       } else {
@@ -322,9 +329,10 @@ const inspector = (() => {
       text=guide.intro+coverage+"CPU "+percent(row[1])+(free?", about "+free+" cores free":"")+". "+(spare?spare+" of memory available.":"Memory "+percent(row[2])+".");
       if (row[1]>85 || row[2]>90) pose=3;
     }
+    if ($("speech").textContent!==text) $("speech").textContent=text;
+    if (!advising) return;
     const scene=page.querySelector(".scene");
     if (scene.dataset.pose!==String(pose)) scene.dataset.pose=String(pose);
-    if ($("speech").textContent!==text) $("speech").textContent=text;
     for (const button of $("prompts").children) button.disabled=data.paused || !m.live || !row;
     select("prompts","answer",topic);
   }
@@ -528,6 +536,7 @@ const inspector = (() => {
     slider.setAttribute("aria-valuetext",when);
     $("replayTime").textContent=when;
     $("latest").disabled=r.at===undefined;
+    $("byte").hidden=false;
     $("topic").textContent="Replay";
     const metric={cpu:"CPU use",memory:"RAM use",disk:"disk I/O",network:"network traffic"}[r.key];
     const text=highest?
@@ -535,7 +544,7 @@ const inspector = (() => {
       " at "+r.format(highest.v)+". "+count+" of "+r.lanes.length+(r.lanes.length===1?" host":" hosts")+" reported.":
       "No readings here. Try another time or metric.";
     if ($("speech").textContent!==text) $("speech").textContent=text;
-    page.querySelector(".scene").dataset.pose=highest?"1":"2";
+    if (data.advisor!==false) page.querySelector(".scene").dataset.pose=highest?"1":"2";
   }
 
   function table() {
@@ -607,6 +616,7 @@ const inspector = (() => {
     if (selected) machine=next.hosts.findIndex(m=>m.id===id);
     const changed=selected && machine<0;
     data=next;
+    document.documentElement.toggleAttribute("data-no-advisor",data.advisor===false);
     if (first || changed) {
       machine=changed || data.scope==="swarm" ? -1 : 0;
       tab=machine<0?"swarm":data.tab;

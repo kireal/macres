@@ -1,7 +1,10 @@
 use super::*;
 use crate::ui::{
     Dialog,
-    tests::{click_label, designs, fixture, guide_navigation::check_avatar, key, labels, render},
+    tests::{
+        advisor_fixture, click_label, designs, fixture, guide_navigation::check_avatar, key,
+        labels, render,
+    },
 };
 use eframe::egui::Event as Input;
 
@@ -95,10 +98,10 @@ const TRACKS: [(&str, Metric); 5] = [
 
 #[test]
 fn report_footers_follow_the_theme_across_history_and_frozen_tasks() {
-    let (ctx, mut app) = fixture();
+    let (ctx, mut app) = advisor_fixture();
     let size = vec2(1100., 720.);
     app.private = true;
-    app.byte.enabled = false;
+    app.byte.panel_open = false;
     app.dialog = Some(Dialog::Report);
     app.report = loaded(sample(4, 60, 1));
 
@@ -385,7 +388,7 @@ fn history_toolbar_buttons_fit_next_to_search_and_open_the_intended_sheet() {
         ] {
             let (ctx, mut app) = fixture();
             app.table.pane = crate::ui::Pane::Swarm;
-            app.byte.enabled = true;
+            app.set_advisor(&ctx, true);
             render(&ctx, &mut app, size, vec![]);
             let frame = render(&ctx, &mut app, size, vec![]);
             assert!(!labels(&frame).any(|(s, _)| s == "Fleets"));

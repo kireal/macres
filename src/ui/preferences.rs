@@ -54,6 +54,7 @@ pub(super) struct Preferences {
     /// None follows the Mac's Reduce Motion setting across launches.
     pub motion: Option<bool>,
     pub byte_reactions: Option<bool>,
+    pub advisor: bool,
     pub byte: bool,
     pub lookback: u64,
     pub grouped: bool,
@@ -84,6 +85,7 @@ impl Default for Preferences {
             sensors: true,
             motion: None,
             byte_reactions: None,
+            advisor: false,
             byte: false,
             lookback: 900,
             grouped: false,
@@ -168,6 +170,7 @@ impl Preferences {
                 "gpu_sensors" => p.sensors = val.parse().unwrap_or(p.sensors),
                 "motion" => p.motion = val.parse().ok(),
                 "byte_reactions" => p.byte_reactions = val.parse().ok(),
+                "advisor" => p.advisor = val.parse().unwrap_or(false),
                 "byte" => p.byte = val.parse().unwrap_or(p.byte),
                 "lookback_s" => {
                     p.lookback = val
@@ -201,7 +204,7 @@ impl Preferences {
     }
     fn encode(&self) -> String {
         format!(
-            "theme={}{}\nsidebar={}\ntiles={}\ninterval_ms={}\nhistory_s={}\nrecording={}\nbackground_swarm={}\nlocal_containers={}\nviewer_port={}\nviewer_host={}\ngpu_sensors={}\nmotion={}\nbyte_reactions={}\nbyte={}\nlookback_s={}\ngroup={}\npin={}\nsort={}\ndescending={}\n",
+            "theme={}{}\nsidebar={}\ntiles={}\ninterval_ms={}\nhistory_s={}\nrecording={}\nbackground_swarm={}\nlocal_containers={}\nviewer_port={}\nviewer_host={}\ngpu_sensors={}\nmotion={}\nbyte_reactions={}\nadvisor={}\nbyte={}\nlookback_s={}\ngroup={}\npin={}\nsort={}\ndescending={}\n",
             if matches!(self.theme, ThemeKey::Local(_)) {
                 "local:"
             } else {
@@ -222,6 +225,7 @@ impl Preferences {
                 .map_or("system", |on| if on { "true" } else { "false" }),
             self.byte_reactions
                 .map_or("system", |on| if on { "true" } else { "false" }),
+            self.advisor,
             self.byte,
             self.lookback,
             self.grouped,
@@ -296,6 +300,9 @@ impl Preferences {
         if let Some(v) = r.monitor {
             self.background_swarm = v == crate::control::settings::Monitor::Always;
         }
+        if let Some(v) = r.advisor {
+            self.advisor = v;
+        }
         if let Some(v) = r.byte {
             self.byte = v;
         }
@@ -358,6 +365,7 @@ impl Preferences {
             sensors,
             motion,
             byte_reactions,
+            advisor,
             byte,
             lookback,
             grouped,
@@ -431,17 +439,21 @@ mod tests {
         );
     }
     #[test]
-    fn guide_starts_hidden_and_respects_saved_visibility_across_themes() {
+    fn advisor_requires_opt_in_and_keeps_visibility_separate_across_themes() {
+        assert!(!Preferences::default().advisor);
+        assert!(!Preferences::parse("byte=true\n").advisor);
+        assert!(!Preferences::parse("advisor=invalid\nbyte=true\n").advisor);
         assert!(!Preferences::default().byte);
         assert!(!Preferences::parse("interval_ms=5000\n").byte);
-        for visible in [false, true] {
-            let mut prefs = Preferences::parse(&format!("byte={visible}\n"));
+        for (advisor, visible) in [(false, false), (false, true), (true, false), (true, true)] {
+            let mut prefs = Preferences::parse(&format!("advisor={advisor}\nbyte={visible}\n"));
             for theme in Skin::ALL {
                 prefs.apply_settings(&crate::control::settings::Request {
                     theme: Some(theme.into()),
                     ..Default::default()
                 });
                 prefs = Preferences::parse(&prefs.encode());
+                assert_eq!(prefs.advisor, advisor);
                 assert_eq!(prefs.byte, visible);
             }
         }

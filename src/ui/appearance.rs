@@ -13,7 +13,7 @@ pub(super) fn brand(
     p: &Painter,
     r: Rect,
     logo: TextureId,
-    guides: &super::byte::Byte,
+    guides: Option<&super::byte::Byte>,
     pal: &Design,
 ) -> Rect {
     let big = r.height() > 44.;
@@ -23,7 +23,10 @@ pub(super) fn brand(
     let at = |x: f32, y: f32| mark.min + vec2(x, y) * mark.size();
     if let Some(art) = &pal.mark {
         p.image(art.texture(p.ctx()), mark, art.uv(1., 0), Color32::WHITE);
-    } else if pal.id == Skin::Night && (pal.portrait.is_some() || pal.guide.skin != Skin::Night) {
+    } else if let Some(guides) = guides
+        && pal.id == Skin::Night
+        && (pal.portrait.is_some() || pal.guide.skin != Skin::Night)
+    {
         guides.avatar(p, mark);
     } else {
         match pal.id {

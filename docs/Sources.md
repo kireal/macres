@@ -26,6 +26,8 @@ Read [How readings work](Measurements.md) for the meaning of the numbers, meter 
 
 ## How Byte finds events
 
+The [sampler](../src/telemetry/mod.rs) creates the process tracker and journal queue only when Advisor is enabled. Turning it off disconnects that queue and releases the tracker even while sampling is paused. A new session gets a fresh queue so a delayed reading cannot restore cleared advice. The chart history, recorder and Swarm reports operate independently.
+
 The [journal](../src/insights.rs) keeps up to one hour of observations, bounded at 7,204 entries including boundary samples. Its reports combine values using elapsed time. Resumption baselines and gaps over 7.5 seconds contribute no activity.
 
 - A sustained event lasts at least 20 seconds. Thresholds are 80% CPU, 85% GPU, 85% memory or 90% graphics memory.
@@ -70,7 +72,7 @@ The optional tests profile SQLite writes and a simulated hour of 13 hosts, run t
 cargo test --release --locked -- --ignored --test-threads=1 --nocapture
 ```
 
-The [dashboard benchmark](../src/ui/tests.rs) uses synthetic readings for 620 processes and 32 logical cores with Byte open. Each configuration has 12 warm-up frames and 100 measured frames. The benchmark ran five times in release mode with chart transitions enabled on an M4 running macOS 15.8.3. The table shows the median of the five runs’ medians and the median of their 95th percentiles.
+The [dashboard benchmark](../src/ui/tests.rs) uses synthetic readings for 620 processes and 32 logical cores. The original timings below were measured with Byte open. The benchmark now uses the default dashboard with Advisor off. Each configuration has 12 warm-up frames and 100 measured frames. The benchmark ran five times in release mode with chart transitions enabled on an M4 running macOS 15.8.3. The table shows the median of the five runs’ medians and the median of their 95th percentiles.
 
 | Dashboard | Chart history | Median | 95th percentile |
 | --- | --- | --- | --- |
@@ -85,7 +87,7 @@ The [dashboard benchmark](../src/ui/tests.rs) uses synthetic readings for 620 pr
 
 These timings cover layout and tessellation. They exclude collection, native window handling, the graphics driver and presentation. They vary with the workload and cannot predict frame rate.
 
-The [app tracker benchmark](../src/patterns.rs) follows 512 simulated processes for an hour at two samples per second. Four processes are busy. The measured intervals and sparse activity counters together reserve 2.52 MiB on Apple silicon, down from 4.50 MiB. If every process is busy in every interval, the buffers still reserve 4.50 MiB. These figures exclude queue headers and allocator overhead.
+With Advisor enabled, the [app tracker benchmark](../src/patterns.rs) follows 512 simulated processes for an hour at two samples per second. Four processes are busy. The measured intervals and sparse activity counters together reserve 2.52 MiB on Apple silicon, down from 4.50 MiB. If every process is busy in every interval, the buffers still reserve 4.50 MiB. These figures exclude queue headers and allocator overhead.
 
 To compare CLI peak memory across builds, run `python3 scripts/measure-reports.py target/debug/macres` and optionally append another binary path. The [benchmark](../scripts/measure-reports.py) uses a temporary profile with four hosts and 10,080 minute buckets each. Read the `peak memory footprint` line in bytes for each format. Compare the same build profile and repeat runs to account for allocator variation. The CLI holds the final response until all queries succeed, so longer JSON output still needs more space.
 

@@ -150,7 +150,7 @@ fn keyboard_changes_panes_and_never_toggles_swarm_while_typing() {
 fn tabs_stay_in_place_across_clicks_grouping_and_filtered_counts() {
     for size in [vec2(960., 630.), vec2(1760., 930.)] {
         let (ctx, mut app) = fixture();
-        app.byte.enabled = true;
+        app.set_advisor(&ctx, true);
         app.table.filter = "Worker".into();
         let positions = |app: &mut App| {
             let out = render(&ctx, app, size, vec![]);
@@ -303,7 +303,7 @@ fn small_and_large_windows_keep_the_actions_and_metrics_visible() {
     ] {
         let (ctx, mut app) = fixture();
         app.table.pane = Pane::Swarm;
-        app.byte.enabled = true;
+        app.set_advisor(&ctx, true);
         app.swarm.record_local(&app.sample.host, true);
         app.swarm.peers = (0..config::MAX_HOSTS)
             .map(|n| host(&format!("studio-{n}"), "Long display name with many spaces"))
@@ -553,10 +553,10 @@ fn hiding_processes_expands_charts_without_leaving_swarm_or_polling_for_ranks() 
         render(&ctx, &mut app, size, vec![key(Key::Escape)]);
         assert!(app.card_tree.is_none() && !app.swarm_tiles.processes());
     }
-    app.byte.enabled = true;
+    app.set_advisor(&ctx, true);
     render(&ctx, &mut app, size, vec![]);
     assert!(app.swarm.board.ranking_enabled);
-    app.byte.enabled = false;
+    app.byte.panel_open = false;
     click_label(&ctx, &mut app, size, "Layout");
     click_label(&ctx, &mut app, size, "PROCESSES");
     click_label(&ctx, &mut app, size, "Done");
@@ -914,7 +914,7 @@ fn byte_private_snapshot_and_pause_never_expose_process_identities() {
 fn byte_follows_top_switch_in_dock_and_dialog_with_reactions_disabled() {
     for size in [vec2(1760., 930.), vec2(960., 630.)] {
         let (ctx, mut app) = fixture();
-        app.byte.enabled = true;
+        app.set_advisor(&ctx, true);
         app.byte_reactions = false;
         app.schedule.millis = 5000;
         scope_click(&ctx, &mut app, size, "Swarm");
@@ -982,9 +982,12 @@ fn dashboard_shares_bounded_display_data_and_respects_local_privacy() {
         serde_json::from_slice(&app.dashboard_payload(&ctx).unwrap()).unwrap();
     assert!(!stopped["hosts"][0]["live"].as_bool().unwrap());
     assert!(stopped["hosts"][0]["tasks"].as_array().unwrap().is_empty());
+    assert_eq!(stopped["advisor"], false);
+    app.monitor.set_advisor(true);
     app.table.pane = Pane::Containers;
     assert!(app.containers.engines.is_empty());
     let local = read(&app);
+    assert_eq!(local["advisor"], true);
     assert!(local["hosts"][0]["containers"].is_null());
     app.table.pane = Pane::Processes;
     assert_eq!(local["hosts"][0]["plot"]["points"][0][1], 66.5);
@@ -1516,7 +1519,7 @@ fn byte_and_report_share_usage_tasks_without_charging_another_machine() {
     for size in [vec2(960., 630.), vec2(1440., 870.)] {
         let (ctx, mut app) = fixture();
         app.private = true;
-        app.byte.enabled = true;
+        app.set_advisor(&ctx, true);
         app.set_dashboard(true);
         app.swarm.peers = vec![
             host("cpu", "Dispatcher"),
@@ -1630,7 +1633,7 @@ fn byte_and_report_share_usage_tasks_without_charging_another_machine() {
 fn compact_card_actions_and_usage_costs_keep_the_same_alignment() {
     for size in [vec2(960., 630.), vec2(1360., 850.), vec2(1500., 850.)] {
         let (ctx, mut app) = fixture();
-        app.byte.enabled = size.x == 1360.;
+        app.set_advisor(&ctx, size.x == 1360.);
         app.private = true;
         app.set_dashboard(true);
         app.swarm.peers = vec![host("build", "Build host")];
@@ -1692,7 +1695,7 @@ fn compact_card_actions_and_usage_costs_keep_the_same_alignment() {
 fn compact_swarm_search_keeps_room_for_a_query() {
     for size in [vec2(960., 630.), vec2(960., 830.), vec2(1300., 850.)] {
         let (ctx, mut app) = fixture();
-        app.byte.enabled = true;
+        app.set_advisor(&ctx, true);
         app.table.pane = Pane::Swarm;
         render(&ctx, &mut app, size, vec![]);
         let out = render(&ctx, &mut app, size, vec![]);

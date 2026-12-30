@@ -41,7 +41,7 @@ Task grouping uses the live process trees and agent declarations. The graphs kee
 
 ## Ask Byte
 
-Open **Usage**, **Tasks** or **More → Process trees** on the Swarm dashboard and press **⌘B**. Try **Task CPU**, **Task RAM** or **By host**. Click a host to ask which task uses the most of that resource there. On **This Mac**, **By agent** groups the work by launcher. Task questions also work in the narrow Byte window.
+Enable **Settings → Advisor**, then open **Usage**, **Tasks** or **More → Process trees** on the Swarm dashboard and press **⌘B**. Try **Task CPU**, **Task RAM** or **By host**. Click a host to ask which task uses the most of that resource there. On **This Mac**, **By agent** groups the work by launcher. Task questions also work in the narrow Byte window.
 
 ![Byte identifying the largest task and showing task totals by machine](TaskByte.png)
 

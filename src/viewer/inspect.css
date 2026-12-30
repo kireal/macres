@@ -183,7 +183,16 @@ footer { padding:12px 0 0; justify-content:space-between; }
 :where([data-theme]:not([data-theme="night"])) header strong { font:600 20px/1 var(--display); }
 :where([data-theme]:not([data-theme="night"])) :is(.heading b,h2) { font:600 15px/1.15 var(--display); }
 :where([data-theme]:not([data-theme="night"])) .values b { font:550 23px/1.1 var(--display); }
+/* Keep cursor and replay readings available without the guide column. */
+[data-no-advisor]:not([data-mark]) header strong::before,
+[data-no-advisor] :is(#guide,.scene,#prompts) { display:none; }
+[data-no-advisor]:not([data-mark]) header strong img { display:block; }
+[data-no-advisor] #area { grid-template-columns:minmax(0,1fr); }
+[data-no-advisor] #byte { grid-column:1 / -1; }
+[data-no-advisor] .bubble { flex:1; display:flex; flex-flow:row wrap; align-items:center; gap:12px; padding:8px 12px; }
+[data-no-advisor] #speech { flex:1 1 220px; height:auto; margin:0; padding:0; border:0; background:none; }
 @media (min-width:1161px) {
+  [data-no-advisor] #area.ranked { grid-template-columns:minmax(0,1fr) clamp(265px,24%,360px); }
   #area.ranked { grid-template-columns:minmax(0,1fr) clamp(265px,24%,360px) clamp(218px,19%,320px); }
   #rows svg { display:inline-block; vertical-align:middle; width:calc(100% - 70px); max-width:96px;
     height:22px; margin-left:10px; fill:none; stroke:var(--accent); stroke-width:1.6; }
