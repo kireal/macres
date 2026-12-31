@@ -16,7 +16,7 @@ static void setState(uint8_t next) {
     NSApp.dockTile.badgeLabel = state & (MRReady | MRAvailable) ? @"↑" : nil;
 }
 
-static void sendCommand(uint8_t command) {
+void mr_update_command(uint8_t command) {
     if (!input || write(input.fileDescriptor, &command, 1) != 1) setState(0);
 }
 
@@ -49,8 +49,8 @@ static void explainOtherCopies(void) {
     return (state & (MRReady | MRCanCheck)) != 0;
 }
 - (void)check:(id)sender {
-    if (state & MRReady) sendCommand(MRRestart);
-    else if (state & MRCanCheck) sendCommand(MRCheck);
+    if (state & MRReady) mr_update_command(MRRestart);
+    else if (state & MRCanCheck) mr_update_command(MRCheck);
 }
 @end
 
@@ -109,8 +109,4 @@ bool mr_update_quiet(void) {
     return NSApp.hidden && !NSApp.active && NSApp.modalWindow == nil &&
            NSEvent.pressedMouseButtons == 0 &&
            runningCopies(NSBundle.mainBundle) == 1;
-}
-
-void mr_update_command(uint8_t command) {
-    sendCommand(command);
 }

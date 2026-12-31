@@ -10,6 +10,9 @@ const CAN_CHECK: u8 = 4;
 const READY: u8 = 8;
 const AVAILABLE: u8 = 16;
 const BUSY: u8 = 32;
+const CHECK: u8 = b'?';
+const RESTART: u8 = b'!';
+const QUIET_RESTART: u8 = b'q';
 
 unsafe extern "C" {
     fn mr_updates_start(wake: extern "C" fn()) -> bool;
@@ -55,7 +58,7 @@ impl App {
             && self.can_restart()
             && unsafe { mr_update_quiet() };
         if self.prepare_restart(Instant::now(), safe, Self::save_display) {
-            self.updates.send(b'q');
+            self.updates.send(QUIET_RESTART);
         } else if safe {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
@@ -107,7 +110,7 @@ impl Updates {
         left(p, r.left(), y, "Software updates", sans(15.), pal.text);
         hline(p, r.left(), r.top() + self.height(), r.width(), pal.line);
         let hint = match mode {
-            0 => "Updater unavailable. Quit all copies of MacRes, then reopen it.",
+            0 => "Updater not ready. If this persists, quit all copies and reopen MacRes.",
             _ if ready => "Restart now or install when the last copy of MacRes quits.",
             1 => "Check only when you ask. Choose this if you update with Homebrew.",
             2 => "Check GitHub daily and ask before downloading.",
@@ -135,11 +138,11 @@ impl Updates {
         }
         if ready || self.state & CAN_CHECK != 0 {
             let (label, command) = if ready {
-                ("Restart to Update", b'!')
+                ("Restart to Update", RESTART)
             } else if self.state & AVAILABLE != 0 {
-                ("Show Update…", b'?')
+                ("Show Update…", CHECK)
             } else {
-                ("Check Now…", b'?')
+                ("Check Now…", CHECK)
             };
             if detail::action(
                 ui,
