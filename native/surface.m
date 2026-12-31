@@ -49,19 +49,33 @@ void *mr_surface_create(void *ns_view_ptr, double scale) {
     if (!ns_view_ptr) return NULL;
     @autoreleasepool {
         NSView *view = (__bridge NSView *)ns_view_ptr;
+        // Let AppKit own the NSView's root backing layer and present onto a
+        // dedicated delegate-free child CALayer. Otherwise WinitView's
+        // drawRect:/setNeedsDisplay: cycle fights over view.layer.contents.
+        view.wantsLayer = YES;
+        CALayer *root = view.layer;
+        if (!root) {
+            root = [CALayer layer];
+            view.layer = root;
+        }
+        root.opaque = YES;
+
         CALayer *layer = [CALayer layer];
+        layer.delegate = nil;
         layer.opaque = YES;
+        layer.frame = view.bounds;
+        layer.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable;
         layer.contentsGravity = kCAGravityResize;
         layer.contentsScale = scale > 0.0 ? scale : 1.0;
         layer.actions = @{
             @"contents": [NSNull null],
             @"bounds": [NSNull null],
+            @"frame": [NSNull null],
             @"position": [NSNull null],
             @"contentsScale": [NSNull null],
+            @"sublayers": [NSNull null],
         };
-        view.layer = layer;
-        view.wantsLayer = YES;
-        view.layerContentsRedrawPolicy = NSViewLayerContentsRedrawDuringViewResize;
+        [root addSublayer:layer];
 
         MRSurface *s = [MRSurface new];
         s->view = view;
@@ -76,6 +90,16 @@ void *mr_surface_create(void *ns_view_ptr, double scale) {
         s->locked_index = 0;
         return (__bridge_retained void *)s;
     }
+}
+
+bool mr_surface_next_ready(void *handle, uint32_t width, uint32_t height) {
+    if (!handle) return true;
+    MRSurface *s = (__bridge MRSurface *)handle;
+    if (s->width != width || s->height != height || s->buffers[0] == NULL || s->buffers[1] == NULL) {
+        return true;
+    }
+    IOSurfaceRef next = s->buffers[s->current];
+    return next == NULL || !IOSurfaceIsInUse(next);
 }
 
 bool mr_surface_begin_frame(
@@ -94,10 +118,8 @@ bool mr_surface_begin_frame(
             s->locked = false;
         }
         if (s->width != width || s->height != height || s->buffers[0] == NULL || s->buffers[1] == NULL) {
-            [CATransaction begin];
-            [CATransaction setDisableActions:YES];
-            s->layer.contents = nil;
-            [CATransaction commit];
+            // Keep existing layer.contents intact until mr_surface_end_frame swaps
+            // in the newly painted surface so live resizes never flash blank.
             for (int i = 0; i < 2; i++) {
                 if (s->buffers[i]) {
                     CFRelease(s->buffers[i]);
@@ -155,6 +177,13 @@ void mr_surface_end_frame(void *handle, bool present) {
         if (present) {
             [CATransaction begin];
             [CATransaction setDisableActions:YES];
+            NSView *view = s->view;
+            if (view) {
+                CGRect bounds = view.bounds;
+                if (!CGRectEqualToRect(s->layer.frame, bounds)) {
+                    s->layer.frame = bounds;
+                }
+            }
             s->layer.contentsScale = s->scale;
             s->layer.contents = (__bridge id)surf;
             [CATransaction commit];
@@ -193,6 +222,7 @@ void mr_surface_destroy(void *handle) {
     @autoreleasepool {
         mr_surface_release(handle);
         MRSurface *s = (__bridge_transfer MRSurface *)handle;
+        [s->layer removeFromSuperlayer];
         s->layer = nil;
         s->view = nil;
     }

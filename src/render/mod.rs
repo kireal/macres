@@ -24,6 +24,9 @@ use winit::{
 const MAX_TEXTURE_SIDE: usize = 2048;
 const HIDDEN_REPAINT_INTERVAL: Duration = Duration::from_millis(100);
 const MISSED_REDRAW_TIMEOUT: Duration = Duration::from_millis(250);
+const MIN_FRAME_INTERVAL: Duration = Duration::from_millis(16);
+const SURFACE_BUSY_RETRY: Duration = Duration::from_millis(4);
+const SURFACE_BUSY_MAX_WAIT: Duration = Duration::from_millis(50);
 
 /// Decode a PNG byte slice into `egui::IconData` (replaces `eframe::icon_data::from_png_bytes`).
 pub fn icon_from_png(bytes: &[u8]) -> Result<egui::IconData, String> {
@@ -368,6 +371,9 @@ struct Runner<F> {
     running: Option<Running>,
     next_repaint: Option<Instant>,
     redraw_deadline: Option<Instant>,
+    last_present: Option<Instant>,
+    surface_busy_since: Option<Instant>,
+    urgent_redraw: bool,
     startup_error: Option<Box<dyn std::error::Error>>,
 }
 
@@ -382,30 +388,67 @@ where
         });
     }
 
+    /// Returns `Some(retry_at)` when we should wait before painting the next visible frame
+    /// (either to pace rapid 120Hz+ cursor events to ~60Hz or because WindowServer is still
+    /// compositing the back `IOSurface`).
+    fn defer_visible_present(&mut self, now: Instant) -> Option<Instant> {
+        let Some(running) = &self.running else {
+            return None;
+        };
+        if running.is_first_frame || running.is_hidden() {
+            self.surface_busy_since = None;
+            return None;
+        }
+        let phys = running.window.inner_size();
+        if !self.urgent_redraw
+            && let Some(last) = self.last_present
+        {
+            let earliest = last + MIN_FRAME_INTERVAL;
+            if now < earliest {
+                return Some(earliest);
+            }
+        }
+        if !running.surface.next_ready(phys.width, phys.height) {
+            let since = *self.surface_busy_since.get_or_insert(now);
+            if now.saturating_duration_since(since) < SURFACE_BUSY_MAX_WAIT {
+                return Some(now + SURFACE_BUSY_RETRY);
+            }
+        }
+        self.surface_busy_since = None;
+        None
+    }
+
     fn check_redraw_requests(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
 
         if let Some(when) = self.next_repaint
             && now >= when
         {
-            self.next_repaint = None;
-            if let Some(running) = &mut self.running {
-                if running.is_hidden() {
-                    let delay = running.run_pass(event_loop, false);
-                    let close = running.should_close;
-                    if close {
-                        self.finish_and_exit(event_loop);
-                        return;
+            if let Some(retry_at) = self.defer_visible_present(now) {
+                self.next_repaint = Some(retry_at);
+            } else {
+                self.next_repaint = None;
+                if let Some(running) = &mut self.running {
+                    if running.is_hidden() {
+                        let delay = running.run_pass(event_loop, false);
+                        let close = running.should_close;
+                        if close {
+                            self.finish_and_exit(event_loop);
+                            return;
+                        }
+                        if let Some(delay) = delay {
+                            self.schedule_repaint(
+                                Instant::now() + delay.max(HIDDEN_REPAINT_INTERVAL),
+                            );
+                        } else if let Some(t) = self.next_repaint {
+                            self.next_repaint =
+                                Some(t.max(Instant::now() + HIDDEN_REPAINT_INTERVAL));
+                        }
+                    } else {
+                        running.window.request_redraw();
+                        self.redraw_deadline
+                            .get_or_insert(now + MISSED_REDRAW_TIMEOUT);
                     }
-                    if let Some(delay) = delay {
-                        self.schedule_repaint(Instant::now() + delay.max(HIDDEN_REPAINT_INTERVAL));
-                    } else if let Some(t) = self.next_repaint {
-                        self.next_repaint = Some(t.max(Instant::now() + HIDDEN_REPAINT_INTERVAL));
-                    }
-                } else {
-                    running.window.request_redraw();
-                    self.redraw_deadline
-                        .get_or_insert(now + MISSED_REDRAW_TIMEOUT);
                 }
             }
         }
@@ -589,6 +632,7 @@ where
         // Paint the first frame immediately before revealing the window.
         let delay = running.run_pass(event_loop, false);
         let close = running.should_close;
+        self.last_present = Some(Instant::now());
         self.running = Some(running);
         if close {
             self.finish_and_exit(event_loop);
@@ -645,14 +689,26 @@ where
         _window_id: WindowId,
         event: WindowEvent,
     ) {
-        let Some(running) = &mut self.running else {
+        if self.running.is_none() {
             return;
-        };
+        }
 
         if matches!(event, WindowEvent::RedrawRequested) {
             self.redraw_deadline = None;
+            let now = Instant::now();
+            if let Some(retry_at) = self.defer_visible_present(now) {
+                self.schedule_repaint(retry_at);
+                self.check_redraw_requests(event_loop);
+                return;
+            }
+            let Some(running) = &mut self.running else {
+                return;
+            };
             let delay = running.run_pass(event_loop, false);
             let close = running.should_close;
+            self.urgent_redraw = false;
+            self.surface_busy_since = None;
+            self.last_present = Some(Instant::now());
             if close {
                 self.finish_and_exit(event_loop);
                 return;
@@ -664,6 +720,10 @@ where
             return;
         }
 
+        let Some(running) = &mut self.running else {
+            return;
+        };
+
         let mut repaint_now = false;
         match &event {
             WindowEvent::Occluded(occluded) => {
@@ -671,10 +731,12 @@ where
                 if *occluded {
                     running.surface.release();
                 } else {
+                    self.urgent_redraw = true;
                     repaint_now = true;
                 }
             }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                self.urgent_redraw = true;
                 repaint_now = true;
             }
             WindowEvent::CloseRequested => {
@@ -725,6 +787,9 @@ pub fn run(
         running: None,
         next_repaint: None,
         redraw_deadline: None,
+        last_present: None,
+        surface_busy_since: None,
+        urgent_redraw: false,
         startup_error: None,
     };
     event_loop.run_app(&mut runner)?;

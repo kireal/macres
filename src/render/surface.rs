@@ -5,6 +5,7 @@ use winit::window::Window;
 
 unsafe extern "C" {
     fn mr_surface_create(ns_view: *mut c_void, scale: f64) -> *mut c_void;
+    fn mr_surface_next_ready(handle: *mut c_void, width: u32, height: u32) -> bool;
     fn mr_surface_begin_frame(
         handle: *mut c_void,
         width: u32,
@@ -45,6 +46,13 @@ impl Surface {
         let raw = unsafe { mr_surface_create(appkit.ns_view.as_ptr(), scale) };
         let raw = NonNull::new(raw).ok_or_else(|| "failed to create CALayer surface".to_owned())?;
         Ok(Self { raw })
+    }
+
+    /// Returns `true` when the next back `IOSurface` is no longer in use by WindowServer
+    /// (or when surfaces will be newly allocated for `width × height`).
+    pub fn next_ready(&self, width: u32, height: u32) -> bool {
+        // SAFETY: `self.raw` is valid and used exclusively on the main thread.
+        unsafe { mr_surface_next_ready(self.raw.as_ptr(), width, height) }
     }
 
     pub fn begin_frame(&mut self, width: u32, height: u32, scale: f64) -> Option<LockedFrame<'_>> {
