@@ -90,7 +90,11 @@ impl App {
                 (vec2(876.0, 646.0).min(dims), name, g, c)
             }
             Dialog::Settings => (
-                vec2(742.0, 629. + appearance::PICKER_HEIGHT).min(dims),
+                vec2(
+                    742.0,
+                    629. + appearance::PICKER_HEIGHT + self.updates.height(),
+                )
+                .min(dims),
                 if pal.id.light() {
                     "Settings"
                 } else {
@@ -338,7 +342,7 @@ impl App {
                         ) {
                             self.dialog = Some(Dialog::Licenses);
                         }
-                        let height = 543. + appearance::PICKER_HEIGHT;
+                        let height = 543. + appearance::PICKER_HEIGHT + self.updates.height();
                         if content.height() < height {
                             scroll(ui, content, height, |ui, r| self.settings(ui, r));
                         } else {
@@ -803,6 +807,8 @@ impl App {
             if connected { pal.accent } else { pal.muted },
         );
         hline(p, x, y + 240., r.width(), pal.line);
+        self.updates.settings(ui, r.with_min_y(y + 240.));
+        let y = y + self.updates.height();
         left(
             p,
             x,

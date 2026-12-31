@@ -8,6 +8,14 @@ The [Pulse app icon](../assets/AppIcon.png) takes its white trace and status dot
 
 The [bundled packs](../themes/) supply palettes, header scenes and five expressions per guide. MacRes loads the same [pack format](../src/ui/theme/pack.rs) for local themes. The [optional renderer](../examples/render-theme-art.rs) reproduces the original preset PNGs from [their drawing sources](../assets). The [Aurora example](theme-packs/aurora/) uses original AI-generated artwork. [The companion scene](../src/ui/byte/scene.rs) adds motion and reacts to the pointer. [Themes](Themes.md#extend-the-collection) share the same observations and calculations. The app bundles Jersey 10, Geist and JetBrains Mono. Their Open Font Licenses are included with the [fonts](../assets/fonts) and in the [third-party notices](../THIRD-PARTY.txt).
 
+## Software updates
+
+The [update policy](../src/ui/updates.rs) follows [Tidalock’s quiet restart design](https://github.com/amebalabs/tidalock/blob/99caa3a9eba722b4883114c8659c74ffed33ee3e/Sources/Updates.swift). Release builds run [Sparkle](https://github.com/sparkle-project/Sparkle) in a [bundled accessory app](../native/UpdateHelper.m). This keeps the monitor’s hardened runtime and system-only linkage intact with ad hoc code signing. A [pair of pipes](../native/updates.h) carries actions and state between the two processes. Sparkle schedules checks, validates the feed and archive, and stages the replacement. The monitor decides when a restart is safe.
+
+Sparkle watches the helper for termination. On restart, the helper requests a normal quit from its parent and stays alive until the last instance of the same MacRes bundle exits. This also handles an ordinary quit while another instance is working. [SURelaunchHostBundle](https://sparkle-project.org/documentation/customization/) tells Sparkle to reopen MacRes after a restart.
+
+The [release workflow](../.github/workflows/macos.yml) signs the portable ZIP and a [single-item feed](../scripts/appcast.py) for the newest stable release. The app pins the [public key and feed URL](../native/Updates.plist). See [Software updates](Guide.md#software-updates) for controls and privacy.
+
 ## Data collection
 
 - The [sampler thread](../src/telemetry/mod.rs) keeps the latest process table and compact history for the UI. It measures the time between readings and starts a fresh interval after a pause or sleep. A second worker loads [process icons](../src/icons.rs) for visible rows.

@@ -27,6 +27,7 @@ pub(crate) use theme::{Key as ThemeKey, Skin};
 #[cfg(test)]
 mod tests;
 mod tree;
+mod updates;
 mod web;
 
 use crate::{
@@ -100,6 +101,7 @@ pub struct App {
     monitor: Monitor,
     recorder: crate::archive::Recorder,
     viewer: web::Viewer,
+    updates: updates::Updates,
     control: Option<crate::control::Control>,
     confirm_clear: bool,
     monitoring_save: preferences::MonitoringSave,
@@ -166,7 +168,12 @@ impl App {
         if options.snapshot.is_none() {
             menu::install(ctx);
         }
-        Self::initialize(ctx, options, Monitor::start)
+        let mut app = Self::initialize(ctx, options, Monitor::start)?;
+        // Only the interactive instance owning this profile runs an updater.
+        if app.control.is_some() {
+            app.updates.start();
+        }
+        Ok(app)
     }
 
     fn initialize(
@@ -267,6 +274,7 @@ impl App {
             theme_picker: None,
             monitor,
             viewer: web::Viewer::new(&prefs, control.is_some()),
+            updates: Default::default(),
             control,
             confirm_clear: false,
             monitoring_save: Default::default(),
@@ -373,9 +381,9 @@ impl App {
         }
     }
 
-    fn save_display(&mut self) {
+    fn save_display(&mut self) -> bool {
         let Some(old) = &self.preferences else {
-            return;
+            return false;
         };
         let prefs = Preferences {
             sidebar: self.sidebar,
@@ -396,9 +404,11 @@ impl App {
             ..old.clone()
         };
         // Compare the next save with what is on disk, not with the launch.
-        if prefs.save_display(old) {
-            self.preferences = Some(prefs);
+        if !prefs.save_display(old) {
+            return false;
         }
+        self.preferences = Some(prefs);
+        true
     }
     fn toggle_pause(&mut self) {
         self.schedule.paused = !self.schedule.paused;
@@ -1474,6 +1484,7 @@ impl eframe::App for App {
             // Remote detail dialogs are indexed by their saved slot.
             self.dialog = None;
         }
+        self.maintain_updates(ctx);
         let inbox = self.monitor.take();
         let active = self.table.pane == Pane::Containers
             && !self.schedule.paused

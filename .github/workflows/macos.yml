@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: macos-${{ github.ref }}
+  group: macos-${{ github.ref_type == 'tag' && 'release' || github.ref }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 defaults:
@@ -56,7 +56,14 @@ jobs:
           fi
 
       - name: Check formatting, lint, test and package
-        run: ./build.sh --check --dmg
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]; then
+            ./build.sh --check --dmg --updates
+          else
+            ./build.sh --check --dmg
+            ./scripts/sparkle.sh
+          fi
+          python3 scripts/check-updates.py
 
       - name: Verify notices and signed packages
         run: |
@@ -90,10 +97,44 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  sign:
+    name: Sign the update archive and feed
+    needs: build
+    if: github.repository == 'kireal/macres' && github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: macos-26
+    timeout-minutes: 10
+    environment: macres-updates
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: dist
+      - name: Verify inputs and find the previous stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git merge-base --is-ancestor HEAD origin/main
+          (cd dist && shasum -a 256 -c SHA256SUMS.txt)
+          ./scripts/sparkle.sh
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name > target/latest
+      - name: Sign and independently verify both signatures
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: python3 scripts/appcast.py "$GITHUB_REF_NAME" "$(cat target/latest)"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-appcast
+          path: dist/appcast.xml
+          if-no-files-found: error
+          retention-days: 7
+
   release:
     name: Publish GitHub release
-    needs: build
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: sign
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -103,40 +144,39 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-files
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed-appcast
 
       - name: Check hashes and publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          test -s appcast.xml
+          sha256sum appcast.xml >> SHA256SUMS.txt
           sha256sum --check --strict SHA256SUMS.txt
           cat > notes.md <<'NOTES'
           **Apple silicon · macOS 13 or later**
 
           Download **MacRes-apple-silicon.dmg**, open it and drag **MacRes** to **Applications**. The portable ZIP contains the same app. MacRes uses Metal and includes its hardware sampler. No separate monitoring tools or administrator access are required to run it.
 
-          **New in this release**
+          **Software updates**
 
-          - **Advisor is off by default**, including after an upgrade. Charts, recording, History and Swarm reports still work. Turn on **Settings → Advisor** for local analysis and App Patterns. Press `B` to show or hide the guide. Turning Advisor off clears its in-memory history.
-          - **Lower memory use.** MacRes releases unused chart buffers and stores the same hour of readings more compactly. In a [synthetic four-host benchmark](https://github.com/kireal/macres/pull/14), a seven-day Swarm report in the terminal used 13 MiB at peak, down from 195 MiB.
-          - **Arrange This Mac and Swarm separately.** Press `⌘L` to move, resize or hide tiles. Swarm starts with four charts and a host list. Choose **Add back → Processes** to restore the process card. Saved layouts stay in place.
-          - **[Choose from five themes](https://github.com/kireal/macres/blob/v0.6.2/docs/Themes.md)** in Settings (`⌘,` or `F1`). The default is now macOS. You can also choose Night Pixel, Expanse, Winamp Classic with LED meters or Studio. Existing theme choices stay in place. Press `Control-B` to hide or show Studio’s sidebar. With Advisor on, each theme has its own guide.
-          - **Create a theme** with `macres theme new harbor --base studio` or the [local theme skill](https://github.com/kireal/macres/blob/v0.6.2/docs/Themes.md#install-the-local-theme-skill). Edit the JSON and optional PNGs, then apply the pack without rebuilding. See the [pack format](https://github.com/kireal/macres/tree/v0.6.2/themes) and [Aurora example](https://github.com/kireal/macres/tree/v0.6.2/docs/theme-packs/aurora).
-          - **Close the window to keep recording in the background.** Click the Dock icon to return. Use `⌘Q` to quit.
+          This release checks GitHub daily and asks before downloading. Choose **MacRes → Check for Updates…** or use **Settings → Software updates** to select Manual, Notify or Automatic. MacRes verifies both the update feed and the ZIP before installing.
 
-          **Upgrading**
-
-          Quit MacRes with `⌘Q` and run `brew update` followed by `brew upgrade --cask kireal/tap/macres` once the [tap](https://github.com/kireal/homebrew-tap) lists 0.6.2. Check `macres --version` afterwards.
+          If your copy has no update menu, quit it and install this version once. For Homebrew, choose Manual and use `brew update` followed by `brew upgrade --cask kireal/tap/macres` after the [tap](https://github.com/kireal/homebrew-tap) updates.
 
           MacRes keeps existing history. It saves the latest reading about every five seconds and the current minute about every ten seconds. An unexpected shutdown can lose the last batch.
 
-          [Read the guide](https://github.com/kireal/macres/blob/v0.6.2/docs/Guide.md) for shortcuts, data sources and privacy. Sensor availability depends on your Mac. Per-process watts are estimates.
+          [Read the guide](https://github.com/kireal/macres/blob/RELEASE_TAG/docs/Guide.md) for shortcuts, data sources and privacy. Sensor availability depends on your Mac. Per-process watts are estimates.
 
-          This build is ad hoc signed and has no Apple notarization. macOS may show a warning. [Check your download](https://github.com/kireal/macres/blob/v0.6.2/docs/Guide.md#check-your-download) and confirm you trust the source before opening it.
+          This build is ad hoc signed and has no Apple notarization. macOS may show a warning. [Check your download](https://github.com/kireal/macres/blob/RELEASE_TAG/docs/Guide.md#check-your-download) and confirm you trust the source before opening it.
 
-          **SHA256SUMS.txt** covers the disk image, portable ZIP and **MacRes-source.zip**.
+          **SHA256SUMS.txt** covers the disk image, portable ZIP, **MacRes-source.zip** and **appcast.xml**.
           NOTES
+          sed -i "s/RELEASE_TAG/$GITHUB_REF_NAME/g" notes.md
           gh release create "$GITHUB_REF_NAME" \
-            --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
             --title "MacRes ${GITHUB_REF_NAME#v}" --notes-file notes.md \
-            MacRes-apple-silicon.dmg MacRes-apple-silicon.zip MacRes-source.zip SHA256SUMS.txt
+            MacRes-apple-silicon.dmg MacRes-apple-silicon.zip MacRes-source.zip appcast.xml SHA256SUMS.txt

@@ -1776,3 +1776,17 @@ fn connecting_cannot_turn_the_same_click_into_disconnect() {
         assert_eq!(app.swarm.peers[0].held, i == 1);
     }
 }
+
+#[test]
+fn quiet_update_never_interrupts_a_swarm_session() {
+    let (_, mut app) = fixture();
+    app.preferences = Some(Default::default());
+    app.swarm.peers = vec![host("desk", "")];
+    app.swarm.background = false;
+    assert!(app.can_restart());
+    app.swarm.background = true;
+    assert!(!app.can_restart());
+    app.swarm.background = false;
+    app.table.pane = crate::ui::Pane::Swarm;
+    assert!(!app.can_restart());
+}

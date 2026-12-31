@@ -18,11 +18,13 @@ if [[ "$(uname -sm)" != 'Darwin arm64' ]]; then
 fi
 check=0
 dmg=0
+updates=0
 for arg in "$@"; do
   case "$arg" in
     --check) check=1 ;;
     --dmg) dmg=1 ;;
-    *) echo "Usage: ./build.sh [--check] [--dmg]" >&2; exit 2 ;;
+    --updates) updates=1 ;;
+    *) echo "Usage: ./build.sh [--check] [--dmg] [--updates]" >&2; exit 2 ;;
   esac
 done
 mkdir -p target/package
@@ -55,6 +57,10 @@ done
 cp target/release/macres "$app/Contents/MacOS/MacRes"
 bash scripts/iconset.sh "$stage/MacRes.iconset"
 iconutil -c icns "$stage/MacRes.iconset" -o "$resources/MacRes.icns"
+if (( updates )); then
+  ./scripts/sparkle.sh
+  ./scripts/embed-updater.sh "$app"
+fi
 plutil -lint "$app/Contents/Info.plist"
 lipo "$app/Contents/MacOS/MacRes" -verify_arch arm64
 codesign --force --sign "${SIGN_IDENTITY:--}" --options runtime "$app"

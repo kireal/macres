@@ -38,6 +38,24 @@ brew upgrade --cask kireal/tap/macres
 
 To remove it, run `brew uninstall --cask kireal/tap/macres`. The cask unlinks the `macres` CLI. Your preferences, saved hosts and recorded history stay in your Library. To remove sessions from the MacRes archive, use **Settings → History → Clear history** before uninstalling. This does not erase exports or backups or guarantee physical erasure from disk.
 
+## Software updates
+
+MacRes 0.6.2 and earlier need one manual upgrade to a release with **MacRes → Check for Updates…**. Quit the old copy and install the newer one in its place. Keep the app in a writable folder, outside the disk image.
+
+In the first MacRes window, open **Settings → Software updates** and choose how to update.
+
+| Mode | What happens |
+| --- | --- |
+| **Manual** | Check only when you choose **Check for Updates…** or **Check Now…**. Choose this if you use [Homebrew](#homebrew) to upgrade. |
+| **Notify** (default) | Check on first launch and about once a day while running. Review the offer before downloading. |
+| **Automatic** | Download a verified update in the background. Install it when the last copy quits or after MacRes stays hidden for 30 seconds with no work that needs to stay open. |
+
+An arrow on the Dock icon means an update is available or ready. Choose **Show Update…** to see the offer or **Restart to Update** to install a staged update now. Finish any edits and quit other instances of the same app first. **⌘W** hides MacRes and **⌘Q** quits it.
+
+Automatic restarts wait while another copy is running, sampling is paused, the browser viewer is enabled, Swarm is monitoring saved hosts, history is being cleared, or you have an open dialog, layout edit, unsent Advisor question or unsaved settings. MacRes reopens hidden after a quiet restart. Recorded history stays on disk. As with any quit, the live charts and Advisor conversation start over.
+
+Checks contact GitHub Releases. GitHub receives network request details such as your IP address and app version. System profiling is off. MacRes sends no readings, process names, questions or saved hosts with update checks. Sparkle verifies the signed feed and ZIP against the update key in the app. If a check fails, retry from the MacRes menu or [check a manual download](#check-your-download). The CLI, snapshot exports and ordinary source builds never run the updater.
+
 ## Check your download
 
 Releases are ad hoc signed and have no Apple notarization. macOS may show a warning. See [Apple’s instructions for apps from unidentified developers](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac). Open the app only if you trust its source.
@@ -48,7 +66,7 @@ Download [SHA256SUMS.txt](https://github.com/kireal/macres/releases/latest/downl
 shasum -a 256 MacRes-apple-silicon.dmg
 ```
 
-For the portable ZIP, use `shasum -a 256 MacRes-apple-silicon.zip`. Compare the full result with the line for that file. If they differ, discard the file and check the release version. When all three packages and the checksum file are together, `shasum -a 256 -c SHA256SUMS.txt` verifies them all.
+For the portable ZIP, use `shasum -a 256 MacRes-apple-silicon.zip`. Compare the full result with the line for that file. If they differ, discard the file and check the release version. To verify everything with `shasum -a 256 -c SHA256SUMS.txt`, download all listed files into one folder, including `appcast.xml` when present.
 
 ## Arrange tiles on This Mac
 
