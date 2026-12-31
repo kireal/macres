@@ -22,11 +22,13 @@ static void sendCommand(uint8_t command) {
 
 // Keep the helper's queue free to handle a quit even if this sheet stays open.
 static void explainOtherCopies(void) {
+    if (NSApp.hidden) [NSApp unhideWithoutActivation];
+    [NSApp activateIgnoringOtherApps:YES];
     NSWindow *window = NSApp.mainWindow ?: NSApp.keyWindow;
     // Sparkle's own Install button can have focus in the other process.
     if (!window) {
         for (NSWindow *candidate in NSApp.windows) {
-            if (candidate.canBecomeMainWindow) {
+            if ((candidate.styleMask & NSWindowStyleMaskTitled) && ![candidate isKindOfClass:NSPanel.class]) {
                 window = candidate;
                 break;
             }
@@ -36,8 +38,6 @@ static void explainOtherCopies(void) {
     NSAlert *alert = [NSAlert new];
     alert.messageText = @"Quit the other copies of MacRes first.";
     alert.informativeText = @"Then choose Restart to Update again, or quit all copies to install the update.";
-    if (@available(macOS 14.0, *)) [NSApp activate];
-    else [NSApp activateIgnoringOtherApps:YES];
     [window makeKeyAndOrderFront:nil];
     [alert beginSheetModalForWindow:window completionHandler:nil];
 }
