@@ -10,11 +10,7 @@ MacRes runs on Apple silicon Macs with macOS 13 or later. It uses Metal to draw 
 
 For a portable copy, expand the **[Apple silicon ZIP](https://github.com/kireal/macres/releases/latest/download/MacRes-apple-silicon.zip)** in Finder and open the app in a writable folder. Both packages contain the same app.
 
-### Upgrading to 0.5
-
-Quit MacRes before replacing the app. Version 0.5 reads your existing 0.4 SQLite archive and keeps your preferences. Open **Swarm → Report** (⌘R) for saved activity or **Swarm → Agents** for job declarations. The board starts empty. Open **Settings → History** to change recording, opt into sampled process names or keep remote hosts connected in the background. Browser sharing starts off.
-
-Swarm, the CLI and the browser viewer need 0.4.0 or later. Check the app version with Finder’s **Get Info**. For a manual installation, follow the [CLI setup instructions](CLI.md#get-started). If you have more than one copy, use `command -v macres` and `macres --version` to check which command runs.
+For an existing installation, see [Software updates](#software-updates). Check the app version with Finder’s **Get Info**. For a manual installation, follow the [CLI setup instructions](CLI.md#get-started). If you have more than one copy, use `command -v macres` and `macres --version` to check which command runs.
 
 ### Homebrew
 
@@ -40,7 +36,7 @@ To remove it, run `brew uninstall --cask kireal/tap/macres`. The cask unlinks th
 
 ## Software updates
 
-MacRes 0.6.2 and earlier need one manual upgrade to a release with **MacRes → Check for Updates…**. Quit the old copy and install the newer one in its place. Keep the app in a writable folder, outside the disk image.
+**MacRes → Check for Updates…** is available in releases starting with 0.6.3. If you have 0.6.2 or earlier, quit the old copy and install the newer one in its place or [upgrade with Homebrew](#homebrew). Your preferences and recorded history stay in place. Keep the app in a writable folder, outside the disk image.
 
 In the first MacRes window, open **Settings → Software updates** and choose how to update.
 
@@ -227,7 +223,7 @@ To compare machines while keeping the local charts, press `⌘K` or `M` from Pro
 
 ### Tasks across machines
 
-Choose **Tasks** next to **Usage** on the Swarm dashboard, or press `G` from the process ranking. The busiest tasks appear first. Each row names the work, the agent and the machines involved. The totals at the bottom cover the listed tasks. Click **CPU cores** or **RAM** to change the order.
+Press `G` on the Swarm dashboard to open **Tasks**. If you’ve [added the Processes card](#arrange-tiles-in-swarm), you can also choose **Tasks** next to **Usage**. The busiest tasks appear first. Each row names the work, the agent and the machines involved. The totals at the bottom cover the listed tasks. Click **CPU cores** or **RAM** to change the order.
 
 ![A synthetic Swarm dashboard showing three tasks with their CPU and RAM totals](SwarmTasks.png)
 

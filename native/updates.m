@@ -16,24 +16,44 @@ static void setState(uint8_t next) {
     NSApp.dockTile.badgeLabel = state & (MRReady | MRAvailable) ? @"↑" : nil;
 }
 
-static void sendCommand(uint8_t command) {
+void mr_update_command(uint8_t command) {
     if (!input || write(input.fileDescriptor, &command, 1) != 1) setState(0);
+}
+
+// The dashboard may be hidden or waiting for its first Metal frame.
+static NSWindow *dashboardWindow(void) {
+    for (NSWindow *window in NSApp.windows) {
+        if ((window.styleMask & NSWindowStyleMaskTitled) && ![window isKindOfClass:NSPanel.class]) {
+            return window;
+        }
+    }
+    return nil;
+}
+
+// eframe shows the first frame before the queued hide runs. Keep the window
+// transparent until AppKit confirms the app is hidden.
+static void startHidden(void) {
+    NSWindow *window = dashboardWindow();
+    window.alphaValue = 0;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        __block __weak id token;
+        void (^restore)(void) = ^{
+            window.alphaValue = 1;
+            if (token) [NSNotificationCenter.defaultCenter removeObserver:token];
+        };
+        token = [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidHideNotification
+            object:NSApp queue:nil usingBlock:^(__unused NSNotification *note) { restore(); }];
+        [NSApp hide:nil];
+        // Restore visibility even if AppKit declines the hide request.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), restore);
+    });
 }
 
 // Keep the helper's queue free to handle a quit even if this sheet stays open.
 static void explainOtherCopies(void) {
     if (NSApp.hidden) [NSApp unhideWithoutActivation];
     [NSApp activateIgnoringOtherApps:YES];
-    NSWindow *window = NSApp.mainWindow ?: NSApp.keyWindow;
-    // Sparkle's own Install button can have focus in the other process.
-    if (!window) {
-        for (NSWindow *candidate in NSApp.windows) {
-            if ((candidate.styleMask & NSWindowStyleMaskTitled) && ![candidate isKindOfClass:NSPanel.class]) {
-                window = candidate;
-                break;
-            }
-        }
-    }
+    NSWindow *window = NSApp.mainWindow ?: NSApp.keyWindow ?: dashboardWindow();
     if (!window || window.attachedSheet) return;
     NSAlert *alert = [NSAlert new];
     alert.messageText = @"Quit the other copies of MacRes first.";
@@ -49,8 +69,8 @@ static void explainOtherCopies(void) {
     return (state & (MRReady | MRCanCheck)) != 0;
 }
 - (void)check:(id)sender {
-    if (state & MRReady) sendCommand(MRRestart);
-    else if (state & MRCanCheck) sendCommand(MRCheck);
+    if (state & MRReady) mr_update_command(MRRestart);
+    else if (state & MRCanCheck) mr_update_command(MRCheck);
 }
 @end
 
@@ -67,7 +87,7 @@ bool mr_updates_start(void (*wake)(void)) {
             if ([date isKindOfClass:NSDate.class] && date.timeIntervalSinceNow <= 0 &&
                 date.timeIntervalSinceNow >= -900 &&
                 [bundle.infoDictionary[@"CFBundleVersion"] isEqual:marker[@"build"]]) {
-                dispatch_async(dispatch_get_main_queue(), ^{ [NSApp hide:nil]; });
+                startHidden();
             }
         }
 
@@ -109,8 +129,4 @@ bool mr_update_quiet(void) {
     return NSApp.hidden && !NSApp.active && NSApp.modalWindow == nil &&
            NSEvent.pressedMouseButtons == 0 &&
            runningCopies(NSBundle.mainBundle) == 1;
-}
-
-void mr_update_command(uint8_t command) {
-    sendCommand(command);
 }
