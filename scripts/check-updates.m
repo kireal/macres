@@ -22,7 +22,12 @@ int main(void) {
         NSMenuItem *app = [NSApp.mainMenu addItemWithTitle:@"Test" action:NULL keyEquivalent:@""];
         app.submenu = [[NSMenu alloc] initWithTitle:@"Test"];
         dispatch_async(dispatch_get_main_queue(), ^{
+            // Mimic eframe showing its first window before the queued hide runs.
+            NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(20, 20, 740, 480)
+                styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
             if (!mr_updates_start(wake)) exit(1);
+            [window makeKeyAndOrderFront:nil];
+            if (!NSApp.hidden && window.alphaValue > 0) exit(1);
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10*NSEC_PER_SEC),
                            dispatch_get_main_queue(), ^{ exit(1); });
         });
