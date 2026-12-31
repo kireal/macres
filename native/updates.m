@@ -20,6 +20,28 @@ static void sendCommand(uint8_t command) {
     if (!input || write(input.fileDescriptor, &command, 1) != 1) setState(0);
 }
 
+// Keep the helper's queue free to handle a quit even if this sheet stays open.
+static void explainOtherCopies(void) {
+    NSWindow *window = NSApp.mainWindow ?: NSApp.keyWindow;
+    // Sparkle's own Install button can have focus in the other process.
+    if (!window) {
+        for (NSWindow *candidate in NSApp.windows) {
+            if (candidate.canBecomeMainWindow) {
+                window = candidate;
+                break;
+            }
+        }
+    }
+    if (!window || window.attachedSheet) return;
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = @"Quit the other copies of MacRes first.";
+    alert.informativeText = @"Then choose Restart to Update again, or quit all copies to install the update.";
+    if (@available(macOS 14.0, *)) [NSApp activate];
+    else [NSApp activateIgnoringOtherApps:YES];
+    [window makeKeyAndOrderFront:nil];
+    [alert beginSheetModalForWindow:window completionHandler:nil];
+}
+
 @interface MRUpdateMenu : NSObject <NSMenuItemValidation>
 @end
 @implementation MRUpdateMenu
@@ -67,7 +89,8 @@ bool mr_updates_start(void (*wake)(void)) {
                             keyEquivalent:@"" atIndex:MIN(1, menu.numberOfItems)];
         check.target = target;
         replies = watchPipe(output.fileDescriptor, ^(uint8_t value) {
-            setState(value);
+            if (value == MRWaitForCopies) explainOtherCopies();
+            else setState(value);
             wake();
         }, ^{
             setState(0);

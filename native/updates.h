@@ -6,6 +6,7 @@
 enum {
     MRManual = 1, MRNotify = 2, MRAutomatic = 3, MRMode = 3,
     MRCanCheck = 4, MRReady = 8, MRAvailable = 16, MRBusy = 32,
+    MRWaitForCopies = 64, // One-shot request for a sheet in the owner window.
     MRCheck = '?', MRRestart = '!', MRQuietRestart = 'q',
 };
 static NSString *const MRHiddenRelaunch = @"MacResHiddenUpdate";

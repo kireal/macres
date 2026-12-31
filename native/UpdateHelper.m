@@ -17,6 +17,7 @@
     BOOL _quiet;
     BOOL _relaunching;
     BOOL _terminating;
+    BOOL _extracted;
     BOOL _disconnected;
     BOOL _available;
     uint8_t _lastState;
@@ -59,8 +60,14 @@
     [self report];
 }
 
+- (BOOL)needsToWait {
+    // Dismissing Sparkle's Ready to Install window can leave an installer
+    // waiting for quit even when there is no immediate installation block.
+    return _extracted || _install || _relaunching || _updater.sessionInProgress;
+}
+
 - (void)waitForLastExit {
-    if (runningCopies(_host) == 0) {
+    if (![self needsToWait] || runningCopies(_host) == 0) {
         if (_terminating) [NSApp replyToApplicationShouldTerminate:YES];
         exit(0);
     }
@@ -71,8 +78,7 @@
 }
 
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
-    if (!_host || (!_relaunching && !_install && !_updater.sessionInProgress) ||
-        runningCopies(_host) == 0) return NSTerminateNow;
+    if (!_host || ![self needsToWait] || runningCopies(_host) == 0) return NSTerminateNow;
     // Sparkle has committed the relaunch request. Only ask our owner to
     // quit, and let EOF on its pipe start the last-exit check.
     if (_relaunching && !_parent.terminated && ![_parent terminate]) return NSTerminateCancel;
@@ -97,6 +103,10 @@
     return _updater.automaticallyDownloadsUpdates ? MRAutomatic : MRNotify;
 }
 
+- (void)send:(uint8_t)value {
+    if (!_disconnected && write(STDOUT_FILENO, &value, 1) != 1) _disconnected = YES;
+}
+
 - (void)report {
     uint8_t state = self.mode;
     if (_updater.canCheckForUpdates) state |= MRCanCheck;
@@ -105,19 +115,12 @@
     if (_available) state |= MRAvailable;
     if (state == _lastState) return;
     _lastState = state;
-    if (!_disconnected && write(STDOUT_FILENO, &state, 1) != 1) _disconnected = YES;
+    [self send:state];
 }
 
 - (void)observeValueForKeyPath:(NSString *)key ofObject:(id)object
                         change:(NSDictionary *)change context:(void *)context {
     [self report];
-}
-
-- (void)explainOtherCopies {
-    NSAlert *alert = [NSAlert new];
-    alert.messageText = @"Quit the other copies of MacRes first.";
-    alert.informativeText = @"Then choose Restart to Update again, or quit all copies to install the update.";
-    [alert runModal];
 }
 
 - (void)handle:(uint8_t)command {
@@ -126,7 +129,7 @@
     } else if (command == MRRestart || command == MRQuietRestart) {
         if (!_install) return;
         if (_parent.terminated || runningCopies(_host) != 1) {
-            if (command == MRRestart) [self explainOtherCopies];
+            if (command == MRRestart) [self send:MRWaitForCopies];
             return;
         }
         if (command == MRQuietRestart && (self.mode != MRAutomatic || !_parent.hidden)) return;
@@ -156,6 +159,10 @@
     [self report];
 }
 
+- (void)updater:(SPUUpdater *)updater didExtractUpdate:(SUAppcastItem *)item {
+    _extracted = YES;
+}
+
 - (BOOL)updater:(SPUUpdater *)updater willInstallUpdateOnQuit:(SUAppcastItem *)item
                            immediateInstallationBlock:(void (^)(void))install {
     if (self.mode != MRAutomatic) return NO;
@@ -172,7 +179,7 @@
     _install = [install copy];
     _build = item.versionString;
     [self report];
-    if (!_quiet && !_disconnected) [self explainOtherCopies];
+    if (!_quiet) [self send:MRWaitForCopies];
     _quiet = NO;
     return YES;
 }
