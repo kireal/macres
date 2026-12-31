@@ -1,7 +1,7 @@
 //! One in-flight local read per open sheet. Keep displaying the last result
 //! during refresh, but wait for the first result before exporting a snapshot.
 use super::{detail::action, glyph::Glyph, style::*};
-use eframe::egui::*;
+use egui::*;
 use std::{
     sync::mpsc,
     time::{Duration, Instant},

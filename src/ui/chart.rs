@@ -3,7 +3,7 @@
 pub(super) mod marker;
 use super::{Motion, analyzer, format, glyph::Glyph, style::*, theme::GraphStyle};
 use crate::history::{History, MAX_INTERVAL, Metric, Series, Stats};
-use eframe::egui::{
+use egui::{
     epaint::{PathStroke, tessellator::Path},
     *,
 };
@@ -705,7 +705,7 @@ fn draw_trace(
     // to old observations. Tessellate them once per reading. Only the final
     // few Hermite segments need fresh tangents on each animation frame.
     let timeline = Timeline::new(t);
-    let animated = t.tween < 1.;
+    let animated = t.tween < 1. && !style.columns();
     // Level columns stay anchored to the screen while time advances.
     // Translating the cached curve prefix would move the LED grid itself.
     let slide = if animated
@@ -1196,7 +1196,6 @@ mod tests {
 
     #[test]
     fn chart_cache_reuses_visible_meshes_and_releases_closed_panels() {
-        use eframe::App as _;
         let (ctx, mut app) = crate::ui::tests::fixture();
         let draw = |trace: &Trace, top| {
             let mut out = ctx.run_ui(RawInput::default(), |ui| {
@@ -1254,8 +1253,7 @@ mod tests {
         assert!(last.upgrade().is_some());
         let mut raw = RawInput::default();
         raw.viewports.entry(ViewportId::ROOT).or_default().occluded = Some(true);
-        let mut frame = eframe::Frame::_new_kittest();
-        let _ = ctx.run_logic(&raw, |ctx| app.logic(ctx, &mut frame));
+        let _ = ctx.run_logic(&raw, |ctx| app.logic(ctx));
         assert!(app.swarm.mirrored);
         assert!(last.upgrade().is_none());
     }

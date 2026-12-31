@@ -845,8 +845,8 @@ mod tests {
                 &mut app,
                 size,
                 vec![
-                    eframe::egui::Event::PointerMoved(pos),
-                    eframe::egui::Event::PointerButton {
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
                         pos,
                         button: PointerButton::Primary,
                         pressed,

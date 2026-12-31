@@ -5,7 +5,6 @@ use crate::telemetry::{
     gpu::Gpu,
     host::{MemorySample, ProcessSample},
 };
-use eframe::App as _;
 
 mod dashboard_controls;
 pub(super) mod guide_navigation;
@@ -20,7 +19,7 @@ pub(super) fn designs() -> impl Iterator<Item = std::sync::Arc<theme::Design>> {
 
 #[test]
 fn pulse_icon_matches_macos_dock_insets() {
-    let master = eframe::icon_data::from_png_bytes(include_bytes!("../../assets/AppIcon.png"))
+    let master = crate::render::icon_from_png(include_bytes!("../../assets/AppIcon.png"))
         .expect("Dock artwork");
     // Measure the face at the two center lines, away from the rounded corners.
     for (icon, size, inset) in [(master, 1024, 100), (window_icon(), 512, 50)] {
@@ -160,8 +159,7 @@ fn render_at_dpi(
         .entry(ViewportId::ROOT)
         .or_default()
         .native_pixels_per_point = Some(dpi);
-    let mut frame = eframe::Frame::_new_kittest();
-    let mut output = ctx.run_ui(input, |ui| app.ui(ui, &mut frame));
+    let mut output = ctx.run_ui(input, |ui| app.ui(ui));
     // This headless harness exercises CPU-side layout and tessellation only.
     output.textures_delta.clear();
     output
@@ -281,11 +279,10 @@ fn light_desktops_keep_readable_popups_and_exports_ignore_desktop_input() {
 #[test]
 fn covered_export_requests_one_screenshot_at_its_deadline_and_ignores_late_input() {
     let (ctx, mut app) = fixture();
-    let mut frame = eframe::Frame::_new_kittest();
     let mut raw = RawInput::default();
     raw.viewports.entry(ViewportId::ROOT).or_default().occluded = Some(true);
-    let mut tick = |app: &mut App| {
-        let out = ctx.run_logic(&raw, |ctx| app.logic(ctx, &mut frame));
+    let tick = |app: &mut App| {
+        let out = ctx.run_logic(&raw, |ctx| app.logic(ctx));
         let mut commands = out.viewport_commands.values().flatten();
         let screenshot = match commands.next() {
             Some(ViewportCommand::Screenshot(_)) => true,
@@ -396,7 +393,7 @@ fn hidden_advisor_receives_samples_and_filters_private_processes() {
         };
         advice.journal.push(now, &app.sample, true);
         app.monitor.send_test_advice(advice);
-        app.logic(&ctx, &mut eframe::Frame::_new_kittest());
+        app.logic(&ctx);
         assert!(!app.byte.panel_open);
         assert_eq!(app.byte.journal.latest(), Some(now));
         assert_eq!(app.byte.process_note(100, 0).is_some(), !private);
@@ -971,11 +968,10 @@ fn measure_live_monitor() {
     };
     let mut app = App::new(&ctx, opts).unwrap();
     app.capture = None;
-    let mut frame = eframe::Frame::_new_kittest();
     let size = vec2(1760., 930.);
     let threads = std::thread::available_parallelism().unwrap().get();
     // Run the same sensors and 29 ms paint schedule without a native
-    // window, Metal context, vsync or presentation.
+    // window or presentation.
     for (motion, duration, warm_up) in [
         (Motion::Smooth, 4, true),
         (Motion::Smooth, 20, false),
@@ -992,7 +988,7 @@ fn measure_live_monitor() {
         let start = Instant::now();
         let cpu = process_seconds();
         while start.elapsed() < Duration::from_secs(duration) {
-            app.logic(&ctx, &mut frame);
+            app.logic(&ctx);
             if last != app.last_read {
                 last = app.last_read;
                 ticks += 1;
@@ -1047,12 +1043,11 @@ fn live_container_view() {
     )
     .unwrap();
     app.capture = None;
-    let mut frame = eframe::Frame::_new_kittest();
     let start = Instant::now();
     let mut last = None;
     let mut observed = false;
     while start.elapsed() < Duration::from_secs(12) {
-        app.logic(&ctx, &mut frame);
+        app.logic(&ctx);
         if last != app.last_read {
             last = app.last_read;
             let size = vec2(1760., 930.);
@@ -1075,7 +1070,7 @@ fn live_container_view() {
     }
     assert!(app.table.pane == Pane::Containers && observed);
     app.schedule.paused = true;
-    app.logic(&ctx, &mut frame);
+    app.logic(&ctx);
     assert!(app.container_feed.loading());
 }
 
@@ -1160,11 +1155,10 @@ fn changing_to_processes_while_paused_clears_the_container_snapshot() {
     }]);
     app.schedule.paused = true;
     app.table.pane = Pane::Containers;
-    let mut frame = eframe::Frame::_new_kittest();
-    app.logic(&ctx, &mut frame);
+    app.logic(&ctx);
     assert_eq!(app.containers.snapshot_counts(), (1, 0));
     app.table.pane = Pane::Processes;
-    app.logic(&ctx, &mut frame);
+    app.logic(&ctx);
     assert_eq!(app.containers.snapshot_counts(), (0, 0));
 }
 
@@ -1920,8 +1914,7 @@ fn closing_the_window_keeps_the_app_running_but_a_snapshot_still_exits() {
             .or_default()
             .events
             .push(ViewportEvent::Close);
-        let mut frame = eframe::Frame::_new_kittest();
-        let mut out = ctx.run_ui(input, |ui| app.logic(ui.ctx(), &mut frame));
+        let mut out = ctx.run_ui(input, |ui| app.logic(ui.ctx()));
         out.textures_delta.clear();
         let canceled = out.viewport_output[&ViewportId::ROOT]
             .commands
@@ -2204,24 +2197,23 @@ fn core_bars_only_connect_consecutive_readings_of_the_same_cores() {
             },
         );
     };
-    let drain = |app: &mut App| app.logic(&ctx, &mut eframe::Frame::_new_kittest());
     send(&app, 0, true, &[20., 50.]);
-    drain(&mut app);
+    app.logic(&ctx);
     // A quick pause/resume adds an unmeasured baseline inside the normal gap limit.
     send(&app, 1, false, &[]);
-    drain(&mut app);
+    app.logic(&ctx);
     send(&app, 2, true, &[25., 55.]);
-    drain(&mut app);
+    app.logic(&ctx);
     assert!(app.prior_cores.is_empty());
     send(&app, 3, true, &[30., 60.]);
-    drain(&mut app);
+    app.logic(&ctx);
     assert_eq!(app.prior_cores, [25., 55.]);
     send(&app, 4, true, &[35., 65.]);
     send(&app, 5, true, &[40., 70.]);
-    drain(&mut app);
+    app.logic(&ctx);
     assert!(app.prior_cores.is_empty());
     send(&app, 6, true, &[45.]);
-    drain(&mut app);
+    app.logic(&ctx);
     assert!(app.prior_cores.is_empty());
 }
 

@@ -4,7 +4,7 @@ use crate::{
     telemetry::host::ProcessSample,
     ui::tests::{click_at, click_label, fixture, key, labels, render},
 };
-use eframe::egui::Key as K;
+use egui::Key as K;
 
 fn family() -> (Context, App) {
     let (ctx, mut app) = fixture();

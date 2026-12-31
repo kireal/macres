@@ -7,7 +7,7 @@ mod http;
 mod tests;
 
 use crate::ui::theme::Design;
-use eframe::egui::{self, Context};
+use egui::{self, Context};
 use std::{
     fmt::Write as _,
     io::{self, Read},

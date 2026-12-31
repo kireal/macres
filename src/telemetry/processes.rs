@@ -3,8 +3,10 @@
 use super::{application, host::ProcessSample};
 use std::{
     collections::HashMap,
-    ffi::{CStr, c_char},
+    ffi::{CStr, c_char, c_void},
+    fmt::Write as _,
     process::Command,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -26,7 +28,13 @@ struct Raw {
 const _: () = assert!(size_of::<Raw>() == 72);
 
 unsafe extern "C" {
-    fn mr_processes(buf: *mut Raw, capacity: usize) -> usize;
+    fn mr_kinfo_proc_size() -> usize;
+    fn mr_processes(
+        buf: *mut Raw,
+        capacity: usize,
+        scratch: *mut c_void,
+        scratch_bytes: usize,
+    ) -> usize;
     fn mr_path(pid: i32, start: u64, path: *mut c_char, size: u32) -> bool;
 }
 
@@ -53,6 +61,10 @@ struct Last {
 #[derive(Default)]
 pub struct Processes {
     last: HashMap<u32, Last>,
+    next: HashMap<u32, Last>,
+    rows: Vec<Raw>,
+    kinfo: Vec<u8>,
+    tools: HashMap<u32, Arc<str>>,
     ps_next: Option<Instant>,
     primed: bool,
 }
@@ -70,16 +82,24 @@ fn ps_time(value: &str) -> Option<u64> {
 }
 
 fn protected(rows: &[Raw]) -> HashMap<u32, (u64, u64)> {
-    let ids: Vec<_> = rows
+    let ids: Vec<u32> = rows
         .iter()
         .filter(|p| !p.task && p.pid > 0)
-        .map(|p| p.pid.to_string())
+        .map(|p| p.pid)
         .collect();
-    let mut readings = HashMap::new();
+    let mut readings = HashMap::with_capacity(ids.len());
+    let mut arg = String::new();
     for group in ids.chunks(4096) {
+        arg.clear();
+        for (i, pid) in group.iter().enumerate() {
+            if i > 0 {
+                arg.push(',');
+            }
+            let _ = write!(arg, "{pid}");
+        }
         let Ok(data) = Command::new("/bin/ps")
             .env("LC_ALL", "C")
-            .args(["-p", &group.join(","), "-o", "pid=,rss=,time="])
+            .args(["-p", &arg, "-o", "pid=,rss=,time="])
             .output()
         else {
             continue;
@@ -134,31 +154,49 @@ fn rates(
 
 impl Processes {
     pub fn sample(&mut self, cores: u32) -> (Vec<ProcessSample>, bool) {
-        let mut rows = vec![Raw::default(); (self.last.len() + 128).max(1024)];
+        let kinfo_size = unsafe { mr_kinfo_proc_size() };
+        let initial = (self.last.len() + 128).max(1024);
+        self.rows.clear();
+        self.rows.resize(initial, Raw::default());
         loop {
-            // SAFETY: both sides use the same C layout; at most len entries are filled.
-            let n = unsafe { mr_processes(rows.as_mut_ptr(), rows.len()) };
-            if n < rows.len() {
-                rows.truncate(n);
+            let needed = self.rows.len().saturating_mul(kinfo_size);
+            if self.kinfo.len() < needed {
+                self.kinfo.resize(needed, 0);
+            }
+            // SAFETY: both sides use the same C layout; at most rows.len() entries are filled,
+            // and kinfo provides at least rows.len() * sizeof(struct kinfo_proc) scratch bytes.
+            let n = unsafe {
+                mr_processes(
+                    self.rows.as_mut_ptr(),
+                    self.rows.len(),
+                    self.kinfo.as_mut_ptr().cast(),
+                    self.kinfo.len(),
+                )
+            };
+            if n < self.rows.len() {
+                self.rows.truncate(n);
                 break;
             }
-            if rows.len() >= 131072 {
+            if self.rows.len() >= 131072 {
+                self.rows.clear();
                 return (Vec::new(), false);
             }
-            rows.resize(rows.len() * 2, Raw::default());
+            let grown = self.rows.len() * 2;
+            self.rows.resize(grown, Raw::default());
         }
         let now = Instant::now();
         let due = self.ps_next.is_none_or(|at| now >= at);
         let system = if due {
             self.ps_next = Some(now + Duration::from_secs(if self.primed { 3 } else { 1 }));
-            protected(&rows)
+            protected(&self.rows)
         } else {
             HashMap::new()
         };
-        let mut next = HashMap::with_capacity(rows.len());
-        let mut procs = Vec::with_capacity(rows.len());
-        let mut tools = HashMap::new();
-        for mut raw in rows {
+        self.next.clear();
+        self.tools.clear();
+        let mut procs = Vec::with_capacity(self.rows.len());
+        for &raw_entry in &self.rows {
+            let mut raw = raw_entry;
             let pid = raw.pid;
             let prev = self.last.get(&pid).filter(|v| {
                 v.raw.start == raw.start && v.raw.name == raw.name && v.raw.task == raw.task
@@ -204,7 +242,7 @@ impl Processes {
             };
             let [read_bps, write_bps] = disk.unwrap_or_default();
             if let Some(bundle) = &application.tool_of {
-                tools.insert(pid, bundle.clone());
+                self.tools.insert(pid, bundle.clone());
             }
             procs.push(ProcessSample {
                 pid,
@@ -223,7 +261,7 @@ impl Processes {
                 disk_specific: disk.is_some(),
                 network_bps: None,
             });
-            next.insert(
+            self.next.insert(
                 pid,
                 Last {
                     raw,
@@ -234,10 +272,21 @@ impl Processes {
                 },
             );
         }
-        application::assign_commands(&mut procs, &tools);
+        application::assign_commands(&mut procs, &self.tools);
         let ready = self.primed && !procs.is_empty();
         self.primed = !procs.is_empty();
-        self.last = next;
+        std::mem::swap(&mut self.last, &mut self.next);
+        self.next.clear();
+        // Release excess scratch capacity after transient PID bursts.
+        let keep_rows = (self.last.len() + 256).max(1024);
+        if self.rows.capacity() > keep_rows * 4 {
+            self.rows.shrink_to(keep_rows);
+        }
+        let keep_kinfo = keep_rows.saturating_mul(kinfo_size);
+        if self.kinfo.capacity() > keep_kinfo * 4 {
+            self.kinfo.truncate(keep_kinfo);
+            self.kinfo.shrink_to(keep_kinfo);
+        }
         (procs, ready)
     }
 }

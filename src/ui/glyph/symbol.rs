@@ -1,7 +1,7 @@
 //! Single-ink symbols for the smooth themes. A 20-unit grid centered on the
 //! origin keeps opposing controls symmetric, including at fractional scales.
 use super::Glyph;
-use eframe::egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, vec2};
+use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, vec2};
 
 pub(super) fn paint(glyph: Glyph, p: &Painter, center: Pos2, size: f32, ink: Color32) {
     let unit = size / 20.;

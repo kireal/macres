@@ -11,6 +11,7 @@ mod icons;
 mod insights;
 mod patterns;
 mod process;
+mod render;
 mod socket;
 mod swarm;
 mod telemetry;
@@ -18,7 +19,6 @@ mod viewer;
 
 mod ui;
 
-use eframe::egui;
 use std::{io, path::PathBuf, time::Duration};
 
 const APP_ICON: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/icon.png"));
@@ -96,8 +96,8 @@ impl Launch {
     }
 }
 
-fn main() -> eframe::Result {
-    // Headless commands never initialize AppKit, Metal, SSH or samplers.
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Headless commands never initialize AppKit, SSH or samplers.
     if let Some(code) = control::command().or_else(archive::cli::command) {
         std::process::exit(code);
     }
@@ -117,48 +117,27 @@ fn main() -> eframe::Result {
     if positioned {
         launch.size = [frame[2], frame[3]];
     }
-    let mut options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("MacRes")
-            .with_icon(ui::window_icon())
-            .with_inner_size(launch.size)
-            .with_min_inner_size([740.0, 480.0])
-            .with_clamp_size_to_monitor_size(!capture)
-            .with_fullsize_content_view(true)
-            .with_title_shown(false)
-            .with_titlebar_shown(false)
-            .with_resizable(true)
-            .with_active(!capture)
-            .with_mouse_passthrough(capture)
-            .with_window_level(if capture {
-                egui::WindowLevel::AlwaysOnBottom
-            } else {
-                egui::WindowLevel::Normal
-            }),
-        renderer: eframe::Renderer::Wgpu,
-        centered: !positioned,
-        persist_window: false,
-        ..Default::default()
-    };
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("MacRes")
+        .with_icon(ui::window_icon())
+        .with_inner_size(launch.size)
+        .with_min_inner_size([740.0, 480.0])
+        .with_clamp_size_to_monitor_size(!capture)
+        .with_fullsize_content_view(true)
+        .with_title_shown(false)
+        .with_titlebar_shown(false)
+        .with_resizable(true)
+        .with_active(!capture)
+        .with_mouse_passthrough(capture)
+        .with_window_level(if capture {
+            egui::WindowLevel::AlwaysOnBottom
+        } else {
+            egui::WindowLevel::Normal
+        });
     if positioned {
-        options.viewport = options.viewport.with_position([frame[0], frame[1]]);
+        viewport = viewport.with_position([frame[0], frame[1]]);
     }
-    let result = eframe::run_native(
-        "MacRes",
-        options,
-        Box::new(move |cc| {
-            let state = cc
-                .wgpu_render_state
-                .as_ref()
-                .ok_or("GPU initialization failed")?;
-            let info = state.adapter.get_info();
-            if info.backend != wgpu::Backend::Metal {
-                return Err("MacRes requires Metal".into());
-            }
-            eprintln!("MacRes • Metal • {}", info.name);
-            Ok(Box::new(ui::App::new(&cc.egui_ctx, launch)?))
-        }),
-    );
+    let result = render::run(viewport, !positioned, move |ctx| ui::App::new(ctx, launch));
     if !capture
         && let Err(err) = &result
         && let Ok(text) = std::ffi::CString::new(err.to_string())

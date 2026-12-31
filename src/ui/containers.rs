@@ -2,7 +2,7 @@
 //! snapshot, filter or sort change. Only visible rows are laid out and drawn.
 use super::{format as fmt, glyph::Glyph, style::*};
 use crate::containers::{Container, Engine};
-use eframe::egui::*;
+use egui::*;
 use std::cmp::Ordering;
 
 pub(super) fn search_id() -> Id {

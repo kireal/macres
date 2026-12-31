@@ -1,7 +1,7 @@
 //! All guides share the original 160 × 56 desk coordinates.
 use super::{Duration, Persona, Report, Skin, click, hline, palette, rgb};
 use crate::ui::theme::pack::{Artwork, preset};
-use eframe::egui::*;
+use egui::*;
 
 const CREAM: u32 = 0xfff0ba;
 const GOLD: u32 = 0xffdc7f;
@@ -10,7 +10,7 @@ const MINT: u32 = 0x71ffda;
 const ICE: u32 = 0xd1deff;
 
 pub(super) struct Scene {
-    portraits: [std::cell::OnceCell<TextureHandle>; Skin::ALL.len()],
+    portrait: std::cell::RefCell<Option<(Skin, TextureHandle)>>,
     next_blink: f64,
     blinking: bool,
     entered: Option<f64>,
@@ -43,7 +43,7 @@ impl super::Byte {
 impl Scene {
     pub(super) fn new(ctx: &Context) -> Self {
         Self {
-            portraits: Default::default(),
+            portrait: std::cell::RefCell::new(None),
             next_blink: ctx.input(|i| i.time) + 28.,
             blinking: false,
             entered: None,
@@ -52,21 +52,22 @@ impl Scene {
     }
 
     fn texture(&self, ctx: &Context, skin: Skin) -> TextureId {
-        self.portraits[skin as usize]
-            .get_or_init(|| {
-                let sampling = if matches!(skin, Skin::Night | Skin::Winamp) {
-                    TextureOptions::NEAREST
-                } else {
-                    TextureOptions::LINEAR
-                };
-                preset(skin)
-                    .design
-                    .portrait
-                    .as_ref()
-                    .expect("preset portrait")
-                    .upload(ctx, skin.guide().name(), sampling)
-            })
-            .id()
+        let mut slot = self.portrait.borrow_mut();
+        if !matches!(slot.as_ref(), Some((cached, _)) if *cached == skin) {
+            let sampling = if matches!(skin, Skin::Night | Skin::Winamp) {
+                TextureOptions::NEAREST
+            } else {
+                TextureOptions::LINEAR
+            };
+            let handle = preset(skin)
+                .design
+                .portrait
+                .as_ref()
+                .expect("preset portrait")
+                .upload(ctx, skin.guide().name(), sampling);
+            *slot = Some((skin, handle));
+        }
+        slot.as_ref().unwrap().1.id()
     }
 
     fn portrait(
@@ -341,7 +342,8 @@ impl Pixels {
 
     fn pixel(pose: usize, x: i32, y: i32) -> u32 {
         let i = (pose * 160 * 56 + (y * 160 + x) as usize) * 4;
-        let pixels = preset(Skin::Night)
+        let night = preset(Skin::Night);
+        let pixels = night
             .design
             .portrait
             .as_ref()

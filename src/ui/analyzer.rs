@@ -1,7 +1,7 @@
 //! Classic player-style meters. Columns are elapsed time, newest at right.
 use super::style::{blend, field, mono, palette, rgb};
 use crate::history::{MAX_INTERVAL, Series};
-use eframe::egui::{Align2, Color32, Mesh, Painter, Pos2, Rect, emath::GuiRounding, pos2, vec2};
+use egui::{Align2, Color32, Mesh, Painter, Pos2, Rect, emath::GuiRounding, pos2, vec2};
 
 /// A small seven-segment display for the three primary percentages. Snap
 /// the segments together at fractional zoom and keep the unit as real text.

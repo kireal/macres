@@ -7,7 +7,7 @@ use crate::ui::{
         key, labels, render,
     },
 };
-use eframe::egui::Event as Input;
+use egui::Event as Input;
 
 fn sample(hosts: usize, minutes: usize, step: usize) -> Report {
     let u = Usage {

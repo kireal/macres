@@ -1092,7 +1092,7 @@ impl Sampler {
 
     let mut rs = with_power_totals(rs, sys);
 
-    let battery = battery();
+    let battery = self.battery.then(battery).flatten();
     rs.battery_percent = battery.map(|x| x.percent);
     rs.battery_charging = battery.map(|x| x.charging);
     rs.battery_plugged = battery.map(|x| x.plugged);

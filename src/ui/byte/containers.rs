@@ -282,7 +282,7 @@ mod tests {
     };
     use super::*;
     use crate::insights::Report;
-    use eframe::egui::Context;
+    use egui::Context;
 
     fn engines() -> [Engine; 2] {
         [
@@ -454,7 +454,7 @@ mod tests {
 
     #[test]
     fn paused_answers_fit_the_narrow_panel_and_use_the_held_snapshot() {
-        use eframe::egui::{Pos2, RawInput, Rect, Shape, vec2};
+        use egui::{Pos2, RawInput, Rect, Shape, vec2};
         let ctx = Context::default();
         crate::ui::Skin::Night.install(&ctx);
         let mut byte = Byte::new(&ctx, true, 900);

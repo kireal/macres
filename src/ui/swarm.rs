@@ -20,7 +20,7 @@ use crate::{
     },
     telemetry::{Sample, host::HostSample},
 };
-use eframe::egui::*;
+use egui::*;
 use std::time::{Duration, Instant};
 
 const STALE: Duration = Duration::from_secs(7);

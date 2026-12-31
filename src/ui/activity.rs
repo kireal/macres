@@ -4,7 +4,7 @@ use crate::process::{
     activity::{self, Activity},
     tree::Work,
 };
-use eframe::egui::*;
+use egui::*;
 
 fn tint(pal: &Palette, kind: Activity) -> Color32 {
     match kind {

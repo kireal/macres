@@ -468,7 +468,7 @@ fn local_theme_art_is_bounded_authenticated_and_only_sent_when_new() {
     assert_eq!(appearance["colors"]["accent"], "#53f9c2");
     for (key, size) in [("header", [400, 52]), ("portrait", [160, 56])] {
         let png: Vec<u8> = serde_json::from_value(appearance[key].clone()).unwrap();
-        let icon = eframe::icon_data::from_png_bytes(&png).unwrap();
+        let icon = crate::render::icon_from_png(&png).unwrap();
         assert_eq!([icon.width, icon.height], size);
     }
     let cached = req.replace("Host:", &format!("X-MacRes-Theme: {revision}\r\nHost:"));

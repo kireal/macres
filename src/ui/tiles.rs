@@ -6,7 +6,7 @@ mod toolbar;
 
 use super::{App, Dashboard, Dialog, Instrument, glyph::Glyph, style::*};
 pub(super) use editor::{Editor, Finish};
-use eframe::egui::*;
+use egui::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Size {

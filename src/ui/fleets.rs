@@ -6,7 +6,7 @@ mod tests;
 
 use super::{format as fmt, glyph::Glyph, reader::Reader, style::*, tree};
 use crate::swarm::fleets::{self, Fleets, Snapshot, State, Summary};
-use eframe::egui::*;
+use egui::*;
 use std::time::Duration;
 
 #[derive(Default)]

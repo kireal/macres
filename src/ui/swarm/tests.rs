@@ -723,7 +723,6 @@ fn editing_while_paused_drops_coverage_for_the_old_host_slots() {
 fn combined_ranking_sees_local_processes_before_the_table_takes_ownership() {
     use crate::swarm::TopProcess;
     use crate::telemetry::Update;
-    use eframe::App as _;
     for private in [false, true] {
         let (ctx, mut app) = fixture();
         app.private = private;
@@ -758,7 +757,7 @@ fn combined_ranking_sees_local_processes_before_the_table_takes_ownership() {
                 },
             );
         }
-        app.logic(&ctx, &mut eframe::Frame::_new_kittest());
+        app.logic(&ctx);
         // The table still owns the complete sample after the ranking is taken.
         assert!(app.sample.host.processes.is_empty());
         let frame = render(&ctx, &mut app, vec2(1760., 930.), vec![]);

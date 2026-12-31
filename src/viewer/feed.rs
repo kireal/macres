@@ -235,21 +235,23 @@ impl Feed {
     }
 
     pub fn encode(&self, jobs: Receiver<Job>) {
+        let mut scaled = Vec::new();
         let mut job = jobs.recv().ok();
         while let Some((serial, image)) = job {
             if self.in_flight(serial) {
                 self.finish(
                     serial,
-                    frame::encode(&image).map(|bytes| Body::new(bytes, None)),
+                    frame::encode_into(&image, &mut scaled).map(|bytes| Body::new(bytes, None)),
                 );
             }
             drop(image);
-            // Let the last PNG go after a quiet interval. From then on,
-            // both workers sleep indefinitely until a new request or stop.
+            // Let the last PNG and scratch buffer go after a quiet interval. From
+            // then on, both workers sleep indefinitely until a new request or stop.
             job = match jobs.recv_timeout(Duration::from_secs(6)) {
                 Ok(next) => Some(next),
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     self.state.lock().unwrap().body = None;
+                    scaled = Vec::new();
                     jobs.recv().ok()
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => None,

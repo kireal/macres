@@ -126,7 +126,9 @@ bool mr_updates_start(void (*wake)(void)) {
 uint8_t mr_update_state(void) { return state; }
 
 bool mr_update_quiet(void) {
-    return NSApp.hidden && !NSApp.active && NSApp.modalWindow == nil &&
-           NSEvent.pressedMouseButtons == 0 &&
-           runningCopies(NSBundle.mainBundle) == 1;
+    @autoreleasepool {
+        return NSApp.hidden && !NSApp.active && NSApp.modalWindow == nil &&
+               NSEvent.pressedMouseButtons == 0 &&
+               runningCopies(NSBundle.mainBundle) == 1;
+    }
 }

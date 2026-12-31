@@ -7,11 +7,11 @@ mod presets;
 mod tests;
 use super::{Design, GraphStyle, Guide, Palette, Skin};
 pub(in crate::ui) use art::Artwork;
-use eframe::egui::Color32;
+use egui::Color32;
 #[cfg(test)]
 pub(in crate::ui) use files::root;
 pub(crate) use files::{Source, installed};
-pub(crate) use presets::preset;
+pub(crate) use presets::{metadata, preset, preset_file};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
 

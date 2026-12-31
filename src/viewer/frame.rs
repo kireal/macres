@@ -1,12 +1,17 @@
 //! Only called from the encoder thread, never inside an egui callback.
-use eframe::egui::ColorImage;
+use egui::ColorImage;
 
 // A 6K display fits. Reject unreasonable sizes before asking Metal for pixels.
 pub(super) fn fits([w, h]: [usize; 2]) -> bool {
     (1..=8192).contains(&w) && (1..=8192).contains(&h) && w * h <= 24 * 1024 * 1024
 }
 
+#[cfg(test)]
 pub(super) fn encode(image: &ColorImage) -> Option<Vec<u8>> {
+    encode_into(image, &mut Vec::new())
+}
+
+pub(super) fn encode_into(image: &ColorImage, scaled: &mut Vec<u8>) -> Option<Vec<u8>> {
     let [width, height] = image.resolution();
     if !fits([width, height]) {
         return None;
@@ -23,11 +28,10 @@ pub(super) fn encode(image: &ColorImage) -> Option<Vec<u8>> {
         step += 1;
     };
     let bytes = image.as_raw();
-    let mut scaled;
     let source = if step == 1 {
         bytes
     } else {
-        scaled = vec![0; w * h * 4];
+        scaled.resize(w * h * 4, 0);
         let stride = width * 4;
         let offset = (step - 2) / 2;
         for (y, out) in scaled.chunks_exact_mut(w * 4).enumerate() {
@@ -44,7 +48,7 @@ pub(super) fn encode(image: &ColorImage) -> Option<Vec<u8>> {
                 }
             }
         }
-        &scaled
+        scaled.as_slice()
     };
     let mut output = Vec::new();
     let mut encoder = png::Encoder::new(&mut output, w as u32, h as u32);

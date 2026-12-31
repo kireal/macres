@@ -1,7 +1,7 @@
 //! Opt-in machine detail. A slow engine must never stall the host sampler.
 //! One SSH child handles an open detail, one bounded response at a time.
 use super::{config::Host, ssh};
-use eframe::egui::Context;
+use egui::Context;
 use std::{
     io::{Read, Write},
     os::unix::net::UnixStream,

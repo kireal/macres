@@ -2,21 +2,21 @@
 // including chunked transfer encoding. No CLI, inherited proxy or redirects.
 #include <curl/curl.h>
 #include <pthread.h>
+#include <stddef.h>
 #include <stdint.h>
-#include <string.h>
+
+typedef size_t (*MRWriteFn)(const unsigned char *data, size_t len, void *ctx);
 
 typedef struct {
-    unsigned char *bytes;
-    size_t used, capacity;
+    MRWriteFn write;
+    void *ctx;
 } MRBody;
 
 static size_t receive(char *data, size_t size, size_t count, void *context) {
     MRBody *body = context;
-    if (!size || count > (body->capacity - body->used) / size) return 0;
+    if (!size || count > SIZE_MAX / size) return 0;
     size_t n = size * count;
-    memcpy(body->bytes + body->used, data, n);
-    body->used += n;
-    return n;
+    return body->write((const unsigned char *)data, n, body->ctx);
 }
 
 static pthread_once_t once = PTHREAD_ONCE_INIT;
@@ -25,28 +25,40 @@ static void prepare(void) {
     initialized = curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK;
 }
 
-// Only compiled-in endpoints and validated 64-digit hex IDs reach this bridge.
-// All buffers are borrowed exclusively and synchronously for this call.
-size_t mr_docker_get(const char *socket, const char *url, long timeout_ms,
-                     unsigned char *out, size_t capacity, long *status) {
-    if (pthread_once(&once, prepare) || !initialized || timeout_ms <= 0) return 0;
+void *mr_docker_open(const char *socket) {
+    if (pthread_once(&once, prepare) || !initialized || !socket) return NULL;
     CURL *curl = curl_easy_init();
-    if (!curl) return 0;
-    MRBody body = {out, 0, capacity};
-    size_t result = 0;
-    if (curl_easy_setopt(curl, CURLOPT_UNIX_SOCKET_PATH, socket) == CURLE_OK &&
-        curl_easy_setopt(curl, CURLOPT_PROXY, "") == CURLE_OK &&
-        curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L) == CURLE_OK &&
-        curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L) == CURLE_OK &&
-        curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, timeout_ms) == CURLE_OK &&
-        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, receive) == CURLE_OK &&
+    if (!curl) return NULL;
+    if (curl_easy_setopt(curl, CURLOPT_UNIX_SOCKET_PATH, socket) != CURLE_OK ||
+        curl_easy_setopt(curl, CURLOPT_PROXY, "") != CURLE_OK ||
+        curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L) != CURLE_OK ||
+        curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L) != CURLE_OK ||
+        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, receive) != CURLE_OK) {
+        curl_easy_cleanup(curl);
+        return NULL;
+    }
+    return curl;
+}
+
+void mr_docker_close(void *handle) {
+    if (handle) curl_easy_cleanup((CURL *)handle);
+}
+
+// Only compiled-in endpoints and validated 64-digit hex IDs reach this bridge.
+// The CURL handle and callback context are borrowed exclusively for this call.
+int mr_docker_get(void *handle, const char *url, long timeout_ms,
+                  MRWriteFn write, void *ctx, long *status) {
+    if (!handle || !url || !write || !status || timeout_ms <= 0) return 0;
+    *status = 0;
+    CURL *curl = (CURL *)handle;
+    MRBody body = {write, ctx};
+    if (curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, timeout_ms) == CURLE_OK &&
         curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body) == CURLE_OK &&
         curl_easy_setopt(curl, CURLOPT_URL, url) == CURLE_OK &&
         curl_easy_perform(curl) == CURLE_OK &&
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, status) == CURLE_OK &&
         *status == 200) {
-        result = body.used;
+        return 1;
     }
-    curl_easy_cleanup(curl);
-    return result;
+    return 0;
 }

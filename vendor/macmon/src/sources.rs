@@ -1681,6 +1681,7 @@ sensor_api! {
 /// IOHID temperature sensor reader.
 pub struct IOHIDSensors {
   sensors: CFDictionaryRef,
+  system: std::cell::Cell<IOHIDEventSystemClientRef>,
 }
 
 impl IOHIDSensors {
@@ -1705,21 +1706,28 @@ impl IOHIDSensors {
       for num in nums { CFRelease(num as _); }
     }
     if sensors.is_null() { return Err("Failed to allocate HID filter".into()); }
-    Ok(Self { sensors })
+    Ok(Self { sensors, system: std::cell::Cell::new(null()) })
   }
 
   /// Read temperature sensor values as `(sensor_name, celsius)`.
   pub fn get_metrics(&self) -> Vec<(String, f32)> {
     unsafe {
-      let system = match IOHIDEventSystemClientCreate(kCFAllocatorDefault) {
-        x if x.is_null() => return vec![],
-        x => x,
-      };
-
-      IOHIDEventSystemClientSetMatching(system, self.sensors);
+      let mut system = self.system.get();
+      if system.is_null() {
+        system = IOHIDEventSystemClientCreate(kCFAllocatorDefault);
+        if system.is_null() {
+          return vec![];
+        }
+        IOHIDEventSystemClientSetMatching(system, self.sensors);
+        self.system.set(system);
+      }
 
       let services = match IOHIDEventSystemClientCopyServices(system) {
-        x if x.is_null() => { CFRelease(system as _); return vec![]; },
+        x if x.is_null() => {
+          self.system.set(null());
+          CFRelease(system as _);
+          return vec![];
+        }
         x => x,
       };
 
@@ -1749,7 +1757,6 @@ impl IOHIDSensors {
       }
 
       CFRelease(services as _);
-      CFRelease(system as _);
 
       items.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
       items
@@ -1759,7 +1766,13 @@ impl IOHIDSensors {
 
 impl Drop for IOHIDSensors {
   fn drop(&mut self) {
-    unsafe { CFRelease(self.sensors as _) };
+    unsafe {
+      let system = self.system.get();
+      if !system.is_null() {
+        CFRelease(system as _);
+      }
+      CFRelease(self.sensors as _);
+    }
   }
 }
 

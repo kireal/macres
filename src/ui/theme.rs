@@ -4,7 +4,7 @@
 pub(crate) mod pack;
 mod viewer;
 use super::{byte::Guide, style::rgb};
-use eframe::egui::{Color32, Context, Id};
+use egui::{Color32, Context, Id};
 pub(crate) use pack::Key;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -56,15 +56,15 @@ impl Skin {
     }
 
     pub fn name(self) -> &'static str {
-        &pack::preset(self).design.name
+        &pack::metadata(self).name
     }
 
     pub fn guide(self) -> &'static Guide {
-        &pack::preset(self).design.guide
+        &pack::metadata(self).guide
     }
 
     pub fn palette(self) -> &'static Palette {
-        &pack::preset(self).design.colors
+        &pack::metadata(self).colors
     }
 
     pub(super) const fn light(self) -> bool {
@@ -72,7 +72,7 @@ impl Skin {
     }
 
     pub(super) fn graph_style(self) -> GraphStyle {
-        pack::preset(self).design.graphs
+        pack::metadata(self).graphs
     }
 
     pub fn design(self) -> Arc<Design> {
@@ -109,13 +109,14 @@ impl std::ops::Deref for Design {
 
 impl Design {
     pub(crate) fn builtin(skin: Skin) -> Self {
+        let meta = pack::metadata(skin);
         Self {
             key: skin.into(),
-            name: skin.name().into(),
-            graphs: skin.graph_style(),
-            guide: pack::preset(skin).design.guide.clone(),
-            colors: skin.palette().clone(),
-            revision: pack::preset(skin).design.revision,
+            name: meta.name.clone(),
+            graphs: meta.graphs,
+            guide: meta.guide.clone(),
+            colors: meta.colors.clone(),
+            revision: meta.revision,
             portrait: None,
             banner: None,
             mark: None,

@@ -4,7 +4,7 @@ mod docker;
 mod tests;
 
 use crate::telemetry::Clock;
-use eframe::egui;
+use egui;
 use std::{
     collections::{HashMap, HashSet},
     sync::{

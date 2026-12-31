@@ -161,8 +161,10 @@ impl Source {
         // A fork that keeps the original drawings also keeps their exact
         // sampling, framing and reactions. Replacing a PNG drops the overlay.
         if let Key::Local(_) = design.key {
-            let base = &super::preset(design.id).design;
-            let voice = &super::preset(design.guide.skin).design;
+            let base_source = super::preset(design.id);
+            let voice_source = super::preset(design.guide.skin);
+            let base = &base_source.design;
+            let voice = &voice_source.design;
             for (slot, original) in [
                 (&mut design.portrait, &voice.portrait),
                 (&mut design.banner, &base.banner),

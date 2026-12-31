@@ -9,8 +9,10 @@ license = "MIT"
 publish = false
 
 [dependencies]
-eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "wgpu_no_default_features", "clipboard"] }
-wgpu = { version = "30", default-features = false, features = ["std", "metal", "wgsl"] }
+egui = { version = "0.38.1", default-features = false, features = ["bytemuck"] }
+egui-winit = { version = "0.38.1", default-features = false, features = ["clipboard"] }
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06"] }
+raw-window-handle = "0.6.2"
 png = "0.18"
 flate2 = "1"
 macmon = { path = "vendor/macmon" }

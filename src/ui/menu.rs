@@ -1,7 +1,7 @@
 //! Native menu events must wake the view while paused. Cocoa dispatch and
 //! egui frames run on the main thread; no raw pointer to App crosses the ABI.
 use super::{App, Dialog, Instrument, Pane, byte, containers, swarm, table};
-use eframe::egui::Context;
+use egui::Context;
 use std::cell::RefCell;
 
 #[derive(Default)]
@@ -133,12 +133,12 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eframe::egui::vec2;
+    use egui::vec2;
 
     #[test]
     fn layout_menu_resumes_an_existing_draft_from_the_full_list() {
         use super::super::tests::{fixture, key, render};
-        use eframe::egui::Key;
+        use egui::Key;
         let (ctx, mut app) = fixture();
         let size = vec2(1100., 700.);
         app.schedule.paused = true;

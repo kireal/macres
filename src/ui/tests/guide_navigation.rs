@@ -289,12 +289,15 @@ fn settings_repaints_the_open_guide_and_the_agent_board_uses_its_texture() {
     render(&ctx, &mut app, size, events);
     assert_eq!(app.dialog, Some(Dialog::Agents));
     // A live theme command can arrive while a sheet is still open.
+    // Inactive preset textures are evicted on switch, so each re-selected skin
+    // gets a fresh TextureId shared between the dock and the Agents avatar.
+    let mut active_ids = std::collections::HashMap::new();
     for skin in Skin::ALL {
         app.theme = skin.design();
         skin.install(&ctx);
         let frame = render(&ctx, &mut app, size, vec![]);
         let id = check_guide(&ctx, &frame, skin);
-        assert_eq!(portraits[&id], skin);
+        assert!(active_ids.insert(id, skin).is_none());
         assert!(labels(&frame).any(|(s, _)| s == "NO RECENT JOBS"));
         assert_eq!(check_avatar(&ctx, &frame, skin, 48.).0, id);
     }

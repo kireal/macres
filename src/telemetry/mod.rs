@@ -23,7 +23,7 @@ use std::{
 };
 
 use crate::{history::History, insights::Journal, patterns};
-use eframe::egui;
+use egui;
 use gpu::Gpu;
 use host::HostSample;
 use power::PowerSample;
@@ -214,6 +214,26 @@ pub struct Monitor {
     worker: Option<thread::JoinHandle<()>>,
 }
 
+fn autoreleasepool<F: FnOnce() -> R, R>(f: F) -> R {
+    unsafe extern "C" {
+        fn mr_autoreleasepool(
+            callback: extern "C" fn(*mut std::ffi::c_void),
+            ctx: *mut std::ffi::c_void,
+        );
+    }
+    extern "C" fn invoke<F: FnOnce() -> R, R>(ctx: *mut std::ffi::c_void) {
+        // SAFETY: ctx points to our stack tuple for the duration of mr_autoreleasepool.
+        let state = unsafe { &mut *ctx.cast::<(Option<F>, Option<R>)>() };
+        if let Some(f) = state.0.take() {
+            state.1 = Some(f());
+        }
+    }
+    let mut state = (Some(f), None);
+    // SAFETY: mr_autoreleasepool invokes our callback synchronously inside @autoreleasepool.
+    unsafe { mr_autoreleasepool(invoke::<F, R>, (&raw mut state).cast()) };
+    state.1.expect("autoreleasepool callback ran")
+}
+
 fn next_sample(start: Instant, end: Instant, ready: bool, schedule: Schedule) -> Instant {
     let cadence = if ready { schedule.millis } else { 500 };
     (start + Duration::from_millis(cadence)).max(end + Duration::from_millis(250))
@@ -284,7 +304,7 @@ impl Monitor {
             }
             let mut ready = primed;
             if !schedule.paused {
-                let data = sampler.sample(schedule.gpu_sensors);
+                let data = autoreleasepool(|| sampler.sample(schedule.gpu_sensors));
                 let end = Clock::now();
                 // A laptop can close its lid during a collection, too.
                 let interrupted = end.interrupted_since(tick);

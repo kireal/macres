@@ -8,7 +8,7 @@ use crate::{
     history::{History, Metric, percent},
     telemetry::{Rail, Sample},
 };
-use eframe::egui::*;
+use egui::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Instrument {
@@ -700,7 +700,7 @@ impl Dashboard<'_> {
                 end - unit_w,
                 val_y,
                 value,
-                FontId::new(font.size * scale, font.family),
+                FontId::new(((font.size * scale) * 2.0).round() * 0.5, font.family),
                 color,
             );
             if wide {

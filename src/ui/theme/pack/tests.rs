@@ -94,7 +94,7 @@ fn contrast_warnings_include_selected_rows_and_control_backgrounds() {
 #[test]
 fn winamp_toolbar_icons_stay_legible_when_the_inset_matches_the_steel() {
     use crate::ui::{glyph::Glyph, style::button};
-    use eframe::egui::{Context, RawInput, Rect, Shape, pos2, vec2};
+    use egui::{Context, RawInput, Rect, Shape, pos2, vec2};
     let mut data = sample();
     data["base"] = json!("winamp");
     data["colors"] = json!({"inset": "#b5b8c9"});
@@ -211,19 +211,21 @@ fn reject_misspelled_fields_unsafe_art_and_mismatched_resources_before_inheritan
 
 #[test]
 fn picker_thumbnail_keeps_one_pose_and_bounds_large_portraits() {
-    let poses = preset(Skin::MacOS).design.portrait.as_ref().unwrap();
+    let macos = preset(Skin::MacOS);
+    let poses = macos.design.portrait.as_ref().unwrap();
     let tile = poses.thumbnail();
     assert_eq!(tile.frames, 1);
     assert_eq!(tile.resolution(), [480, 168]);
     assert_eq!(tile.pixels(), &poses.pixels()[..480 * 168 * 4]);
-    let wide = preset(Skin::MacOS).design.banner.as_ref().unwrap();
+    let wide = macos.design.banner.as_ref().unwrap();
     assert_eq!(wide.thumbnail().resolution(), [512, 43]);
     assert_eq!(poses.resolution(), [480, 840]);
 }
 
 #[test]
 fn artwork_validates_frames_crops_without_stretch_and_invalidates_on_image_only_edits() {
-    let png = preset(Skin::Night).file("byte.png").unwrap();
+    let night = preset(Skin::Night);
+    let png = night.file("byte.png").unwrap();
     let poses = Artwork::decode(png, 5).unwrap();
     let uv = poses.uv(1., 4);
     assert!((uv.width() - 0.35).abs() < 0.001 && (uv.top() - 0.8).abs() < 0.001);
@@ -235,7 +237,8 @@ fn artwork_validates_frames_crops_without_stretch_and_invalidates_on_image_only_
         Source::resolve(data.to_string().into_bytes(), None, |_| Ok(bytes.to_vec())).unwrap()
     };
     let a = read(png);
-    let b = read(preset(Skin::Winamp).file("riff.png").unwrap());
+    let winamp = preset(Skin::Winamp);
+    let b = read(winamp.file("riff.png").unwrap());
     assert!(a.design.same(&read(png).design));
     assert!(!a.design.same(&b.design));
     assert_eq!(a.design.portrait.as_ref().unwrap().frames, 1);

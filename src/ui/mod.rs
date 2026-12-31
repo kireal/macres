@@ -39,7 +39,7 @@ use crate::{
     telemetry::{Monitor, Sample, Schedule},
 };
 use dashboard::{Dashboard, Instrument};
-use eframe::egui::{self, *};
+use egui::{self, *};
 use glyph::Glyph;
 use std::{
     path::PathBuf,
@@ -53,7 +53,7 @@ const WINDOWS: [u64; 6] = [30, 60, 300, 900, 1800, crate::history::MAX_SECONDS];
 const RANGE_WIDTH: f32 = WINDOWS.len() as f32 * 45.;
 
 pub fn window_icon() -> IconData {
-    eframe::icon_data::from_png_bytes(crate::APP_ICON).expect("embedded MacRes icon")
+    crate::render::icon_from_png(crate::APP_ICON).expect("embedded MacRes icon")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -143,7 +143,7 @@ pub struct App {
     container_feed: crate::containers::Monitor,
     byte: byte::Byte,
     dialog: Option<Dialog>,
-    logo: TextureHandle,
+    logo: Option<TextureHandle>,
     artwork: appearance::Artwork,
     capture: Option<Capture>,
 }
@@ -362,12 +362,7 @@ impl App {
             recorder,
             byte,
             dialog,
-            logo: theme::pack::preset(Skin::Night)
-                .design
-                .mark
-                .as_ref()
-                .expect("Night mark")
-                .upload(ctx, "Night Pixel", TextureOptions::NEAREST),
+            logo: None,
             artwork: appearance::Artwork::default(),
             capture: options.snapshot.map(|path| Capture {
                 deadline: Instant::now() + options.after,
@@ -929,10 +924,27 @@ impl App {
             brand_x = self.sidebar_button(ui, brand_x, y);
         }
         let size = if big { 52.0 } else { 44.0 };
+        let logo_id = if pal.id == Skin::Night && pal.mark.is_none() {
+            Some(
+                self.logo
+                    .get_or_insert_with(|| {
+                        theme::pack::preset(Skin::Night)
+                            .design
+                            .mark
+                            .as_ref()
+                            .expect("Night mark")
+                            .upload(ctx, "Night Pixel", TextureOptions::NEAREST)
+                    })
+                    .id(),
+            )
+        } else {
+            self.logo = None;
+            None
+        };
         let name = appearance::brand(
             p,
             rect(brand_x + 4., y - size / 2., size, size),
-            self.logo.id(),
+            logo_id,
             self.monitor.advising().then_some(&self.byte),
             &pal,
         );
@@ -1364,6 +1376,7 @@ impl App {
     // have to wait for an animation to finish.
     fn chart_motion(&self, ctx: &egui::Context) -> Motion {
         if !self.motion
+            || self.theme.graphs == theme::GraphStyle::Levels
             || self.schedule.paused
             || self.waiting_since.is_some()
             || ctx.input(|i| i.viewport().visible() == Some(false))
@@ -1460,8 +1473,12 @@ impl App {
     }
 }
 
-impl eframe::App for App {
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+impl App {
+    pub fn clear_color(&self) -> Color32 {
+        self.theme.base
+    }
+
+    pub fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
         // Pass-through snapshot windows can still receive pointer motion on
         // macOS. Keep the desktop cursor and keyboard out of the export.
         if self.capture.is_some() {
@@ -1469,14 +1486,14 @@ impl eframe::App for App {
         }
     }
 
-    fn on_exit(&mut self) {
+    pub fn on_exit(&mut self) {
         self.viewer.stop();
         self.control = None;
         self.swarm.stop();
         self.recorder.stop();
         self.save_display();
     }
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    pub fn logic(&mut self, ctx: &egui::Context) {
         // A viewer may still need readings while the desktop is covered.
         // An on-demand screenshot will draw fresh geometry if requested.
         let shown = ctx.input(|i| i.viewport().visible() != Some(false));
@@ -1584,7 +1601,7 @@ impl eframe::App for App {
         // windows may have no paint pass before the next sampling tick.
         self.mirror(ctx, true);
     }
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+    pub fn ui(&mut self, ui: &mut Ui) {
         let pal = palette(ui.ctx());
         let ctx = ui.ctx().clone();
         if self.monitor.advising() {
@@ -1761,9 +1778,6 @@ impl eframe::App for App {
             self.theme.install(&ctx);
             ctx.request_discard("Changed MacRes theme");
         }
-    }
-    fn clear_color(&self, _: &Visuals) -> [f32; 4] {
-        self.theme.base.to_normalized_gamma_f32()
     }
 }
 

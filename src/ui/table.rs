@@ -4,7 +4,7 @@ use crate::{
     process::{self, Column, Identity, Query, Row, Sort},
     telemetry::Sample,
 };
-use eframe::egui::*;
+use egui::*;
 
 pub fn search_id() -> Id {
     Id::unique("macres-search")

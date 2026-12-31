@@ -20,6 +20,21 @@ pub struct Gpu {
     pub clock_mhz: Option<u32>,
     /// Load per PID. A missing entry is a missing counter, never a zero.
     pub processes: HashMap<u32, f32>,
+    /// True when per-process GPU counters were sampled for this tick.
+    pub gpu_valid: bool,
+}
+
+impl Gpu {
+    #[allow(dead_code)]
+    pub fn process_load(&self, pid: u32, rates_valid: bool) -> Option<f32> {
+        if let Some(&load) = self.processes.get(&pid) {
+            Some(load)
+        } else if self.gpu_valid && rates_valid {
+            Some(0.0)
+        } else {
+            None
+        }
+    }
 }
 
 use super::host::ProcessSample;
@@ -51,13 +66,15 @@ extern "C" fn client(ctx: *mut c_void, id: u64, pid: i32, ns: u64) {
 #[derive(Default)]
 pub struct GraphicsSampler {
     clients: Clients,
+    scratch: Clients,
+    rates: HashMap<u32, f32>,
     last: Option<Instant>,
 }
 
-fn client_rates(old: &Clients, new: &Clients, seconds: f64) -> HashMap<u32, f32> {
-    let mut loads = HashMap::<u32, f32>::new();
+fn fill_client_rates(old: &Clients, new: &Clients, seconds: f64, loads: &mut HashMap<u32, f32>) {
+    loads.clear();
     if seconds <= 0. {
-        return loads;
+        return;
     }
     // IORegistry's entry ID tracks a single client even when apps open
     // several queues. Rebase each new client independently as macmon does.
@@ -70,6 +87,12 @@ fn client_rates(old: &Clients, new: &Clients, seconds: f64) -> HashMap<u32, f32>
             *rate = (*rate + (delta as f64 * 1e-7 / seconds) as f32).min(100.);
         }
     }
+}
+
+#[cfg(test)]
+fn client_rates(old: &Clients, new: &Clients, seconds: f64) -> HashMap<u32, f32> {
+    let mut loads = HashMap::new();
+    fill_client_rates(old, new, seconds, &mut loads);
     loads
 }
 
@@ -81,23 +104,25 @@ impl GraphicsSampler {
             tiler: -1,
             ..Default::default()
         };
-        let mut clients = Clients::new();
+        self.scratch.clear();
         // SAFETY: native code only borrows the two mutable outputs during this call.
-        let success = unsafe { mr_graphics(&mut stats, (&raw mut clients).cast(), client) };
+        let success = unsafe { mr_graphics(&mut stats, (&raw mut self.scratch).cast(), client) };
         let now = Instant::now();
         let sec = self
             .last
             .replace(now)
             .map_or(0., |t| (now - t).as_secs_f64());
         if success && !self.clients.is_empty() && sec > 0. {
-            let rates = client_rates(&self.clients, &clients, sec);
+            fill_client_rates(&self.clients, &self.scratch, sec, &mut self.rates);
+            gpu.gpu_valid = true;
             gpu.processes = procs
                 .iter()
                 .filter(|p| p.rates_valid)
-                .map(|p| (p.pid, rates.get(&p.pid).copied().unwrap_or_default()))
+                .map(|p| (p.pid, self.rates.get(&p.pid).copied().unwrap_or_default()))
                 .collect();
         }
-        self.clients = clients;
+        std::mem::swap(&mut self.clients, &mut self.scratch);
+        self.scratch.clear();
         let pct = |p: i32| (0..=100).contains(&p).then_some(p as f32);
         gpu.device_pct = pct(stats.util);
         gpu.usage_pct = gpu.device_pct.or(gpu.residency_pct);
