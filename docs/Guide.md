@@ -48,9 +48,9 @@ In the first MacRes window, open **Settings → Software updates** and choose ho
 | --- | --- |
 | **Manual** | Check only when you choose **Check for Updates…** or **Check Now…**. Choose this if you use [Homebrew](#homebrew) to upgrade. |
 | **Notify** (default) | Check on first launch and about once a day while running. Review the offer before downloading. |
-| **Automatic** | Download a verified update in the background. Install it when you quit or after MacRes stays hidden for 30 seconds with no work that needs to stay open. |
+| **Automatic** | Download a verified update in the background. Install it when the last copy quits or after MacRes stays hidden for 30 seconds with no work that needs to stay open. |
 
-An arrow on the Dock icon means an update is available or ready. Choose **Show Update…** to see the offer or **Restart to Update** to install a staged update now. Finish any edits first. **⌘W** hides MacRes and **⌘Q** quits it.
+An arrow on the Dock icon means an update is available or ready. Choose **Show Update…** to see the offer or **Restart to Update** to install a staged update now. Finish any edits and quit other instances of the same app first. **⌘W** hides MacRes and **⌘Q** quits it.
 
 Automatic restarts wait while another copy is running, sampling is paused, the browser viewer is enabled, Swarm is monitoring saved hosts, history is being cleared, or you have an open dialog, layout edit, unsent Advisor question or unsaved settings. MacRes reopens hidden after a quiet restart. Recorded history stays on disk. As with any quit, the live charts and Advisor conversation start over.
 

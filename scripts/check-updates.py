@@ -50,7 +50,7 @@ def check_feed(directory, info, key, url):
     assert subprocess.run(verify, capture_output=True).returncode != 0
 
 
-def exercise_install(root, app, server, identifier):
+def exercise_install(root, app, server, identifier, owner_first):
     # Never serve the home, the running app, or the key.
     threading.Thread(target=server.serve_forever, daemon=True).start()
     home = root / "home"
@@ -59,6 +59,18 @@ def exercise_install(root, app, server, identifier):
     binary = app / "Contents/MacOS/MacRes"
     process = subprocess.Popen([binary], env=env)
     second = None
+
+    def quit_copy(child):
+        run("swift", "-e", """
+import AppKit
+guard let app = NSRunningApplication(processIdentifier: Int32(CommandLine.arguments[1])!),
+      app.bundleIdentifier == CommandLine.arguments[2], app.terminate() else { exit(1) }
+""", str(child.pid), identifier)
+        assert child.wait(timeout=10) == 0
+
+    def build():
+        return plistlib.loads((app / "Contents/Info.plist").read_bytes())["CFBundleVersion"]
+
     try:
         time.sleep(4)
         assert process.poll() is None
@@ -76,19 +88,29 @@ for _ in 0..<80 {
 exit(2)
 """, identifier, str(process.pid), str(second.pid))
         # The second instance has its own state and cannot consent to a restart.
-        time.sleep(33)
+        time.sleep(3 if owner_first else 33)
         assert process.poll() is None and second.poll() is None
-        start = time.monotonic()
-        second.terminate()
-        second.wait(timeout=5)
-        assert process.wait(timeout=85) == 0
-        elapsed = time.monotonic() - start
-        assert elapsed >= 30, f"Restarted after only {elapsed:.1f}s alone"
-        for _ in range(150):
-            if (root / "restarted").exists():
-                break
-            time.sleep(.1)
-        assert (root / "restarted").read_text() == "ok"
+        if owner_first:
+            quit_copy(process)
+            time.sleep(3)
+            assert second.poll() is None and build() == "1"
+            quit_copy(second)
+            for _ in range(150):
+                if app.exists() and build() == "2":
+                    break
+                time.sleep(.1)
+            assert build() == "2" and not (root / "restarted").exists()
+        else:
+            start = time.monotonic()
+            quit_copy(second)
+            assert process.wait(timeout=85) == 0
+            elapsed = time.monotonic() - start
+            assert elapsed >= 30, f"Restarted after only {elapsed:.1f}s alone"
+            for _ in range(150):
+                if (root / "restarted").exists():
+                    break
+                time.sleep(.1)
+            assert (root / "restarted").read_text() == "ok"
         run("codesign", "--verify", "--strict", "--deep", app)
         profile = home / "Library/Application Support/MacRes"
         assert not (profile / "IPC/viewer").exists()
@@ -107,11 +129,11 @@ exit(2)
             subprocess.run(["defaults", "delete", domain], capture_output=True)
 
 
-def check(root, install):
+def check(root, install, owner_first):
     release = plistlib.loads(Path("native/Updates.plist").read_bytes())
     base = plistlib.loads(Path("native/Info.plist").read_bytes())
     assert release["SUFeedURL"] == appcast.RELEASES + "/latest/download/appcast.xml"
-    assert all(release[k] is True for k in ("SUEnableAutomaticChecks", "SURequireSignedFeed",
+    assert all(release[k] is True for k in ("SUEnableAutomaticChecks", "SURequireSignedFeed", "SURelaunchHostBundle",
                "SURequireFeedBundleIdentifier", "SUVerifyUpdateBeforeExtraction"))
     assert not any(release[k] for k in ("SUEnableSystemProfiling", "SUAutomaticallyUpdate",
                    "SUAllowsPackageUpdates", "SUSignedFeedFailureExpirationInterval"))
@@ -165,12 +187,15 @@ print(key.rawRepresentation.base64EncodedString(), key.publicKey.rawRepresentati
         check_feed(directory, newer, key, url + appcast.ARCHIVE)
         print("Verified update packaging, feed fields, version order and rejection of tampered files and wrong key.")
         if install:
-            exercise_install(root, app, server, info["CFBundleIdentifier"])
-            print("Verified staging, second-instance deferral, delayed restart, hidden relaunch and Manual selection.")
+            exercise_install(root, app, server, info["CFBundleIdentifier"], owner_first)
+            print("Verified installation after the last copy quit." if owner_first else
+                  "Verified staging, second-instance deferral, delayed restart, hidden relaunch and Manual selection.")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--install", action="store_true")
-    with tempfile.TemporaryDirectory(prefix="mr-update-", dir="/private/tmp") as tmp:
-        check(Path(tmp), parser.parse_args().install)
+    install = parser.parse_args().install
+    for owner_first in ([True, False] if install else [False]):
+        with tempfile.TemporaryDirectory(prefix="mr-update-", dir="/private/tmp") as tmp:
+            check(Path(tmp), install, owner_first)

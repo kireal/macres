@@ -45,7 +45,8 @@ if plutil -extract SUFeedURL raw "$app/Contents/Info.plist" >/dev/null 2>&1; the
   test -x "$helper/Frameworks/Sparkle.framework/Sparkle"
   test -s "$app/Contents/Resources/Sparkle-LICENSE"
   otool -L "$helper/MacOS/MacResUpdater" | grep '@rpath/Sparkle.framework/'
-  for key in SUFeedURL SUPublicEDKey SURequireSignedFeed SURequireFeedBundleIdentifier SUVerifyUpdateBeforeExtraction; do
+  for key in SUFeedURL SUPublicEDKey SURequireSignedFeed SURequireFeedBundleIdentifier \
+      SUVerifyUpdateBeforeExtraction SURelaunchHostBundle; do
     test "$(plutil -extract "$key" raw "$app/Contents/Info.plist")" = \
          "$(plutil -extract "$key" raw "$project_root/native/Updates.plist")"
   done

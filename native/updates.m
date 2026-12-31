@@ -85,7 +85,7 @@ uint8_t mr_update_state(void) { return state; }
 bool mr_update_quiet(void) {
     return NSApp.hidden && !NSApp.active && NSApp.modalWindow == nil &&
            NSEvent.pressedMouseButtons == 0 &&
-           [NSRunningApplication runningApplicationsWithBundleIdentifier:NSBundle.mainBundle.bundleIdentifier].count == 1;
+           runningCopies(NSBundle.mainBundle) == 1;
 }
 
 void mr_update_command(uint8_t command) {

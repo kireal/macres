@@ -33,7 +33,7 @@ Ordinary builds and CI packages for branches and pull requests omit Sparkle and 
 python3 scripts/check-updates.py
 ```
 
-The first step fetches and verifies the pinned Sparkle distribution. The test builds a disposable bundle, signs a test feed and ZIP, and checks for invalid versions, tampering and the wrong key. Add `--install` to the Python command on a Mac with a logged-in desktop to exercise a real update over loopback. It opens two temporary MacRes instances with an isolated profile, checks that a second instance delays installation, and verifies that the replacement launches hidden. It never signs with the release key.
+The first step fetches and verifies the pinned Sparkle distribution. The test builds a disposable bundle, signs a test feed and ZIP, and checks for invalid versions, tampering and the wrong key. Add `--install` to the Python command on a Mac with a logged-in desktop to exercise real updates over loopback. Leave the test windows alone while it checks both quit orders with two instances in an isolated profile. It verifies installation on last quit and hidden relaunch after a quiet restart. It never signs with the release key.
 
 To inspect the release packaging, use `./build.sh --check --dmg --updates` and `./scripts/smoke.sh`. A normal interactive launch of that build contacts the live feed and can replace the app. Use the disposable test above for installation checks.
 

@@ -10,7 +10,9 @@ The [bundled packs](../themes/) supply palettes, header scenes and five expressi
 
 ## Software updates
 
-The [update policy](../src/ui/updates.rs) follows [Tidalock’s quiet restart design](https://github.com/amebalabs/tidalock/blob/99caa3a9eba722b4883114c8659c74ffed33ee3e/Sources/Updates.swift). Release builds run [Sparkle](https://github.com/sparkle-project/Sparkle) in a [bundled accessory app](../native/UpdateHelper.m). This keeps the monitor’s hardened runtime and system-only linkage intact with ad hoc code signing. A [pair of pipes](../native/updates.h) carries actions and state between the two processes. Sparkle schedules checks, validates the feed and archive, stages the replacement and requests a normal quit. The monitor decides when a restart is safe.
+The [update policy](../src/ui/updates.rs) follows [Tidalock’s quiet restart design](https://github.com/amebalabs/tidalock/blob/99caa3a9eba722b4883114c8659c74ffed33ee3e/Sources/Updates.swift). Release builds run [Sparkle](https://github.com/sparkle-project/Sparkle) in a [bundled accessory app](../native/UpdateHelper.m). This keeps the monitor’s hardened runtime and system-only linkage intact with ad hoc code signing. A [pair of pipes](../native/updates.h) carries actions and state between the two processes. Sparkle schedules checks, validates the feed and archive, and stages the replacement. The monitor decides when a restart is safe.
+
+Sparkle watches the helper for termination. On restart, the helper requests a normal quit from its parent and stays alive until the last instance of the same MacRes bundle exits. This also handles an ordinary quit while another instance is working. [SURelaunchHostBundle](https://sparkle-project.org/documentation/customization/) tells Sparkle to reopen MacRes after a restart.
 
 The [release workflow](../.github/workflows/macos.yml) signs the portable ZIP and a [single-item feed](../scripts/appcast.py) for the newest stable release. The app pins the [public key and feed URL](../native/Updates.plist). See [Software updates](Guide.md#software-updates) for controls and privacy.
 

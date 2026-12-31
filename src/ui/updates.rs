@@ -108,7 +108,7 @@ impl Updates {
         hline(p, r.left(), r.top() + self.height(), r.width(), pal.line);
         let hint = match mode {
             0 => "Updater unavailable. Quit and reopen MacRes to try again.",
-            _ if ready => "Ready to install on quit. You can also restart MacRes now.",
+            _ if ready => "Restart now or install when the last copy of MacRes quits.",
             1 => "Check only when you ask. Choose this if you update with Homebrew.",
             2 => "Check GitHub daily and ask before downloading.",
             _ => "Download and install on quit or after 30 seconds hidden with no active sessions.",

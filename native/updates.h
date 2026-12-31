@@ -10,6 +10,17 @@ enum {
 };
 static NSString *const MRHiddenRelaunch = @"MacResHiddenUpdate";
 
+// A different installation with the same identifier is not being replaced.
+static inline NSUInteger runningCopies(NSBundle *bundle) {
+    NSString *path = bundle.bundleURL.URLByResolvingSymlinksInPath.path;
+    NSUInteger count = 0;
+    for (NSRunningApplication *app in
+            [NSRunningApplication runningApplicationsWithBundleIdentifier:bundle.bundleIdentifier]) {
+        if (!app.terminated && [app.bundleURL.URLByResolvingSymlinksInPath.path isEqualToString:path]) count++;
+    }
+    return count;
+}
+
 // Consume bytes in order, including bursts of KVO changes. All AppKit and
 // Sparkle work, including disconnect handling, stays on the main thread.
 static inline dispatch_source_t watchPipe(int fd, void (^receive)(uint8_t), void (^closed)(void)) {

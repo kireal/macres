@@ -7,6 +7,7 @@
     <key>SURequireSignedFeed</key><true/>
     <key>SURequireFeedBundleIdentifier</key><true/>
     <key>SUVerifyUpdateBeforeExtraction</key><true/>
+    <key>SURelaunchHostBundle</key><true/>
     <key>SUSignedFeedFailureExpirationInterval</key><integer>0</integer>
     <key>SUAllowsPackageUpdates</key><false/>
     <key>SUEnableSystemProfiling</key><false/>
