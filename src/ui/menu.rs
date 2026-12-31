@@ -13,11 +13,12 @@ thread_local! {
     static INBOX:RefCell<Inbox>=RefCell::default();
 }
 extern "C" fn dispatch(command: u32) {
-    let ctx = INBOX.with_borrow_mut(|inbox| {
-        inbox.commands.push(command);
-        inbox.context.clone()
-    });
-    if let Some(ctx) = ctx {
+    INBOX.with_borrow_mut(|inbox| inbox.commands.push(command));
+    wake();
+}
+
+pub(super) extern "C" fn wake() {
+    if let Some(ctx) = INBOX.with_borrow(|inbox| inbox.context.clone()) {
         ctx.request_repaint();
     }
 }

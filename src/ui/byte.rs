@@ -144,6 +144,10 @@ impl Byte {
         }
     }
 
+    pub(super) fn has_draft(&self) -> bool {
+        !self.draft.is_empty()
+    }
+
     pub(super) fn take_lead(&mut self) -> Option<Lead> {
         self.lead.take()
     }

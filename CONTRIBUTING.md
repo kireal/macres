@@ -24,6 +24,19 @@ Quit the app with `⌘Q` before running the next command. The build script check
 
 The smoke test verifies the archives, deployment target, linked libraries and code signatures. It checks the headless CLI, previews and applies host and container choices in a throwaway profile, races independent agents against an isolated synthetic archive and fleet store, verifies that settings and viewer commands cannot start the app and opens Byte, CPU, Groups, both Swarm views, Fleets, Report, Agents, History and Viewer in short-lived windows using a temporary home directory. Use `./scripts/smoke.sh --package-only` on a build machine without a Metal display. Keep [the collector protocol](docs/SwarmProtocol.md), [CLI contract](docs/CLI.md), [agent skill](.agents/skills/macres/SKILL.md) and [viewer behavior](docs/Viewer.md) in sync with their parsers and tests. The [technical notes](docs/Sources.md#testing-and-benchmarks) cover the opt-in hardware tests and benchmarks.
 
+### Test software updates
+
+Ordinary builds and CI packages for branches and pull requests omit Sparkle and the update feed. After building, run these checks with a temporary signing key.
+
+```sh
+./scripts/sparkle.sh
+python3 scripts/check-updates.py
+```
+
+The first step fetches and verifies the pinned Sparkle distribution. The test builds a disposable bundle, signs a test feed and ZIP, and checks for invalid versions, tampering and the wrong key. Add `--install` to the Python command on a Mac with a logged-in desktop to exercise a real update over loopback. It opens two temporary MacRes instances with an isolated profile, checks that a second instance delays installation, and verifies that the replacement launches hidden. It never signs with the release key.
+
+To inspect the release packaging, use `./build.sh --check --dmg --updates` and `./scripts/smoke.sh`. A normal interactive launch of that build contacts the live feed and can replace the app. Use the disposable test above for installation checks.
+
 ### Try agent-reported fleets locally
 
 Build a debug binary with `cargo build --locked`, then run `python3 scripts/demo-fleets.py`. The demo uses a temporary home and submits three simulated fleets through the real CLI. Watch Shard 05 get a new instance ID after an interruption, select **Stale**, then switch to **batch-eval** to see a status-only report. Quit the app with `⌘Q` to stop the feed and remove the temporary profile. No cloud or SSH access is needed.
@@ -48,9 +61,11 @@ Only run builds from branches you trust. Download **release-files** from the pul
 
 CI checks the source file list, contents and executable bits against Git and runs the packaged CLI through a temporary symlink. Only a release tag publishes these files to GitHub Releases.
 
-Keep the versions in `Cargo.toml`, `Cargo.lock` and `native/Info.plist` in sync. Increment the bundle build number for each release. Test a local build with `./build.sh --check --dmg` and `./scripts/smoke.sh` on a physical Mac.
+Keep the versions in `Cargo.toml`, `Cargo.lock` and `native/Info.plist` in sync. Increase both the stable version and the integer bundle build number over the previous release. [Test software updates](#test-software-updates) on a physical Mac.
 
-Push a stable tag matching the package version, such as `v0.6.2`, from a reviewed commit on `main`. The tagged workflow verifies the release files and publishes the disk image, portable ZIP, source ZIP and SHA-256 checksums. Only the tag publication job has write access. A local build can use a signing certificate by setting `SIGN_IDENTITY`. Notarization is a separate step.
+Push a stable tag matching the package version (`vMAJOR.MINOR.PATCH`) from a reviewed commit on `main`. The tagged workflow embeds Sparkle, verifies the packages and signs both the portable ZIP and `appcast.xml` in a separate job. It checks both signatures using the public key in [Updates.plist](native/Updates.plist). Only the publication job has write access. It publishes the disk image, portable ZIP, source ZIP, signed feed and SHA-256 checksums together. The feed at the latest release points to the ZIP at its versioned URL.
+
+Limit release tag creation to trusted maintainers. The GitHub Actions environment `macres-updates` admits only `v*.*.*` tags. Its `SPARKLE_PRIVATE_KEY` secret holds the single base64 value exported by Sparkle for the MacRes signing account. Keep a secure backup and never place private key material in the repository, command arguments, logs or artifacts. Keep the same key across releases. Installed copies trust its public half. Update signing is separate from Apple code signing (`SIGN_IDENTITY`) and notarization.
 
 After publication, verify the downloadable files, then follow the [tap’s release checklist](https://github.com/kireal/homebrew-tap#update-a-cask). In that repository, `python3 scripts/update-macres.py` checks the signed app’s disk image against both published digests before updating the cask. Check the diff, test a clean installation and an upgrade, and publish the cask change.
 

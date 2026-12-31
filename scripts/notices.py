@@ -30,6 +30,9 @@ lines = [
     "",
     "SQLite is bundled through libsqlite3-sys. Public domain, https://sqlite.org/copyright.html",
     "",
+    "Update-enabled packages include Sparkle. Its notices and licenses are in",
+    "MacRes.app/Contents/Resources/Sparkle-LICENSE.",
+    "",
     "APPLICATION FONTS",
 ]
 for font in sorted((root / "assets/fonts").glob("*.ttf")):

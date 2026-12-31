@@ -373,6 +373,10 @@ impl View {
         }
     }
 
+    pub fn has_hosts(&self) -> bool {
+        !self.peers.is_empty()
+    }
+
     pub fn monitoring_in_background(&self) -> bool {
         self.background && self.active && !self.visible && self.peers.iter().any(|p| !p.held)
     }

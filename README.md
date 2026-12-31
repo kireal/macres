@@ -18,6 +18,8 @@ Requires an M-series Mac with macOS 13 or later. Tested on an M4 running macOS 1
 
 This page follows `main`. **Theme selection requires MacRes 0.6.2 or later.** Process trees, Usage, Tasks and Fleets require 0.6.0 or later. Check the [latest release](https://github.com/kireal/macres/releases/latest) for the version in the download. In Finder, select MacRes and press `⌘I` to check your installed version.
 
+**[Software updates](docs/Guide.md#software-updates)** start with the first release after 0.6.2. Install that release once using the disk image, ZIP or Homebrew. MacRes then checks daily and asks before downloading. Choose **Settings → Software updates** for automatic installation or manual checks.
+
 ![MacRes dashboard with six live charts, a sortable process list and Byte explaining a rise in one app’s memory use](docs/MacRes.png)
 
 *MacRes showing 30 minutes of simulated activity. The readings, process names and icons are examples.*
