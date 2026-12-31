@@ -8,7 +8,7 @@ MacRes is a resource monitor for **Apple silicon Macs**, written in Rust and ren
 
 ## Install
 
-Open the disk image and drag **MacRes** to **Applications**, or install with [Homebrew](docs/Guide.md#homebrew).
+Open the disk image and drag **MacRes** to **Applications**, or install from the [Homebrew tap](https://github.com/kireal/homebrew-tap).
 
 ```sh
 brew install --cask kireal/tap/macres
@@ -16,7 +16,7 @@ brew install --cask kireal/tap/macres
 
 MacRes is ad hoc signed and has no Apple notarization. macOS may ask for approval on first launch. [Check your download](docs/Guide.md#check-your-download) before opening it.
 
-**Upgrading from 0.6.2 or earlier?** Quit MacRes and install 0.6.3 or later using the disk image, ZIP or Homebrew.
+**Upgrading from 0.6.2 or earlier?** Quit MacRes and install 0.6.3 or later using the disk image or ZIP, or [upgrade with Homebrew](docs/Guide.md#homebrew).
 
 By default, MacRes [checks GitHub for updates](docs/Guide.md#software-updates) at first launch and about once a day. It asks before downloading. GitHub sees your IP address and app version. Update checks send no monitoring data.
 
@@ -61,7 +61,7 @@ By default, MacRes records resource totals in a local, unencrypted SQLite databa
 
 ## View from another device
 
-Open **Settings → Viewer**, select **Enable** and copy the private link. **Explore** lets you inspect readings independently. **Mirror** shows the Mac window. Both are read-only.
+Open **Settings → Viewer**, select **Enable** and copy the private link. Close Settings to share the dashboard. **Explore** lets you inspect readings independently. **Mirror** shows the Mac window. Both are read-only.
 
 The viewer is off at launch and listens only on this Mac when enabled. Follow the [private connection guide](docs/Viewer.md) for another device. Choose **Disable** to revoke the link.
 
