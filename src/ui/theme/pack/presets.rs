@@ -1,13 +1,9 @@
 //! Both the app and standalone CLI embed the checked-in packs. The bundle
 //! ships the same folders as readable examples. Local packs stay editable.
-//!
-//! Metadata (JSON manifests, palettes, guides) is cached per skin without
-//! decoding any PNGs. Decoded artwork is cached for at most one active skin
-//! at a time so inactive theme spritesheets are never pinned in RAM.
 use super::{Design, Key, Manifest, Skin, Source};
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
-    sync::{Arc, Mutex, OnceLock},
+    sync::OnceLock,
 };
 
 fn static_files(skin: Skin) -> &'static [(&'static str, &'static [u8])] {
@@ -28,7 +24,7 @@ fn static_files(skin: Skin) -> &'static [(&'static str, &'static [u8])] {
     }
 }
 
-/// Access raw embedded bytes (manifest or PNG) with zero heap allocation or decoding.
+/// The embedded bytes of a manifest or PNG.
 pub(crate) fn preset_file(skin: Skin, name: &str) -> Option<&'static [u8]> {
     static_files(skin)
         .iter()
@@ -36,61 +32,40 @@ pub(crate) fn preset_file(skin: Skin, name: &str) -> Option<&'static [u8]> {
         .map(|(_, bytes)| *bytes)
 }
 
-/// Lightweight parsed preset metadata (palette, guide, graph style, revision) with no decoded PNGs.
+/// Name, palette, guide and graph style, without decoding any PNG.
 pub(crate) fn metadata(skin: Skin) -> &'static Design {
     static META: [OnceLock<Design>; Skin::ALL.len()] = [const { OnceLock::new() }; Skin::ALL.len()];
     META[skin as usize].get_or_init(|| {
         let json = preset_file(skin, "theme.json").expect("bundled theme.json");
         let manifest: Manifest = serde_json::from_slice(json).expect("validated bundled manifest");
         let mut design = manifest.resolve().expect("validated bundled design");
-        // Match Source::resolve's exact file-order revision hash without decoding PNGs.
-        let mut hash = DefaultHasher::new();
-        let mut files: Vec<(&str, &[u8])> = vec![("theme.json", json)];
-        for name in [manifest.header, manifest.mark, manifest.guide.portrait]
-            .into_iter()
-            .flatten()
-        {
-            if !files.iter().any(|(f, _)| *f == name) {
-                let bytes = preset_file(skin, &name).expect("bundled asset");
-                files.push((
-                    static_files(skin)
-                        .iter()
-                        .find(|(f, _)| *f == name)
-                        .unwrap()
-                        .0,
-                    bytes,
-                ));
+        // The same revision as Source::resolve, which also decodes the files.
+        let mut files = vec![("theme.json", json)];
+        let names = [manifest.header, manifest.mark, manifest.guide.portrait];
+        for name in names.iter().flatten() {
+            if !files.iter().any(|(file, _)| file == name) {
+                files.push((name, preset_file(skin, name).expect("bundled asset")));
             }
         }
+        let mut hash = DefaultHasher::new();
         files.hash(&mut hash);
         design.revision = hash.finish();
         design
     })
 }
 
-/// Decode a preset's full Source (including artwork), retaining only the single most recently used
-/// preset so inactive theme spritesheets and banners do not accumulate in RAM.
-pub(crate) fn preset(skin: Skin) -> Arc<Source> {
-    static ACTIVE: Mutex<Option<(Skin, Arc<Source>)>> = Mutex::new(None);
-    if let Ok(guard) = ACTIVE.lock()
-        && let Some((cached_skin, source)) = guard.as_ref()
-        && *cached_skin == skin
-    {
-        return Arc::clone(source);
-    }
-    let decoded = Arc::new(embedded(skin));
-    if let Ok(mut guard) = ACTIVE.lock() {
-        *guard = Some((skin, Arc::clone(&decoded)));
-    }
-    decoded
-}
-
-fn embedded(skin: Skin) -> Source {
-    let json = preset_file(skin, "theme.json").expect("bundled theme.json");
-    Source::resolve(json.to_vec(), Some(Key::Preset(skin)), |name| {
-        preset_file(skin, name)
-            .map(<[u8]>::to_vec)
-            .ok_or_else(|| format!("Missing {} asset {name}", skin.key()))
+/// A preset with its decoded artwork. Prefer metadata or preset_file when the
+/// drawings aren't needed.
+pub(crate) fn preset(skin: Skin) -> &'static Source {
+    static PACKS: [OnceLock<Source>; Skin::ALL.len()] =
+        [const { OnceLock::new() }; Skin::ALL.len()];
+    PACKS[skin as usize].get_or_init(|| {
+        let json = preset_file(skin, "theme.json").expect("bundled theme.json");
+        Source::resolve(json.to_vec(), Some(Key::Preset(skin)), |name| {
+            preset_file(skin, name)
+                .map(<[u8]>::to_vec)
+                .ok_or_else(|| format!("Missing {} asset {name}", skin.key()))
+        })
+        .expect("validated bundled theme")
     })
-    .expect("validated bundled theme")
 }

@@ -705,7 +705,7 @@ fn draw_trace(
     // to old observations. Tessellate them once per reading. Only the final
     // few Hermite segments need fresh tangents on each animation frame.
     let timeline = Timeline::new(t);
-    let animated = t.tween < 1. && !style.columns();
+    let animated = t.tween < 1.;
     // Level columns stay anchored to the screen while time advances.
     // Translating the cached curve prefix would move the LED grid itself.
     let slide = if animated

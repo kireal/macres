@@ -11,7 +11,6 @@ mod ssh;
 
 use crate::telemetry::{Clock, host::HostSample};
 use config::Host;
-use egui;
 use ssh::Session;
 use std::{
     collections::VecDeque,

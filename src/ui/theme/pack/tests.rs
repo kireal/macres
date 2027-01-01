@@ -210,22 +210,29 @@ fn reject_misspelled_fields_unsafe_art_and_mismatched_resources_before_inheritan
 }
 
 #[test]
+fn preset_metadata_has_the_revision_of_the_decoded_pack() {
+    for skin in Skin::ALL {
+        let (meta, full) = (super::metadata(skin), &preset(skin).design);
+        assert_eq!(meta.revision, full.revision);
+        assert_eq!(meta.name, full.name);
+    }
+}
+
+#[test]
 fn picker_thumbnail_keeps_one_pose_and_bounds_large_portraits() {
-    let macos = preset(Skin::MacOS);
-    let poses = macos.design.portrait.as_ref().unwrap();
+    let poses = preset(Skin::MacOS).design.portrait.as_ref().unwrap();
     let tile = poses.thumbnail();
     assert_eq!(tile.frames, 1);
     assert_eq!(tile.resolution(), [480, 168]);
     assert_eq!(tile.pixels(), &poses.pixels()[..480 * 168 * 4]);
-    let wide = macos.design.banner.as_ref().unwrap();
+    let wide = preset(Skin::MacOS).design.banner.as_ref().unwrap();
     assert_eq!(wide.thumbnail().resolution(), [512, 43]);
     assert_eq!(poses.resolution(), [480, 840]);
 }
 
 #[test]
 fn artwork_validates_frames_crops_without_stretch_and_invalidates_on_image_only_edits() {
-    let night = preset(Skin::Night);
-    let png = night.file("byte.png").unwrap();
+    let png = preset(Skin::Night).file("byte.png").unwrap();
     let poses = Artwork::decode(png, 5).unwrap();
     let uv = poses.uv(1., 4);
     assert!((uv.width() - 0.35).abs() < 0.001 && (uv.top() - 0.8).abs() < 0.001);
@@ -237,8 +244,7 @@ fn artwork_validates_frames_crops_without_stretch_and_invalidates_on_image_only_
         Source::resolve(data.to_string().into_bytes(), None, |_| Ok(bytes.to_vec())).unwrap()
     };
     let a = read(png);
-    let winamp = preset(Skin::Winamp);
-    let b = read(winamp.file("riff.png").unwrap());
+    let b = read(preset(Skin::Winamp).file("riff.png").unwrap());
     assert!(a.design.same(&read(png).design));
     assert!(!a.design.same(&b.design));
     assert_eq!(a.design.portrait.as_ref().unwrap().frames, 1);

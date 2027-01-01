@@ -2,7 +2,7 @@
 
 [![macOS CI](https://github.com/kireal/macres/actions/workflows/macos.yml/badge.svg?branch=main)](https://github.com/kireal/macres/actions/workflows/macos.yml)
 
-MacRes is a resource monitor for **Apple silicon Macs**, written in Rust and rendered with Metal. Track CPU, GPU, memory, power, network and disk activity. Find the process behind a spike or compare several machines on one dashboard.
+MacRes is a resource monitor for **Apple silicon Macs**, written in Rust. Track CPU, GPU, memory, power, network and disk activity. Find the process behind a spike or compare several machines on one dashboard.
 
 **[Download for macOS 13 or later](https://github.com/kireal/macres/releases/latest/download/MacRes-apple-silicon.dmg)** · [Portable ZIP](https://github.com/kireal/macres/releases/latest/download/MacRes-apple-silicon.zip) · [Releases and checksums](https://github.com/kireal/macres/releases/latest)
 

@@ -21,12 +21,6 @@ bool mr_reduce_motion(void) {
     }
 }
 
-void mr_autoreleasepool(void (*fn)(void *), void *ctx) {
-    @autoreleasepool {
-        fn(ctx);
-    }
-}
-
 static bool draw_cgimage(CGImageRef cg, uint8_t *rgba, size_t side) {
     if (!cg) return false;
     CGColorSpaceRef color = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
@@ -62,28 +56,15 @@ static bool is_safe_local_bundle(const char *path) {
     return statfs(path, &fs) == 0 && (fs.f_flags & MNT_LOCAL);
 }
 
-// Decode the smallest representation >= side directly via ImageIO with caching
-// disabled, avoiding AppKit/NSImage/IconServices full-res bitmap retention.
+// Decode the smallest representation >= side straight from the bundle. It also
+// finds icons for apps that Launch Services doesn't list as running.
 static bool extract_icns(NSString *bundlePath, uint8_t *rgba, size_t side) {
     NSString *plistPath = [bundlePath stringByAppendingPathComponent:@"Contents/Info.plist"];
     NSDictionary *plist = [NSDictionary dictionaryWithContentsOfFile:plistPath];
     if (![plist isKindOfClass:NSDictionary.class]) return false;
 
-    NSString *iconName = nil;
-    id raw = plist[@"CFBundleIconFile"];
-    if ([raw isKindOfClass:NSString.class] && [(NSString *)raw length] > 0) {
-        iconName = raw;
-    } else {
-        id icons = plist[@"CFBundleIcons"];
-        id primary = [icons isKindOfClass:NSDictionary.class] ? icons[@"CFBundlePrimaryIcon"] : nil;
-        id files = [primary isKindOfClass:NSDictionary.class] ? primary[@"CFBundleIconFiles"] : nil;
-        if ([files isKindOfClass:NSArray.class] && [[(NSArray *)files lastObject] isKindOfClass:NSString.class]) {
-            iconName = [(NSArray *)files lastObject];
-        } else if ([plist[@"CFBundleIconName"] isKindOfClass:NSString.class]) {
-            iconName = plist[@"CFBundleIconName"];
-        }
-    }
-    if (iconName.length == 0) return false;
+    NSString *iconName = plist[@"CFBundleIconFile"];
+    if (![iconName isKindOfClass:NSString.class] || iconName.length == 0) return false;
     if (iconName.pathExtension.length == 0) {
         iconName = [iconName stringByAppendingPathExtension:@"icns"];
     }
@@ -142,37 +123,24 @@ static bool extract_icns(NSString *bundlePath, uint8_t *rgba, size_t side) {
 uint8_t mr_icon(const char *path, int32_t pid, uint8_t *rgba, size_t side) {
     @autoreleasepool {
         NSString *file = [NSString stringWithUTF8String:path];
-        if (!file) return 0;
-        // Fast path: decode local non-TCC bundle .icns directly via ImageIO at
-        // 32px without touching AppKit/NSWorkspace or IconServices caches.
-        if (is_safe_local_bundle(path) && extract_icns(file, rgba, side)) {
-            return 1;
-        }
-        // Fallback for Assets.car-only Apple apps or bundles under user dirs.
-        // Try O(1) PID lookup first before scanning runningApplications.
+        if (!file) return false;
+        if (is_safe_local_bundle(path) && extract_icns(file, rgba, side)) return 1;
+        // Otherwise only ask Launch Services for the icon of a running app.
+        // Don't open its bundle in a protected directory or on a remote disk.
         NSImage *image = nil;
-        bool bundleMatch = false;
-        NSRunningApplication *byPid = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
-        if (byPid) {
-            image = byPid.icon;
-            bundleMatch = [byPid.bundleURL.path isEqualToString:file];
-        }
-        if (!image) {
-            for (NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications) {
-                if ([app.bundleURL.path isEqualToString:file]) {
-                    image = app.icon;
-                    bundleMatch = true;
-                    break;
-                }
+        for (NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications) {
+            if ([app.bundleURL.path isEqualToString:file]) {
+                image = app.icon;
+                break;
             }
         }
-        if (!image) return 0;
-        // Request a 1x `side x side` representation explicitly so AppKit does
-        // not decode and cache a 512px/1024px representation.
+        // A process in a cryptex can have a different registered bundle path.
+        const bool bundleMatch = image != nil;
+        if (!image) image = [NSRunningApplication runningApplicationWithProcessIdentifier:pid].icon;
+        if (!image) return false;
         CGRect rect = CGRectMake(0, 0, side, side);
-        NSDictionary *hints = @{NSImageHintCTM: [NSAffineTransform transform]};
-        CGImageRef cg = [image CGImageForProposedRect:&rect context:nil hints:hints];
-        if (!draw_cgimage(cg, rgba, side)) return 0;
+        CGImageRef cg = [image CGImageForProposedRect:&rect context:nil hints:nil];
+        if (!draw_cgimage(cg, rgba, side)) return false;
         return bundleMatch ? 1 : 2;
     }
 }
@@ -201,24 +169,18 @@ typedef struct {
     char name[MAXCOMLEN+1];
 } MRProcess;
 
-size_t mr_kinfo_proc_size(void) {
-    return sizeof(struct kinfo_proc);
-}
-
-size_t mr_processes(MRProcess *rows, size_t capacity, void *scratch, size_t scratch_bytes) {
+size_t mr_processes(MRProcess *rows, size_t capacity) {
     int mib[] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0};
-    size_t needed = capacity * sizeof(struct kinfo_proc);
-    size_t size = needed;
-    bool owned = !scratch || scratch_bytes < needed;
-    struct kinfo_proc *ps = owned ? calloc(capacity, sizeof(*ps)) : (struct kinfo_proc *)scratch;
+    size_t size = capacity * sizeof(struct kinfo_proc);
+    struct kinfo_proc *ps = calloc(capacity, sizeof(*ps));
     if (!ps) return 0;
     if (sysctl(mib, 4, ps, &size, NULL, 0)) {
-        if (owned) free(ps);
+        free(ps);
         return errno == ENOMEM ? capacity : 0;
     }
     mach_timebase_info_data_t clock;
     if (mach_timebase_info(&clock) != KERN_SUCCESS || !clock.denom) {
-        if (owned) free(ps);
+        free(ps);
         return 0;
     }
     size_t n = 0;
@@ -245,7 +207,7 @@ size_t mr_processes(MRProcess *rows, size_t capacity, void *scratch, size_t scra
         }
         row->cpu_ns = (__uint128_t)ticks * clock.numer / clock.denom;
     }
-    if (owned) free(ps);
+    free(ps);
     return n;
 }
 
@@ -337,23 +299,21 @@ bool mr_graphics(MRGraphics *stats, void *ctx, Client client) {
                 for (int attempt = 0; attempt < 3; attempt++) {
                     io_object_t obj;
                     while ((obj = IOIteratorNext(it))) {
-                        @autoreleasepool {
-                            uint64_t ident;
-                            NSString *owner = property(obj, CFSTR("IOUserClientCreator"));
-                            NSArray *queues = property(obj, CFSTR("AppUsage"));
-                            int pid = 0;
-                            if ([owner isKindOfClass:NSString.class] && [queues isKindOfClass:NSArray.class]
-                                && sscanf(owner.UTF8String, "pid %d", &pid) == 1 && pid > 0
-                                && IORegistryEntryGetRegistryEntryID(obj, &ident) == KERN_SUCCESS) {
-                                uint64_t ns = 0;
-                                for (NSDictionary *q in queues) {
-                                    if (![q isKindOfClass:NSDictionary.class]) continue;
-                                    NSNumber *t = q[@"accumulatedGPUTime"];
-                                    if ([t isKindOfClass:NSNumber.class] && t.longLongValue >= 0) ns += t.unsignedLongLongValue;
-                                }
-                                client(ctx, ident, pid, ns);
-                                ok = true;
+                        uint64_t ident;
+                        NSString *owner = property(obj, CFSTR("IOUserClientCreator"));
+                        NSArray *queues = property(obj, CFSTR("AppUsage"));
+                        int pid = 0;
+                        if ([owner isKindOfClass:NSString.class] && [queues isKindOfClass:NSArray.class]
+                            && sscanf(owner.UTF8String, "pid %d", &pid) == 1 && pid > 0
+                            && IORegistryEntryGetRegistryEntryID(obj, &ident) == KERN_SUCCESS) {
+                            uint64_t ns = 0;
+                            for (NSDictionary *q in queues) {
+                                if (![q isKindOfClass:NSDictionary.class]) continue;
+                                NSNumber *t = q[@"accumulatedGPUTime"];
+                                if ([t isKindOfClass:NSNumber.class] && t.longLongValue >= 0) ns += t.unsignedLongLongValue;
                             }
+                            client(ctx, ident, pid, ns);
+                            ok = true;
                         }
                         IOObjectRelease(obj);
                     }

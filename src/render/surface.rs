@@ -1,16 +1,16 @@
-//! Safe Rust bridge to `native/surface.m` (double-buffered IOSurface + CALayer).
+//! Double-buffered IOSurfaces shown by a CoreAnimation layer, see `native/surface.m`.
+use super::raster::Framebuffer;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{ffi::c_void, ptr::NonNull};
 use winit::window::Window;
 
 unsafe extern "C" {
-    fn mr_surface_create(ns_view: *mut c_void, scale: f64) -> *mut c_void;
+    fn mr_surface_create(ns_view: *mut c_void) -> *mut c_void;
     fn mr_surface_next_ready(handle: *mut c_void, width: u32, height: u32) -> bool;
     fn mr_surface_begin_frame(
         handle: *mut c_void,
         width: u32,
         height: u32,
-        scale: f64,
         out_ptr: *mut *mut u8,
         out_stride: *mut u32,
     ) -> bool;
@@ -26,10 +26,7 @@ pub struct Surface {
 
 pub struct LockedFrame<'a> {
     surface: &'a mut Surface,
-    pub pixels: &'a mut [u32],
-    pub width: usize,
-    pub height: usize,
-    pub stride_px: usize,
+    pub buffer: Framebuffer<'a>,
     presented: bool,
 }
 
@@ -41,9 +38,8 @@ impl Surface {
         let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
             return Err("expected an AppKit window handle on macOS".into());
         };
-        let scale = window.scale_factor();
         // SAFETY: `ns_view` is a valid AppKit NSView owned by `window` on the main thread.
-        let raw = unsafe { mr_surface_create(appkit.ns_view.as_ptr(), scale) };
+        let raw = unsafe { mr_surface_create(appkit.ns_view.as_ptr()) };
         let raw = NonNull::new(raw).ok_or_else(|| "failed to create CALayer surface".to_owned())?;
         Ok(Self { raw })
     }
@@ -55,7 +51,7 @@ impl Surface {
         unsafe { mr_surface_next_ready(self.raw.as_ptr(), width, height) }
     }
 
-    pub fn begin_frame(&mut self, width: u32, height: u32, scale: f64) -> Option<LockedFrame<'_>> {
+    pub fn begin_frame(&mut self, width: u32, height: u32) -> Option<LockedFrame<'_>> {
         if width == 0 || height == 0 {
             return None;
         }
@@ -67,7 +63,6 @@ impl Surface {
                 self.raw.as_ptr(),
                 width,
                 height,
-                scale,
                 &raw mut ptr,
                 &raw mut stride_bytes,
             )
@@ -82,10 +77,12 @@ impl Surface {
         let pixels = unsafe { std::slice::from_raw_parts_mut(ptr.cast::<u32>(), len) };
         Some(LockedFrame {
             surface: self,
-            pixels,
-            width: width as usize,
-            height: height as usize,
-            stride_px,
+            buffer: Framebuffer {
+                pixels,
+                width: width as usize,
+                height: height as usize,
+                stride: stride_px,
+            },
             presented: false,
         })
     }

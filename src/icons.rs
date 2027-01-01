@@ -4,20 +4,18 @@
 
 use egui::{ColorImage, Context, TextureHandle, TextureId, TextureOptions};
 use std::collections::HashMap;
-use std::collections::hash_map::DefaultHasher;
 use std::ffi::CString;
-use std::hash::{Hash, Hasher};
+use std::hash::Hash;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::time::{Duration, Instant};
 const SIDE: usize = 32;
 const PIXELS: usize = SIDE * SIDE;
 const QUEUE: usize = 64;
-const MAX_RETRIES: u8 = 1;
 type Process = (u32, u64);
 enum Icon {
     Pending,
     Unavailable,
-    Retry(Instant, u8),
+    Retry(Instant),
     Ready(TextureHandle),
 }
 enum IconSource {
@@ -26,9 +24,9 @@ enum IconSource {
 }
 
 pub struct IconCache {
-    requests: SyncSender<(Process, u8)>,
+    requests: SyncSender<Process>,
     replies: Receiver<(Process, Icon)>,
-    processes: Cache<Process, Icon, 256>,
+    processes: Cache<Process, Icon, 512>,
 }
 
 impl IconCache {
@@ -41,37 +39,20 @@ impl IconCache {
         let _ = std::thread::Builder::new()
             .name("macres-icons".into())
             .spawn(move || {
-                let mut images = Cache::<String, TextureHandle, 128>::new();
-                let mut process_images = Cache::<u64, TextureHandle, 64>::new();
-                while let Ok((key, attempts)) = jobs.recv() {
+                let mut images = Cache::<String, TextureHandle, 192>::new();
+                while let Ok(key) = jobs.recv() {
                     let image = process_path(key).map_or(Icon::Unavailable, |path| {
                         // Launch Services can register an app after its first
                         // process is visible, or a helper can precede the app.
                         let image = images.get_or_try_load(path, |path| {
-                            let (pixels, hash, source) = extract(path, key.0)?;
-                            let texture = if matches!(source, IconSource::Process) {
-                                if let Some(existing) = process_images.get(&hash) {
-                                    existing.clone()
-                                } else {
-                                    let fresh = ctx.load_texture(
-                                        "process icon",
-                                        pixels,
-                                        TextureOptions::LINEAR,
-                                    );
-                                    process_images.insert(hash, fresh.clone());
-                                    fresh
-                                }
-                            } else {
-                                ctx.load_texture("process icon", pixels, TextureOptions::LINEAR)
-                            };
+                            let (pixels, source) = extract(path, key.0)?;
+                            let texture =
+                                ctx.load_texture("process icon", pixels, TextureOptions::LINEAR);
                             Some((texture, source))
                         });
                         match image {
                             Some(texture) => Icon::Ready(texture),
-                            None if attempts < MAX_RETRIES => {
-                                Icon::Retry(Instant::now() + Duration::from_secs(15), attempts + 1)
-                            }
-                            None => Icon::Unavailable,
+                            None => Icon::Retry(Instant::now() + Duration::from_secs(30)),
                         }
                     });
                     if done.send((key, image)).is_err() {
@@ -99,13 +80,13 @@ impl IconCache {
             return None;
         }
         let key = (pid, started);
-        let attempts = match self.processes.get(&key) {
+        match self.processes.get(&key) {
             Some(Icon::Ready(texture)) => return Some(texture.id()),
-            Some(Icon::Retry(at, attempts)) if Instant::now() >= *at => *attempts,
+            Some(Icon::Retry(at)) if Instant::now() >= *at => (),
             Some(_) => return None,
-            None => 0,
-        };
-        if self.requests.try_send((key, attempts)).is_ok() {
+            None => (),
+        }
+        if self.requests.try_send(key).is_ok() {
             self.processes.insert(key, Icon::Pending);
         }
         None
@@ -171,7 +152,7 @@ fn process_path((pid, started): Process) -> Option<String> {
     Some(format!("{app}.app"))
 }
 
-fn extract(path: &str, pid: u32) -> Option<(ColorImage, u64, IconSource)> {
+fn extract(path: &str, pid: u32) -> Option<(ColorImage, IconSource)> {
     unsafe extern "C" {
         fn mr_icon(path: *const libc::c_char, pid: i32, rgba: *mut u8, side: usize) -> u8;
     }
@@ -183,11 +164,8 @@ fn extract(path: &str, pid: u32) -> Option<(ColorImage, u64, IconSource)> {
         2 => IconSource::Process,
         _ => return None,
     };
-    let mut hasher = DefaultHasher::new();
-    pixels.hash(&mut hasher);
     Some((
         ColorImage::from_rgba_premultiplied([SIDE, SIDE], &pixels),
-        hasher.finish(),
         source,
     ))
 }

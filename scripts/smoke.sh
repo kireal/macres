@@ -71,7 +71,7 @@ otool -L "$bin" | awk 'NR > 1 && $1 !~ /^\/(usr\/lib|System\/Library)\// {print;
 # Optional hardware interfaces must not become launch-time dependencies.
 nm -u "$bin" | awk '/_IOReport|_IOHIDEvent|_IOHIDService/ {print; bad=1} END {exit bad}'
 # Exercise a symlinked CLI on PATH, including a directory with a space.
-# The CLI must work without Metal, a recorded database or an SSH login.
+# The CLI must work without a display, a recorded database or an SSH login.
 mkdir home "CLI bin"
 ln -s "$PWD/$bin" "CLI bin/macres"
 cli_home=home
@@ -131,13 +131,13 @@ assert load("removed")["changed"] and not load("removed")["hosts"]
 PY
 cli_home=home
 echo "Linked CLI $version can run headlessly, manage a saved host and leave no history."
-# A hosted macOS VM can verify the complete package without a Metal device.
+# A hosted macOS VM can verify the complete package without a display.
 if (( package_only )); then
-  echo "Package verified for arm64 macOS $minimum. Skipped the interactive Metal launches."
+  echo "Package verified for arm64 macOS $minimum. Skipped the interactive launches."
   exit 0
 fi
 # Hide Homebrew, Rust, and the developer's home. Allow a bounded time for
-# Metal to create its pipeline during a cold start.
+# a cold start.
 test_view() {
   local view="$1"
   shift
@@ -154,7 +154,7 @@ test_view() {
     return 1
   fi
   wait "$pid" || { cat "$view.log" >&2; return 1; }
-  grep 'MacRes • Metal' "$view.log"
+  grep 'MacRes • CoreAnimation' "$view.log"
   test -s "$view.png"
   sips -g pixelWidth -g pixelHeight "$view.png"
 }

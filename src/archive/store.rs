@@ -361,7 +361,6 @@ impl Writer {
         // the committed run and cutoff, and attempt both maintenance steps.
         let _ = db.execute_batch("VACUUM");
         let _ = db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)");
-        let _ = db.execute_batch("PRAGMA shrink_memory");
     }
 
     fn acquire(path: &Path) -> Result<(Connection, WriterLock), Fault> {
@@ -438,14 +437,12 @@ impl Writer {
         if finish {
             tx.execute("UPDATE sessions SET ended_ms=last_seen_ms,reason='closed' WHERE run=? AND ended_ms IS NULL",[self.run])?;
         }
-        let mut compacted = false;
         if now - self.last_prune >= 60 * MINUTE {
             tx.execute(
                 "DELETE FROM processes WHERE bucket_ms < ?1 AND last_ms < ?1",
                 [now - 7 * DAY],
             )?;
             self.last_prune = now;
-            compacted = true;
         }
         if now.div_euclid(DAY) != self.last_cleanup.div_euclid(DAY) {
             // Archive full UTC days only. A long run may span many days.
@@ -456,12 +453,8 @@ impl Writer {
                 [cutoff - 30 * DAY],
             )?;
             self.last_cleanup = now;
-            compacted = true;
         }
         tx.commit()?;
-        if compacted {
-            let _ = self.db.execute_batch("PRAGMA shrink_memory;");
-        }
         for s in self.machines.values_mut() {
             s.dirty = false;
             if s.unsaved {

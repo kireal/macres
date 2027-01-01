@@ -14,8 +14,10 @@ pub fn blend(a: Color32, b: Color32, t: f32) -> Color32 {
 fn pixel_family() -> FontFamily {
     FontFamily::Name("Jersey".into())
 }
-fn quantize_font(size: f32) -> f32 {
-    (size * 2.0).round() * 0.5
+/// Half-point steps keep fluid layouts from filling the glyph atlas. Round
+/// down so text that was scaled to fit never outgrows its space.
+pub(super) fn font_step(size: f32) -> f32 {
+    (size * 2.).floor() / 2.
 }
 
 impl Palette {
@@ -32,7 +34,7 @@ impl Palette {
     // Layout reserves fixed cells even when a meter reaches three digits.
     pub fn display(&self, size: f32) -> FontId {
         match self.id {
-            Skin::Night => FontId::new(quantize_font(size), pixel_family()),
+            Skin::Night => FontId::new(font_step(size), pixel_family()),
             Skin::Expanse => mono((size * 0.60).max(11.)),
             Skin::Winamp => mono((size * 0.61).max(11.)),
             Skin::MacOS | Skin::Studio => sans((size * 0.68).max(12.)),
@@ -40,14 +42,14 @@ impl Palette {
     }
 }
 pub fn mono(size: f32) -> FontId {
-    FontId::monospace(quantize_font(size))
+    FontId::monospace(font_step(size))
 }
 pub fn sans(size: f32) -> FontId {
-    FontId::proportional(quantize_font(size))
+    FontId::proportional(font_step(size))
 }
 
 pub(super) fn install_fonts(ctx: &egui::Context) {
-    let mut defs = FontDefinitions::empty();
+    let mut defs = FontDefinitions::default();
     for (name, family, bytes) in [
         (
             "Geist",
@@ -79,15 +81,10 @@ pub(super) fn install_fonts(ctx: &egui::Context) {
             .or_default()
             .insert(0, name.into());
     }
-    // JetBrains Mono covers every symbol MacRes uses (including β, ⌘, ⇧, ≥, arrows),
-    // so Geist and Jersey fall back to it without shipping egui's default font bundle.
     defs.families
-        .entry(FontFamily::Proportional)
-        .or_default()
-        .push("JetBrains".into());
-    let jersey = defs.families.get_mut(&pixel_family()).unwrap();
-    jersey.push("Geist".into());
-    jersey.push("JetBrains".into());
+        .get_mut(&pixel_family())
+        .unwrap()
+        .push("Geist".into());
     ctx.set_fonts(defs);
 }
 

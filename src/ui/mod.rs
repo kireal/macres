@@ -143,7 +143,7 @@ pub struct App {
     container_feed: crate::containers::Monitor,
     byte: byte::Byte,
     dialog: Option<Dialog>,
-    logo: Option<TextureHandle>,
+    logo: TextureHandle,
     artwork: appearance::Artwork,
     capture: Option<Capture>,
 }
@@ -362,7 +362,12 @@ impl App {
             recorder,
             byte,
             dialog,
-            logo: None,
+            logo: theme::pack::preset(Skin::Night)
+                .design
+                .mark
+                .as_ref()
+                .expect("Night mark")
+                .upload(ctx, "Night Pixel", TextureOptions::NEAREST),
             artwork: appearance::Artwork::default(),
             capture: options.snapshot.map(|path| Capture {
                 deadline: Instant::now() + options.after,
@@ -924,27 +929,10 @@ impl App {
             brand_x = self.sidebar_button(ui, brand_x, y);
         }
         let size = if big { 52.0 } else { 44.0 };
-        let logo_id = if pal.id == Skin::Night && pal.mark.is_none() {
-            Some(
-                self.logo
-                    .get_or_insert_with(|| {
-                        theme::pack::preset(Skin::Night)
-                            .design
-                            .mark
-                            .as_ref()
-                            .expect("Night mark")
-                            .upload(ctx, "Night Pixel", TextureOptions::NEAREST)
-                    })
-                    .id(),
-            )
-        } else {
-            self.logo = None;
-            None
-        };
         let name = appearance::brand(
             p,
             rect(brand_x + 4., y - size / 2., size, size),
-            logo_id,
+            self.logo.id(),
             self.monitor.advising().then_some(&self.byte),
             &pal,
         );
@@ -1376,7 +1364,6 @@ impl App {
     // have to wait for an animation to finish.
     fn chart_motion(&self, ctx: &egui::Context) -> Motion {
         if !self.motion
-            || self.theme.graphs == theme::GraphStyle::Levels
             || self.schedule.paused
             || self.waiting_since.is_some()
             || ctx.input(|i| i.viewport().visible() == Some(false))

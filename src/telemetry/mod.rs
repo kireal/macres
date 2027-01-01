@@ -23,7 +23,6 @@ use std::{
 };
 
 use crate::{history::History, insights::Journal, patterns};
-use egui;
 use gpu::Gpu;
 use host::HostSample;
 use power::PowerSample;
@@ -131,7 +130,7 @@ impl Inbox {
 }
 
 /// Use a sleep-inclusive timeline for charts and Byte. The UI's repaint and
-/// animation times remain on the same Instant clock as eframe.
+/// animation times remain on the same Instant clock as egui.
 #[derive(Clone, Copy)]
 pub(crate) struct Clock {
     at: Instant,
@@ -214,24 +213,27 @@ pub struct Monitor {
     worker: Option<thread::JoinHandle<()>>,
 }
 
-fn autoreleasepool<F: FnOnce() -> R, R>(f: F) -> R {
-    unsafe extern "C" {
-        fn mr_autoreleasepool(
-            callback: extern "C" fn(*mut std::ffi::c_void),
-            ctx: *mut std::ffi::c_void,
-        );
+unsafe extern "C" {
+    fn objc_autoreleasePoolPush() -> *mut std::ffi::c_void;
+    fn objc_autoreleasePoolPop(pool: *mut std::ffi::c_void);
+}
+
+/// A Rust thread has no autorelease pool, so objects that the sensor
+/// frameworks autorelease would otherwise live as long as the thread.
+struct AutoreleasePool(*mut std::ffi::c_void);
+
+impl AutoreleasePool {
+    fn new() -> Self {
+        // SAFETY: dropped on this thread, in reverse order of creation.
+        Self(unsafe { objc_autoreleasePoolPush() })
     }
-    extern "C" fn invoke<F: FnOnce() -> R, R>(ctx: *mut std::ffi::c_void) {
-        // SAFETY: ctx points to our stack tuple for the duration of mr_autoreleasepool.
-        let state = unsafe { &mut *ctx.cast::<(Option<F>, Option<R>)>() };
-        if let Some(f) = state.0.take() {
-            state.1 = Some(f());
-        }
+}
+
+impl Drop for AutoreleasePool {
+    fn drop(&mut self) {
+        // SAFETY: the token came from the matching push on this thread.
+        unsafe { objc_autoreleasePoolPop(self.0) };
     }
-    let mut state = (Some(f), None);
-    // SAFETY: mr_autoreleasepool invokes our callback synchronously inside @autoreleasepool.
-    unsafe { mr_autoreleasepool(invoke::<F, R>, (&raw mut state).cast()) };
-    state.1.expect("autoreleasepool callback ran")
 }
 
 fn next_sample(start: Instant, end: Instant, ready: bool, schedule: Schedule) -> Instant {
@@ -304,7 +306,9 @@ impl Monitor {
             }
             let mut ready = primed;
             if !schedule.paused {
-                let data = autoreleasepool(|| sampler.sample(schedule.gpu_sensors));
+                let pool = AutoreleasePool::new();
+                let data = sampler.sample(schedule.gpu_sensors);
+                drop(pool);
                 let end = Clock::now();
                 // A laptop can close its lid during a collection, too.
                 let interrupted = end.interrupted_since(tick);

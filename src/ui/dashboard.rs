@@ -700,7 +700,7 @@ impl Dashboard<'_> {
                 end - unit_w,
                 val_y,
                 value,
-                FontId::new(((font.size * scale) * 2.0).round() * 0.5, font.family),
+                FontId::new(font_step(font.size * scale), font.family),
                 color,
             );
             if wide {

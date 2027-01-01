@@ -1,17 +1,17 @@
-//! Single-window `egui-winit` + pure-CPU `IOSurface` runner for macOS.
+//! Single-window `egui-winit` runner that draws on the CPU.
 //!
-//! Replaces `eframe` + `wgpu` completely so MacRes never touches Metal or OpenGL,
-//! eliminating Apple `AGXMetal`'s per-GPU-core `IOAccelerator (graphics)` slab pools
-//! and releasing all `IOSurface` memory (`0 B`) whenever the window is hidden or occluded.
+//! Metal's driver keeps large per-GPU-core buffers that count toward our
+//! memory. Presenting IOSurfaces through CoreAnimation avoids them, and lets
+//! a hidden window release every pixel buffer.
 
 mod raster;
 mod surface;
 
-use egui::{FullOutput, TexturesDelta, ViewportBuilder, ViewportId, ViewportInfo};
+use egui::{FullOutput, ViewportBuilder, ViewportId, ViewportInfo};
 use egui_winit::ActionRequested;
 use std::{
     io::Cursor,
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::{Duration, Instant},
 };
 use winit::{
@@ -21,34 +21,26 @@ use winit::{
     window::{Window, WindowId},
 };
 
-const MAX_TEXTURE_SIDE: usize = 2048;
+// The largest side a theme pack may use. egui also makes its glyph atlas this
+// wide, but only as tall as it needs to be.
+const MAX_TEXTURE_SIDE: usize = 4096;
 const HIDDEN_REPAINT_INTERVAL: Duration = Duration::from_millis(100);
 const MISSED_REDRAW_TIMEOUT: Duration = Duration::from_millis(250);
 const MIN_FRAME_INTERVAL: Duration = Duration::from_millis(16);
 const SURFACE_BUSY_RETRY: Duration = Duration::from_millis(4);
 const SURFACE_BUSY_MAX_WAIT: Duration = Duration::from_millis(50);
 
-/// Decode a PNG byte slice into `egui::IconData` (replaces `eframe::icon_data::from_png_bytes`).
+/// Decode one of our own RGBA icons.
 pub fn icon_from_png(bytes: &[u8]) -> Result<egui::IconData, String> {
     let mut decoder = png::Decoder::new(Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
-    let mut buf = vec![0; reader.output_buffer_size().ok_or("icon size overflow")?];
-    let info = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
-    buf.truncate(info.buffer_size());
-    let rgba = match info.color_type {
-        png::ColorType::Rgba => buf,
-        png::ColorType::Rgb => buf
-            .chunks_exact(3)
-            .flat_map(|p| [p[0], p[1], p[2], 255])
-            .collect(),
-        png::ColorType::Grayscale => buf.into_iter().flat_map(|g| [g, g, g, 255]).collect(),
-        png::ColorType::GrayscaleAlpha => buf
-            .chunks_exact(2)
-            .flat_map(|p| [p[0], p[0], p[0], p[1]])
-            .collect(),
-        png::ColorType::Indexed => return Err("unexpected indexed PNG".into()),
-    };
+    let mut rgba = vec![0; reader.output_buffer_size().ok_or("icon size overflow")?];
+    let info = reader.next_frame(&mut rgba).map_err(|e| e.to_string())?;
+    if info.color_type != png::ColorType::Rgba {
+        return Err("expected an RGBA icon".into());
+    }
+    rgba.truncate(info.buffer_size());
     Ok(egui::IconData {
         rgba,
         width: info.width,
@@ -74,32 +66,19 @@ struct Running {
     viewport_info: ViewportInfo,
     actions_requested: Vec<ActionRequested>,
     pending_raw_input: egui::RawInput,
-    pending_deltas: TexturesDelta,
     beginning: Instant,
     is_first_frame: bool,
     should_close: bool,
-    exited: bool,
-    /// Temporary offscreen BGRA8 buffer used only for screenshots while hidden.
-    offscreen_buf: Vec<u32>,
 }
 
 impl Drop for Running {
     fn drop(&mut self) {
-        self.pending_deltas.clear();
-        self.exit_once();
+        self.egui_ctx.on_exit();
+        self.app.on_exit();
     }
 }
 
 impl Running {
-    fn exit_once(&mut self) {
-        if !self.exited {
-            self.exited = true;
-            self.egui_ctx.on_exit();
-            self.app.on_exit();
-            self.surface.release();
-        }
-    }
-
     fn is_hidden(&self) -> bool {
         self.viewport_info.occluded == Some(true)
             || self.window.is_visible() == Some(false)
@@ -193,13 +172,12 @@ impl Running {
 
         let FullOutput {
             platform_output,
-            textures_delta,
+            mut textures_delta,
             shapes,
             pixels_per_point,
             mut viewport_output,
         } = full_output;
 
-        self.pending_deltas.append(textures_delta);
         self.viewport_info.events.clear();
 
         if close_requested {
@@ -232,118 +210,52 @@ impl Running {
             }
         }
 
-        let mut screenshot_callbacks = Vec::new();
-        self.actions_requested.retain(|cmd| {
-            if let ActionRequested::Screenshot(cb) = cmd {
-                screenshot_callbacks.push(cb.clone());
-                false
-            } else {
-                true
+        // Nothing sends the clipboard commands. egui-winit handles their keys.
+        let mut screenshots = Vec::new();
+        for action in self.actions_requested.drain(..) {
+            if let ActionRequested::Screenshot(callback) = action {
+                screenshots.push(callback);
             }
-        });
+        }
+        let exporting = !screenshots.is_empty();
 
         let clipped_primitives = self.egui_ctx.tessellate(shapes, pixels_per_point);
-        self.raster.apply_textures_set(&self.pending_deltas);
+        self.raster.apply_textures_set(&textures_delta);
 
         let clear = self.app.clear_color();
-        let phys = self.window.inner_size();
-        let scale = self.window.scale_factor();
-
-        if phys.width > 0 && phys.height > 0 {
-            if window_visible {
-                if let Some(frame) = self.surface.begin_frame(phys.width, phys.height, scale) {
-                    self.raster.paint(
-                        frame.pixels,
-                        frame.width,
-                        frame.height,
-                        frame.stride_px,
-                        pixels_per_point,
-                        clear,
-                        &clipped_primitives,
-                    );
-                    if !screenshot_callbacks.is_empty() {
-                        let image = Arc::new(raster::framebuffer_to_color_image(
-                            frame.pixels,
-                            frame.width,
-                            frame.height,
-                            frame.stride_px,
-                        ));
-                        for cb in screenshot_callbacks.drain(..) {
-                            cb.complete(Arc::clone(&image));
-                        }
-                    }
-                    self.window.pre_present_notify();
-                    frame.present();
+        let size = self.window.inner_size();
+        let (width, height) = (size.width as usize, size.height as usize);
+        let raster = &self.raster;
+        let mut draw = |fb: &mut raster::Framebuffer<'_>| {
+            raster.paint(fb, pixels_per_point, clear, &clipped_primitives);
+            if !screenshots.is_empty() {
+                let image = Arc::new(fb.to_color_image());
+                for callback in screenshots.drain(..) {
+                    callback.complete(Arc::clone(&image));
                 }
-            } else if !screenshot_callbacks.is_empty() {
-                // Hidden window screenshot: rasterize into temporary CPU memory without
-                // allocating any IOSurface, then immediately release the scratch buffer.
-                let w = phys.width as usize;
-                let h = phys.height as usize;
-                self.offscreen_buf.resize(w * h, 0);
-                self.raster.paint(
-                    &mut self.offscreen_buf,
-                    w,
-                    h,
-                    w,
-                    pixels_per_point,
-                    clear,
-                    &clipped_primitives,
-                );
-                let image = Arc::new(raster::framebuffer_to_color_image(
-                    &self.offscreen_buf,
-                    w,
-                    h,
-                    w,
-                ));
-                self.offscreen_buf = Vec::new();
-                for cb in screenshot_callbacks.drain(..) {
-                    cb.complete(Arc::clone(&image));
-                }
+            }
+        };
+        if width > 0 && height > 0 {
+            if window_visible
+                && let Some(mut frame) = self.surface.begin_frame(size.width, size.height)
+            {
+                draw(&mut frame.buffer);
+                self.window.pre_present_notify();
+                frame.present();
+            } else if exporting {
+                // Covered windows can still be exported or mirrored.
+                let mut pixels = vec![0; width * height];
+                draw(&mut raster::Framebuffer {
+                    pixels: &mut pixels,
+                    width,
+                    height,
+                    stride: width,
+                });
             }
         }
 
-        self.raster.apply_textures_free(&self.pending_deltas);
-        self.pending_deltas.clear();
-
-        let mut queued_input = false;
-        for action in self.actions_requested.drain(..) {
-            match action {
-                ActionRequested::Screenshot(_) | ActionRequested::PaintWhileHidden => {}
-                ActionRequested::Cut => {
-                    self.egui_winit
-                        .egui_input_mut()
-                        .events
-                        .push(egui::Event::Cut);
-                    queued_input = true;
-                }
-                ActionRequested::Copy => {
-                    self.egui_winit
-                        .egui_input_mut()
-                        .events
-                        .push(egui::Event::Copy);
-                    queued_input = true;
-                }
-                ActionRequested::Paste => {
-                    if let Some(contents) = self.egui_winit.clipboard_text() {
-                        let contents = contents.replace("\r\n", "\n");
-                        if !contents.is_empty() {
-                            self.egui_winit
-                                .egui_input_mut()
-                                .events
-                                .push(egui::Event::Paste(contents));
-                            queued_input = true;
-                        }
-                    } else if let Some(image) = self.egui_winit.clipboard_image() {
-                        self.egui_winit
-                            .egui_input_mut()
-                            .events
-                            .push(egui::Event::PasteImage(Arc::new(image)));
-                        queued_input = true;
-                    }
-                }
-            }
-        }
+        self.raster.apply_textures_free(&textures_delta);
+        textures_delta.clear();
 
         if std::mem::take(&mut self.is_first_frame) {
             self.window.set_visible(true);
@@ -355,7 +267,7 @@ impl Running {
             self.surface.release();
         }
 
-        if queued_input || !self.viewport_info.events.is_empty() {
+        if !self.viewport_info.events.is_empty() {
             Some(Duration::ZERO)
         } else {
             next_delay
@@ -365,8 +277,7 @@ impl Running {
 
 struct Runner<F> {
     viewport: ViewportBuilder,
-    centered: bool,
-    proxy: Arc<Mutex<EventLoopProxy<UserEvent>>>,
+    proxy: EventLoopProxy<UserEvent>,
     create_app: Option<F>,
     running: Option<Running>,
     next_repaint: Option<Instant>,
@@ -424,31 +335,21 @@ where
         if let Some(when) = self.next_repaint
             && now >= when
         {
-            if let Some(retry_at) = self.defer_visible_present(now) {
-                self.next_repaint = Some(retry_at);
-            } else {
-                self.next_repaint = None;
-                if let Some(running) = &mut self.running {
-                    if running.is_hidden() {
-                        let delay = running.run_pass(event_loop, false);
-                        let close = running.should_close;
-                        if close {
-                            self.finish_and_exit(event_loop);
-                            return;
-                        }
-                        if let Some(delay) = delay {
-                            self.schedule_repaint(
-                                Instant::now() + delay.max(HIDDEN_REPAINT_INTERVAL),
-                            );
-                        } else if let Some(t) = self.next_repaint {
-                            self.next_repaint =
-                                Some(t.max(Instant::now() + HIDDEN_REPAINT_INTERVAL));
-                        }
-                    } else {
-                        running.window.request_redraw();
-                        self.redraw_deadline
-                            .get_or_insert(now + MISSED_REDRAW_TIMEOUT);
+            self.next_repaint = None;
+            if let Some(running) = &mut self.running {
+                if running.is_hidden() {
+                    let delay = running.run_pass(event_loop, false);
+                    if running.should_close {
+                        self.finish_and_exit(event_loop);
+                        return;
                     }
+                    if let Some(delay) = delay {
+                        self.schedule_repaint(Instant::now() + delay.max(HIDDEN_REPAINT_INTERVAL));
+                    }
+                } else {
+                    running.window.request_redraw();
+                    self.redraw_deadline
+                        .get_or_insert(now + MISSED_REDRAW_TIMEOUT);
                 }
             }
         }
@@ -481,45 +382,9 @@ where
     }
 
     fn finish_and_exit(&mut self, event_loop: &ActiveEventLoop) {
-        if let Some(mut running) = self.running.take() {
-            running.exit_once();
-        }
+        self.running = None;
         event_loop.exit();
     }
-}
-
-fn prepare_viewport_builder(
-    mut builder: ViewportBuilder,
-    centered: bool,
-    event_loop: &ActiveEventLoop,
-) -> ViewportBuilder {
-    let clamp = builder.clamp_size_to_monitor_size.unwrap_or(true);
-    if clamp && let Some(size) = builder.inner_size {
-        let mut max_size = egui::Vec2::ZERO;
-        for monitor in event_loop.available_monitors() {
-            let logical = monitor.size().to_logical::<f32>(monitor.scale_factor());
-            max_size = max_size.max(egui::vec2(logical.width, logical.height));
-        }
-        if max_size != egui::Vec2::ZERO {
-            builder = builder.with_inner_size(size.min(max_size));
-        }
-    }
-    if centered
-        && builder.position.is_none()
-        && let Some(monitor) = event_loop
-            .primary_monitor()
-            .or_else(|| event_loop.available_monitors().next())
-    {
-        let logical = monitor.size().to_logical::<f32>(monitor.scale_factor());
-        let inner = builder.inner_size.unwrap_or(egui::vec2(800.0, 600.0));
-        if logical.width > 0.0 && logical.height > 0.0 {
-            builder = builder.with_position([
-                (logical.width - inner.x) * 0.5,
-                (logical.height - inner.y) * 0.5,
-            ]);
-        }
-    }
-    builder
 }
 
 impl<F> ApplicationHandler<UserEvent> for Runner<F>
@@ -535,13 +400,7 @@ where
         };
 
         let egui_ctx = egui::Context::default();
-        egui_ctx.set_embed_viewports(false);
-        egui_ctx.options_mut(|o| {
-            o.max_passes = std::num::NonZeroUsize::new(2).unwrap();
-        });
-
-        let mut builder =
-            prepare_viewport_builder(self.viewport.clone(), self.centered, event_loop);
+        let mut builder = self.viewport.clone();
         let app_icon = builder.icon.take();
         let app_title = builder.title.clone().unwrap_or_else(|| "MacRes".to_owned());
         // Keep hidden until the first frame is rasterized to avoid a white flash on startup.
@@ -582,10 +441,10 @@ where
             });
         }
 
-        let proxy = Arc::clone(&self.proxy);
+        let proxy = self.proxy.clone();
         egui_ctx.set_request_repaint_callback(move |info| {
             let when = Instant::now() + info.delay;
-            let _ = proxy.lock().unwrap().send_event(UserEvent::RequestRepaint {
+            let _ = proxy.send_event(UserEvent::RequestRepaint {
                 when,
                 cumulative_pass_nr: info.current_cumulative_pass_nr,
             });
@@ -617,16 +476,13 @@ where
             window,
             egui_winit,
             surface: surf,
-            raster: raster::Rasterizer::new(),
+            raster: raster::Rasterizer::default(),
             viewport_info,
             actions_requested: Vec::new(),
             pending_raw_input: egui::RawInput::default(),
-            pending_deltas: TexturesDelta::default(),
             beginning: Instant::now(),
             is_first_frame: true,
             should_close: false,
-            exited: false,
-            offscreen_buf: Vec::new(),
         };
 
         // Paint the first frame immediately before revealing the window.
@@ -740,10 +596,6 @@ where
                 repaint_now = true;
             }
             WindowEvent::CloseRequested => {
-                if running.should_close {
-                    self.finish_and_exit(event_loop);
-                    return;
-                }
                 running
                     .viewport_info
                     .events
@@ -766,22 +618,18 @@ where
     }
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
-        if let Some(mut running) = self.running.take() {
-            running.exit_once();
-        }
+        self.running = None;
     }
 }
 
 pub fn run(
     viewport: ViewportBuilder,
-    centered: bool,
     create_app: impl FnOnce(&egui::Context) -> std::io::Result<crate::ui::App>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let event_loop = EventLoop::<UserEvent>::with_user_event().build()?;
-    let proxy = Arc::new(Mutex::new(event_loop.create_proxy()));
+    let proxy = event_loop.create_proxy();
     let mut runner = Runner {
         viewport,
-        centered,
         proxy,
         create_app: Some(create_app),
         running: None,

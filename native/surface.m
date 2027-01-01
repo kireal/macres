@@ -1,6 +1,5 @@
-// Zero-GPU CoreAnimation + double-buffered IOSurface presentation layer.
-// Intentionally imports no Metal or OpenGL headers so Apple's AGXMetal driver
-// never allocates its per-GPU-core IOAccelerator tiled-renderer slab pools.
+// Double-buffered IOSurfaces presented by CoreAnimation. Don't use Metal here:
+// its driver allocates large buffers for every GPU core on the first draw.
 #import <AppKit/AppKit.h>
 #import <IOSurface/IOSurface.h>
 #import <QuartzCore/QuartzCore.h>
@@ -15,10 +14,8 @@
     IOSurfaceRef buffers[2];
     uint32_t width;
     uint32_t height;
-    double scale;
     int current;
     bool locked;
-    int locked_index;
 }
 @end
 
@@ -45,7 +42,16 @@ static IOSurfaceRef create_surface(uint32_t width, uint32_t height) {
     return surf;
 }
 
-void *mr_surface_create(void *ns_view_ptr, double scale) {
+static void drop_buffers(MRSurface *s) {
+    for (int i = 0; i < 2; i++) {
+        if (s->buffers[i]) CFRelease(s->buffers[i]);
+        s->buffers[i] = NULL;
+    }
+    s->width = s->height = 0;
+    s->current = 0;
+}
+
+void *mr_surface_create(void *ns_view_ptr) {
     if (!ns_view_ptr) return NULL;
     @autoreleasepool {
         NSView *view = (__bridge NSView *)ns_view_ptr;
@@ -54,25 +60,18 @@ void *mr_surface_create(void *ns_view_ptr, double scale) {
         // drawRect:/setNeedsDisplay: cycle fights over view.layer.contents.
         view.wantsLayer = YES;
         CALayer *root = view.layer;
-        if (!root) {
-            root = [CALayer layer];
-            view.layer = root;
-        }
         root.opaque = YES;
 
         CALayer *layer = [CALayer layer];
-        layer.delegate = nil;
         layer.opaque = YES;
         layer.frame = view.bounds;
         layer.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable;
         layer.contentsGravity = kCAGravityResize;
-        layer.contentsScale = scale > 0.0 ? scale : 1.0;
         layer.actions = @{
             @"contents": [NSNull null],
             @"bounds": [NSNull null],
             @"frame": [NSNull null],
             @"position": [NSNull null],
-            @"contentsScale": [NSNull null],
             @"sublayers": [NSNull null],
         };
         [root addSublayer:layer];
@@ -80,14 +79,6 @@ void *mr_surface_create(void *ns_view_ptr, double scale) {
         MRSurface *s = [MRSurface new];
         s->view = view;
         s->layer = layer;
-        s->buffers[0] = NULL;
-        s->buffers[1] = NULL;
-        s->width = 0;
-        s->height = 0;
-        s->scale = scale > 0.0 ? scale : 1.0;
-        s->current = 0;
-        s->locked = false;
-        s->locked_index = 0;
         return (__bridge_retained void *)s;
     }
 }
@@ -106,48 +97,27 @@ bool mr_surface_begin_frame(
     void *handle,
     uint32_t width,
     uint32_t height,
-    double scale,
     uint8_t **out_ptr,
     uint32_t *out_stride
 ) {
     if (!handle || width == 0 || height == 0 || !out_ptr || !out_stride) return false;
     @autoreleasepool {
         MRSurface *s = (__bridge MRSurface *)handle;
-        if (s->locked) {
-            IOSurfaceUnlock(s->buffers[s->locked_index], 0, NULL);
-            s->locked = false;
-        }
         if (s->width != width || s->height != height || s->buffers[0] == NULL || s->buffers[1] == NULL) {
             // Keep existing layer.contents intact until mr_surface_end_frame swaps
             // in the newly painted surface so live resizes never flash blank.
-            for (int i = 0; i < 2; i++) {
-                if (s->buffers[i]) {
-                    CFRelease(s->buffers[i]);
-                    s->buffers[i] = NULL;
-                }
-            }
+            drop_buffers(s);
             s->buffers[0] = create_surface(width, height);
             s->buffers[1] = create_surface(width, height);
             if (!s->buffers[0] || !s->buffers[1]) {
-                for (int i = 0; i < 2; i++) {
-                    if (s->buffers[i]) {
-                        CFRelease(s->buffers[i]);
-                        s->buffers[i] = NULL;
-                    }
-                }
-                s->width = 0;
-                s->height = 0;
+                drop_buffers(s);
                 return false;
             }
             s->width = width;
             s->height = height;
             s->current = 0;
         }
-        if (scale > 0.0) {
-            s->scale = scale;
-        }
-        int idx = s->current;
-        IOSurfaceRef surf = s->buffers[idx];
+        IOSurfaceRef surf = s->buffers[s->current];
         if (IOSurfaceLock(surf, 0, NULL) != kIOReturnSuccess) {
             return false;
         }
@@ -158,7 +128,6 @@ bool mr_surface_begin_frame(
             return false;
         }
         s->locked = true;
-        s->locked_index = idx;
         *out_ptr = (uint8_t *)base;
         *out_stride = (uint32_t)stride;
         return true;
@@ -170,8 +139,7 @@ void mr_surface_end_frame(void *handle, bool present) {
     @autoreleasepool {
         MRSurface *s = (__bridge MRSurface *)handle;
         if (!s->locked) return;
-        int idx = s->locked_index;
-        IOSurfaceRef surf = s->buffers[idx];
+        IOSurfaceRef surf = s->buffers[s->current];
         IOSurfaceUnlock(surf, 0, NULL);
         s->locked = false;
         if (present) {
@@ -184,10 +152,9 @@ void mr_surface_end_frame(void *handle, bool present) {
                     s->layer.frame = bounds;
                 }
             }
-            s->layer.contentsScale = s->scale;
             s->layer.contents = (__bridge id)surf;
             [CATransaction commit];
-            s->current = idx ^ 1;
+            s->current ^= 1;
         }
     }
 }
@@ -196,24 +163,12 @@ void mr_surface_release(void *handle) {
     if (!handle) return;
     @autoreleasepool {
         MRSurface *s = (__bridge MRSurface *)handle;
-        if (s->locked) {
-            IOSurfaceUnlock(s->buffers[s->locked_index], 0, NULL);
-            s->locked = false;
-        }
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
         s->layer.contents = nil;
         [CATransaction commit];
         [CATransaction flush];
-        for (int i = 0; i < 2; i++) {
-            if (s->buffers[i]) {
-                CFRelease(s->buffers[i]);
-                s->buffers[i] = NULL;
-            }
-        }
-        s->width = 0;
-        s->height = 0;
-        s->current = 0;
+        drop_buffers(s);
     }
 }
 

@@ -2,7 +2,7 @@
 
 ## Install
 
-MacRes runs on Apple silicon Macs with macOS 13 or later. It uses Metal to draw the dashboard. The app includes the sensor code, fonts and artwork.
+MacRes runs on Apple silicon Macs with macOS 13 or later. It draws the dashboard on the CPU, which keeps its memory use low and steady. The app includes the sensor code, fonts and artwork.
 
 1. Download the **[disk image](https://github.com/kireal/macres/releases/latest/download/MacRes-apple-silicon.dmg)**, open it and drag **MacRes** to **Applications**.
 2. Eject the disk image and open MacRes from Applications.

@@ -1,8 +1,7 @@
-//! Fast, pixel-accurate CPU software rasterizer for `egui` meshes.
+//! CPU rasterizer for `egui` meshes.
 //!
-//! Matches `egui-wgpu`'s `fs_main_gamma_framebuffer` shader and premultiplied sRGB
-//! blend equation (`out = src + dst * (1 - src.a)`), outputting opaque `BGRA8` pixels
-//! directly into a locked `IOSurface` (or offscreen capture buffer).
+//! Blends premultiplied sRGB like `egui-wgpu` (`out = src + dst * (1 - src.a)`), without
+//! its dithering, and writes opaque `BGRA8` pixels.
 
 use egui::{
     ClippedPrimitive, Color32, ColorImage, ImageData, Mesh, TextureFilter, TextureId,
@@ -16,23 +15,12 @@ struct CpuTexture {
     options: TextureOptions,
 }
 
+#[derive(Default)]
 pub struct Rasterizer {
     textures: HashMap<TextureId, CpuTexture>,
 }
 
-impl Default for Rasterizer {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl Rasterizer {
-    pub fn new() -> Self {
-        Self {
-            textures: HashMap::new(),
-        }
-    }
-
     pub fn apply_textures_set(&mut self, delta: &TexturesDelta) {
         for (id, image_deltas) in &delta.set {
             for image_delta in image_deltas {
@@ -53,14 +41,6 @@ impl Rasterizer {
                             dst_pixels[dst_off..dst_off + copy_w]
                                 .copy_from_slice(&src_pixels[src_off..src_off + copy_w]);
                         }
-                    } else {
-                        self.textures.insert(
-                            *id,
-                            CpuTexture {
-                                image: Arc::clone(src),
-                                options: image_delta.options,
-                            },
-                        );
                     }
                 } else {
                     self.textures.insert(
@@ -83,28 +63,15 @@ impl Rasterizer {
 
     pub fn paint(
         &self,
-        pixels: &mut [u32],
-        width: usize,
-        height: usize,
-        stride_px: usize,
+        fb: &mut Framebuffer<'_>,
         pixels_per_point: f32,
         clear_color: Color32,
         primitives: &[ClippedPrimitive],
     ) {
-        if width == 0 || height == 0 || stride_px < width {
-            return;
+        let clear = pack_bgra(clear_color.r(), clear_color.g(), clear_color.b());
+        for y in 0..fb.height {
+            fb.row_mut(y).fill(clear);
         }
-        let clear_bgra = pack_bgra(clear_color.r(), clear_color.g(), clear_color.b());
-        for y in 0..height {
-            let row = &mut pixels[y * stride_px..y * stride_px + width];
-            row.fill(clear_bgra);
-        }
-
-        let mut fb = Framebuffer {
-            pixels,
-            width,
-            stride_px,
-        };
 
         for ClippedPrimitive {
             clip_rect,
@@ -121,10 +88,10 @@ impl Rasterizer {
             let min_y = (clip_rect.min.y * pixels_per_point).round().max(0.0) as i32;
             let max_x = (clip_rect.max.x * pixels_per_point)
                 .round()
-                .min(width as f32) as i32;
+                .min(fb.width as f32) as i32;
             let max_y = (clip_rect.max.y * pixels_per_point)
                 .round()
-                .min(height as f32) as i32;
+                .min(fb.height as f32) as i32;
             if min_x >= max_x || min_y >= max_y {
                 continue;
             }
@@ -135,31 +102,9 @@ impl Rasterizer {
                 max_y,
             };
             let tex = self.textures.get(&mesh.texture_id);
-            rasterize_mesh(&mut fb, mesh, clip, pixels_per_point, tex);
+            rasterize_mesh(fb, mesh, clip, pixels_per_point, tex);
         }
     }
-}
-
-/// Convert a rendered opaque BGRA8 framebuffer into an `egui::ColorImage` for screenshots.
-pub fn framebuffer_to_color_image(
-    pixels: &[u32],
-    width: usize,
-    height: usize,
-    stride_px: usize,
-) -> ColorImage {
-    let mut out = Vec::with_capacity(width * height);
-    for y in 0..height {
-        let row = &pixels[y * stride_px..y * stride_px + width];
-        for &p in row {
-            out.push(Color32::from_rgba_premultiplied(
-                ((p >> 16) & 0xFF) as u8,
-                ((p >> 8) & 0xFF) as u8,
-                (p & 0xFF) as u8,
-                255,
-            ));
-        }
-    }
-    ColorImage::new([width, height], out)
 }
 
 #[derive(Clone, Copy)]
@@ -170,17 +115,31 @@ struct ClipRect {
     max_y: i32,
 }
 
-struct Framebuffer<'a> {
-    pixels: &'a mut [u32],
-    width: usize,
-    stride_px: usize,
+/// Opaque `BGRA8` pixels. Rows may be padded to `stride` pixels.
+pub struct Framebuffer<'a> {
+    pub pixels: &'a mut [u32],
+    pub width: usize,
+    pub height: usize,
+    pub stride: usize,
 }
 
 impl Framebuffer<'_> {
     #[inline(always)]
     fn row_mut(&mut self, y: usize) -> &mut [u32] {
-        let off = y * self.stride_px;
-        &mut self.pixels[off..off + self.width]
+        let start = y * self.stride;
+        &mut self.pixels[start..start + self.width]
+    }
+
+    pub fn to_color_image(&self) -> ColorImage {
+        let rows = self.pixels.chunks(self.stride).take(self.height);
+        let pixels = rows
+            .flat_map(|row| &row[..self.width])
+            .map(|p| {
+                let [b, g, r, _] = p.to_le_bytes();
+                Color32::from_rgb(r, g, b)
+            })
+            .collect();
+        ColorImage::new([self.width, self.height], pixels)
     }
 }
 
@@ -383,18 +342,9 @@ fn rasterize_solid_rect(
             fb.row_mut(y as usize)[ux0..ux1].fill(bgra);
         }
     } else {
-        let (sr, sg, sb, inv_a) = (sr as u32, sg as u32, sb as u32, 255 - sa as u32);
         for y in y0..y1 {
-            let span = &mut fb.row_mut(y as usize)[ux0..ux1];
-            for dst in span {
-                let d = *dst;
-                let db = d & 0xFF;
-                let dg = (d >> 8) & 0xFF;
-                let dr = (d >> 16) & 0xFF;
-                let r = (sr + div255(dr * inv_a)).min(255);
-                let g = (sg + div255(dg * inv_a)).min(255);
-                let b = (sb + div255(db * inv_a)).min(255);
-                *dst = 0xFF00_0000 | (r << 16) | (g << 8) | b;
+            for dst in &mut fb.row_mut(y as usize)[ux0..ux1] {
+                *dst = blend_color32(*dst, color);
             }
         }
     }
@@ -449,9 +399,10 @@ fn rasterize_textured_rect(
     let span_h = (y1 - y0) as usize;
     let ux0 = x0 as usize;
     let ux1 = x1 as usize;
-    let is_white_tint = color == Color32::WHITE;
+    let white = color == Color32::WHITE;
+    let tint = |t| if white { t } else { mul_color32(t, color) };
 
-    // Fast path 2a: 1:1 pixel-aligned blit (nearly all font glyphs & 1:1 icons).
+    // Glyphs and unscaled icons map texels to pixels one to one.
     if (du_tex_dx - 1.0).abs() < 1e-3
         && (dv_tex_dy - 1.0).abs() < 1e-3
         && tex.options.wrap_mode == TextureWrapMode::ClampToEdge
@@ -470,44 +421,12 @@ fn rasterize_textured_rect(
             {
                 let utx0 = tx0 as usize;
                 let uty0 = ty0 as usize;
-                if is_white_tint {
-                    for row_idx in 0..span_h {
-                        let src_row = &tex_pixels[(uty0 + row_idx) * tex_w + utx0..][..span_w];
-                        let dst_row = &mut fb.row_mut(y0 as usize + row_idx)[ux0..ux1];
-                        for (dst, &t) in dst_row.iter_mut().zip(src_row.iter()) {
-                            if t == Color32::TRANSPARENT {
-                                continue;
-                            }
-                            *dst = blend_color32(*dst, t);
-                        }
-                    }
-                } else {
-                    let (cr, cg, cb, ca) = (cr as u32, cg as u32, cb as u32, ca as u32);
-                    for row_idx in 0..span_h {
-                        let src_row = &tex_pixels[(uty0 + row_idx) * tex_w + utx0..][..span_w];
-                        let dst_row = &mut fb.row_mut(y0 as usize + row_idx)[ux0..ux1];
-                        for (dst, &t) in dst_row.iter_mut().zip(src_row.iter()) {
-                            if t == Color32::TRANSPARENT {
-                                continue;
-                            }
-                            let [tr, tg, tb, ta] = t.to_array();
-                            if t == Color32::WHITE {
-                                if ca == 255 {
-                                    *dst = pack_bgra(cr as u8, cg as u8, cb as u8);
-                                } else {
-                                    *dst = blend_premul(*dst, cr, cg, cb, ca);
-                                }
-                            } else {
-                                let sr = div255(tr as u32 * cr);
-                                let sg = div255(tg as u32 * cg);
-                                let sb = div255(tb as u32 * cb);
-                                let sa = div255(ta as u32 * ca);
-                                if sa == 255 {
-                                    *dst = pack_bgra(sr as u8, sg as u8, sb as u8);
-                                } else if sa != 0 || (sr | sg | sb) != 0 {
-                                    *dst = blend_premul(*dst, sr, sg, sb, sa);
-                                }
-                            }
+                for row in 0..span_h {
+                    let src = &tex_pixels[(uty0 + row) * tex_w + utx0..][..span_w];
+                    let dst = &mut fb.row_mut(y0 as usize + row)[ux0..ux1];
+                    for (dst, &t) in dst.iter_mut().zip(src) {
+                        if t != Color32::TRANSPARENT {
+                            *dst = blend_color32(*dst, tint(t));
                         }
                     }
                 }
@@ -516,7 +435,7 @@ fn rasterize_textured_rect(
         }
     }
 
-    // Fast path 2b: Scaled / fractional axis-aligned textured rect using 16.16 fixed-point UVs.
+    // Otherwise step through the texture in 16.16 fixed point.
     let filter = if du_tex_dx.abs() < 1.0 && dv_tex_dy.abs() < 1.0 {
         tex.options.magnification
     } else {
@@ -542,12 +461,7 @@ fn rasterize_textured_rect(
                     let tx = wrap_coord((u_fp >> 16) as i32, tw_i, wrap);
                     let t = src_row[tx];
                     if t != Color32::TRANSPARENT {
-                        let s = if is_white_tint {
-                            t
-                        } else {
-                            mul_color32(t, color)
-                        };
-                        *dst = blend_color32(*dst, s);
+                        *dst = blend_color32(*dst, tint(t));
                     }
                     u_fp += du_fp;
                 }
@@ -573,12 +487,7 @@ fn rasterize_textured_rect(
                     let tx1 = wrap_coord(ix + 1, tw_i, wrap);
                     let t = bilerp_color32(row0[tx0], row0[tx1], row1[tx0], row1[tx1], fx, fy);
                     if t != Color32::TRANSPARENT {
-                        let s = if is_white_tint {
-                            t
-                        } else {
-                            mul_color32(t, color)
-                        };
-                        *dst = blend_color32(*dst, s);
+                        *dst = blend_color32(*dst, tint(t));
                     }
                     u_fp += du_fp;
                 }
@@ -789,84 +698,16 @@ fn rasterize_triangle(
 
     if untextured && flat_color {
         let color = v0.color;
-        let [sr, sg, sb, sa] = color.to_array();
-        if sa == 0 && (sr | sg | sb) == 0 {
-            return;
-        }
-        if sa == 255 {
-            let bgra = pack_bgra(sr, sg, sb);
-            for y in min_y..max_y {
-                if let Some((s, e)) = compute_span(e0_row, e1_row, e2_row) {
-                    let row = fb.row_mut(y as usize);
-                    row[(min_x + s) as usize..(min_x + e) as usize].fill(bgra);
-                }
-                e0_row += step_y0;
-                e1_row += step_y1;
-                e2_row += step_y2;
-            }
-        } else {
-            let (sr, sg, sb, inv_a) = (sr as u32, sg as u32, sb as u32, 255 - sa as u32);
-            for y in min_y..max_y {
-                if let Some((s, e)) = compute_span(e0_row, e1_row, e2_row) {
-                    let row = fb.row_mut(y as usize);
-                    for dst in &mut row[(min_x + s) as usize..(min_x + e) as usize] {
-                        let d = *dst;
-                        let db = d & 0xFF;
-                        let dg = (d >> 8) & 0xFF;
-                        let dr = (d >> 16) & 0xFF;
-                        let r = (sr + div255(dr * inv_a)).min(255);
-                        let g = (sg + div255(dg * inv_a)).min(255);
-                        let b = (sb + div255(db * inv_a)).min(255);
-                        *dst = 0xFF00_0000 | (r << 16) | (g << 8) | b;
-                    }
-                }
-                e0_row += step_y0;
-                e1_row += step_y1;
-                e2_row += step_y2;
-            }
-        }
-        return;
-    }
-
-    let c0 = v0.color.to_array();
-    let c1 = v1.color.to_array();
-    let c2 = v2.color.to_array();
-    let dw0_dx = step_x0 * inv_area;
-    let dw1_dx = step_x1 * inv_area;
-    let dw2_dx = step_x2 * inv_area;
-
-    if untextured {
-        // Interpolated vertex colors (AA fringes, gradients).
-        let dr_dx = c0[0] as f32 * dw0_dx + c1[0] as f32 * dw1_dx + c2[0] as f32 * dw2_dx;
-        let dg_dx = c0[1] as f32 * dw0_dx + c1[1] as f32 * dw1_dx + c2[1] as f32 * dw2_dx;
-        let db_dx = c0[2] as f32 * dw0_dx + c1[2] as f32 * dw1_dx + c2[2] as f32 * dw2_dx;
-        let da_dx = c0[3] as f32 * dw0_dx + c1[3] as f32 * dw1_dx + c2[3] as f32 * dw2_dx;
-
         for y in min_y..max_y {
             if let Some((s, e)) = compute_span(e0_row, e1_row, e2_row) {
-                let sf = s as f32;
-                let w0 = (e0_row + sf * step_x0) * inv_area;
-                let w1 = (e1_row + sf * step_x1) * inv_area;
-                let w2 = (e2_row + sf * step_x2) * inv_area;
-                let mut r = c0[0] as f32 * w0 + c1[0] as f32 * w1 + c2[0] as f32 * w2;
-                let mut g = c0[1] as f32 * w0 + c1[1] as f32 * w1 + c2[1] as f32 * w2;
-                let mut b = c0[2] as f32 * w0 + c1[2] as f32 * w1 + c2[2] as f32 * w2;
-                let mut a = c0[3] as f32 * w0 + c1[3] as f32 * w1 + c2[3] as f32 * w2;
                 let row = fb.row_mut(y as usize);
-                for dst in &mut row[(min_x + s) as usize..(min_x + e) as usize] {
-                    let sr = (r + 0.5).clamp(0.0, 255.0) as u32;
-                    let sg = (g + 0.5).clamp(0.0, 255.0) as u32;
-                    let sb = (b + 0.5).clamp(0.0, 255.0) as u32;
-                    let sa = (a + 0.5).clamp(0.0, 255.0) as u32;
-                    if sa == 255 {
-                        *dst = pack_bgra(sr as u8, sg as u8, sb as u8);
-                    } else if sa != 0 || (sr | sg | sb) != 0 {
-                        *dst = blend_premul(*dst, sr, sg, sb, sa);
+                let span = &mut row[(min_x + s) as usize..(min_x + e) as usize];
+                if color.a() == 255 {
+                    span.fill(pack_bgra(color.r(), color.g(), color.b()));
+                } else {
+                    for dst in span {
+                        *dst = blend_color32(*dst, color);
                     }
-                    r += dr_dx;
-                    g += dg_dx;
-                    b += db_dx;
-                    a += da_dx;
                 }
             }
             e0_row += step_y0;
@@ -876,68 +717,52 @@ fn rasterize_triangle(
         return;
     }
 
-    // General textured triangle (e.g. feathered banner fades, rounded avatars).
-    let tex = tex.unwrap();
-    let du_dx = v0.uv.x * dw0_dx + v1.uv.x * dw1_dx + v2.uv.x * dw2_dx;
-    let dv_dx = v0.uv.y * dw0_dx + v1.uv.y * dw1_dx + v2.uv.y * dw2_dx;
-    let du_dy = (v0.uv.x * step_y0 + v1.uv.x * step_y1 + v2.uv.x * step_y2) * inv_area;
-    let dv_dy = (v0.uv.y * step_y0 + v1.uv.y * step_y1 + v2.uv.y * step_y2) * inv_area;
-    let [tw, th] = tex.image.resolution();
-    let tex_step = (du_dx.abs() * tw as f32)
-        .max(du_dy.abs() * tw as f32)
-        .max(dv_dx.abs() * th as f32)
-        .max(dv_dy.abs() * th as f32);
-    let nearest = if tex_step < 1.0 {
-        tex.options.magnification == TextureFilter::Nearest
-    } else {
-        tex.options.minification == TextureFilter::Nearest
+    // Interpolate color and UV together: antialiased fringes, gradients and
+    // textured shapes such as banner fades and rounded avatars.
+    let attributes = |v: &egui::epaint::Vertex| {
+        let [r, g, b, a] = v.color.to_array().map(f32::from);
+        [r, g, b, a, v.uv.x, v.uv.y]
     };
-
-    let dr_dx = c0[0] as f32 * dw0_dx + c1[0] as f32 * dw1_dx + c2[0] as f32 * dw2_dx;
-    let dg_dx = c0[1] as f32 * dw0_dx + c1[1] as f32 * dw1_dx + c2[1] as f32 * dw2_dx;
-    let db_dx = c0[2] as f32 * dw0_dx + c1[2] as f32 * dw1_dx + c2[2] as f32 * dw2_dx;
-    let da_dx = c0[3] as f32 * dw0_dx + c1[3] as f32 * dw1_dx + c2[3] as f32 * dw2_dx;
+    let (a0, a1, a2) = (attributes(&v0), attributes(&v1), attributes(&v2));
+    let mix = |w0: f32, w1: f32, w2: f32| -> [f32; 6] {
+        std::array::from_fn(|k| a0[k] * w0 + a1[k] * w1 + a2[k] * w2)
+    };
+    let dx = mix(step_x0 * inv_area, step_x1 * inv_area, step_x2 * inv_area);
+    let dy = mix(step_y0 * inv_area, step_y1 * inv_area, step_y2 * inv_area);
+    let texture = tex.filter(|_| !untextured).map(|tex| {
+        let [w, h] = tex.image.resolution().map(|n| n as f32);
+        let step = (dx[4].abs().max(dy[4].abs()) * w).max(dx[5].abs().max(dy[5].abs()) * h);
+        let filter = if step < 1.0 {
+            tex.options.magnification
+        } else {
+            tex.options.minification
+        };
+        (tex, filter == TextureFilter::Nearest)
+    });
 
     for y in min_y..max_y {
         if let Some((s, e)) = compute_span(e0_row, e1_row, e2_row) {
             let sf = s as f32;
-            let w0 = (e0_row + sf * step_x0) * inv_area;
-            let w1 = (e1_row + sf * step_x1) * inv_area;
-            let w2 = (e2_row + sf * step_x2) * inv_area;
-            let mut u = v0.uv.x * w0 + v1.uv.x * w1 + v2.uv.x * w2;
-            let mut v = v0.uv.y * w0 + v1.uv.y * w1 + v2.uv.y * w2;
-            let mut r = c0[0] as f32 * w0 + c1[0] as f32 * w1 + c2[0] as f32 * w2;
-            let mut g = c0[1] as f32 * w0 + c1[1] as f32 * w1 + c2[1] as f32 * w2;
-            let mut b = c0[2] as f32 * w0 + c1[2] as f32 * w1 + c2[2] as f32 * w2;
-            let mut a = c0[3] as f32 * w0 + c1[3] as f32 * w1 + c2[3] as f32 * w2;
+            let mut at = mix(
+                (e0_row + sf * step_x0) * inv_area,
+                (e1_row + sf * step_x1) * inv_area,
+                (e2_row + sf * step_x2) * inv_area,
+            );
             let row = fb.row_mut(y as usize);
             for dst in &mut row[(min_x + s) as usize..(min_x + e) as usize] {
-                let t = sample_tex(tex, u, v, nearest);
-                if t != Color32::TRANSPARENT {
-                    let vc = if flat_color {
-                        v0.color
-                    } else {
-                        Color32::from_rgba_premultiplied(
-                            (r + 0.5).clamp(0.0, 255.0) as u8,
-                            (g + 0.5).clamp(0.0, 255.0) as u8,
-                            (b + 0.5).clamp(0.0, 255.0) as u8,
-                            (a + 0.5).clamp(0.0, 255.0) as u8,
-                        )
-                    };
-                    let s = if vc == Color32::WHITE {
-                        t
-                    } else {
-                        mul_color32(t, vc)
-                    };
-                    *dst = blend_color32(*dst, s);
+                let channel = |k: usize| (at[k] + 0.5).clamp(0.0, 255.0) as u8;
+                let mut color = Color32::from_rgba_premultiplied(
+                    channel(0),
+                    channel(1),
+                    channel(2),
+                    channel(3),
+                );
+                if let Some((tex, nearest)) = texture {
+                    color = mul_color32(sample_tex(tex, at[4], at[5], nearest), color);
                 }
-                u += du_dx;
-                v += dv_dx;
-                if !flat_color {
-                    r += dr_dx;
-                    g += dg_dx;
-                    b += db_dx;
-                    a += da_dx;
+                *dst = blend_color32(*dst, color);
+                for k in 0..6 {
+                    at[k] += dx[k];
                 }
             }
         }
@@ -952,9 +777,30 @@ mod tests {
     use super::*;
     use egui::{Pos2, Rect, epaint::Vertex, pos2};
 
+    // Pad every row, as an IOSurface does, and leave the padding alone.
+    fn paint(
+        rast: &Rasterizer,
+        [width, height]: [usize; 2],
+        clear: Color32,
+        primitives: &[ClippedPrimitive],
+    ) -> ColorImage {
+        let stride = width + 3;
+        let mut pixels = vec![7; stride * height];
+        let mut fb = Framebuffer {
+            pixels: &mut pixels,
+            width,
+            height,
+            stride,
+        };
+        rast.paint(&mut fb, 1.0, clear, primitives);
+        let image = fb.to_color_image();
+        assert!(pixels.chunks(stride).all(|row| row[width..] == [7; 3]));
+        image
+    }
+
     #[test]
     fn solid_and_translucent_rects_match_premultiplied_srgb() {
-        let mut rast = Rasterizer::new();
+        let mut rast = Rasterizer::default();
         let mut mesh = Mesh::default();
         mesh.add_colored_rect(
             Rect::from_min_max(pos2(2.0, 2.0), pos2(6.0, 6.0)),
@@ -964,17 +810,7 @@ mod tests {
             clip_rect: Rect::from_min_max(Pos2::ZERO, pos2(10.0, 10.0)),
             primitive: Primitive::Mesh(mesh),
         };
-        let mut fb = vec![0u32; 10 * 10];
-        rast.paint(
-            &mut fb,
-            10,
-            10,
-            10,
-            1.0,
-            Color32::from_rgb(0, 0, 200),
-            &[prim],
-        );
-        let img = framebuffer_to_color_image(&fb, 10, 10, 10);
+        let img = paint(&rast, [10, 10], Color32::from_rgb(0, 0, 200), &[prim]);
         // Outside rect: clear color (0, 0, 200)
         assert_eq!(img[(0, 0)], Color32::from_rgb(0, 0, 200));
         // Inside rect: r = 100 + 0, b = 0 + round(200 * 127 / 255) = 100
@@ -1000,7 +836,7 @@ mod tests {
 
     #[test]
     fn adjacent_triangles_have_no_crack_or_double_blend() {
-        let rast = Rasterizer::new();
+        let rast = Rasterizer::default();
         let mut mesh = Mesh::default();
         let color = Color32::from_rgba_premultiplied(80, 40, 0, 128);
         // Diagonal split of [0, 0]..[8, 8] with non-axis-aligned triangle order to force general path
@@ -1032,14 +868,60 @@ mod tests {
             clip_rect: Rect::from_min_max(Pos2::ZERO, pos2(8.0, 8.0)),
             primitive: Primitive::Mesh(mesh),
         };
-        let mut fb = vec![0u32; 8 * 8];
-        rast.paint(&mut fb, 8, 8, 8, 1.0, Color32::BLACK, &[prim]);
-        let img = framebuffer_to_color_image(&fb, 8, 8, 8);
+        let img = paint(&rast, [8, 8], Color32::BLACK, &[prim]);
         // Every single pixel must be blended exactly once (no crack, no double-blend seam).
         let expected = Color32::from_rgb(80, 40, 0);
         for y in 0..8 {
             for x in 0..8 {
                 assert_eq!(img[(x, y)], expected, "mismatch at ({x}, {y})");
+            }
+        }
+    }
+
+    /// The aligned blit, the fixed-point sampler and the triangle path must agree.
+    #[test]
+    fn textured_paths_agree_on_unscaled_pixels() {
+        let texels: Vec<_> = (0..64u8)
+            .map(|i| Color32::from_rgba_unmultiplied(i * 4, 255 - i * 3, i, i * 4))
+            .collect();
+        let id = TextureId::User(1);
+        let clear = Color32::from_rgb(30, 60, 90);
+        for tint in [
+            Color32::WHITE,
+            Color32::from_rgba_premultiplied(90, 60, 30, 128),
+        ] {
+            let expected: Vec<_> = texels
+                .iter()
+                .map(|&t| {
+                    let p = blend_color32(pack_bgra(30, 60, 90), mul_color32(t, tint));
+                    let [b, g, r, _] = p.to_le_bytes();
+                    Color32::from_rgb(r, g, b)
+                })
+                .collect();
+            for wrap in [TextureWrapMode::ClampToEdge, TextureWrapMode::Repeat] {
+                let mut rast = Rasterizer::default();
+                rast.textures.insert(
+                    id,
+                    CpuTexture {
+                        image: Arc::new(ColorImage::new([8, 8], texels.clone())),
+                        options: TextureOptions {
+                            wrap_mode: wrap,
+                            ..TextureOptions::NEAREST
+                        },
+                    },
+                );
+                let mut mesh = Mesh::with_texture(id);
+                let area = Rect::from_min_max(Pos2::ZERO, pos2(8., 8.));
+                mesh.add_rect_with_uv(area, Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)), tint);
+                let mut triangles = mesh.clone();
+                triangles.indices = vec![0, 1, 2, 3, 2, 1];
+                for mesh in [mesh, triangles] {
+                    let prim = ClippedPrimitive {
+                        clip_rect: area,
+                        primitive: Primitive::Mesh(mesh),
+                    };
+                    assert_eq!(paint(&rast, [8, 8], clear, &[prim]).pixels(), expected);
+                }
             }
         }
     }

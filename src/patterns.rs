@@ -349,10 +349,6 @@ impl Tracker {
             h.processes.iter().for_each(observe);
         }
         self.live.retain(|_, process| process.seen == now);
-        let floor = self.live.len().max(64);
-        if self.live.capacity() > floor * 4 {
-            self.live.shrink_to(floor * 2);
-        }
     }
 
     pub fn report(&self, seconds: u64) -> Report {
@@ -764,21 +760,6 @@ mod tests {
         s.host.processes.clear();
         tracker.push(start + Duration::from_secs(182), &s, true);
         assert!(tracker.live.is_empty());
-    }
-
-    #[test]
-    fn live_map_shrinks_after_a_transient_process_burst() {
-        let start = Instant::now();
-        let mut tracker = Tracker::default();
-        let mut burst = sample(1024);
-        tracker.push(start, &burst, false);
-        tracker.push(start + Duration::from_secs(1), &burst, true);
-        let peak_cap = tracker.live.capacity();
-        assert!(peak_cap >= 1024);
-        burst.host.processes.truncate(8);
-        tracker.push(start + Duration::from_secs(2), &burst, true);
-        assert_eq!(tracker.live.len(), 8);
-        assert!(tracker.live.capacity() < peak_cap);
     }
 
     #[test]

@@ -20,7 +20,7 @@ void mr_update_command(uint8_t command) {
     if (!input || write(input.fileDescriptor, &command, 1) != 1) setState(0);
 }
 
-// The dashboard may be hidden or waiting for its first Metal frame.
+// The dashboard may be hidden or waiting for its first frame.
 static NSWindow *dashboardWindow(void) {
     for (NSWindow *window in NSApp.windows) {
         if ((window.styleMask & NSWindowStyleMaskTitled) && ![window isKindOfClass:NSPanel.class]) {
@@ -30,7 +30,7 @@ static NSWindow *dashboardWindow(void) {
     return nil;
 }
 
-// eframe shows the first frame before the queued hide runs. Keep the window
+// The runner shows the first frame before the queued hide runs. Keep the window
 // transparent until AppKit confirms the app is hidden.
 static void startHidden(void) {
     NSWindow *window = dashboardWindow();
@@ -126,9 +126,7 @@ bool mr_updates_start(void (*wake)(void)) {
 uint8_t mr_update_state(void) { return state; }
 
 bool mr_update_quiet(void) {
-    @autoreleasepool {
-        return NSApp.hidden && !NSApp.active && NSApp.modalWindow == nil &&
-               NSEvent.pressedMouseButtons == 0 &&
-               runningCopies(NSBundle.mainBundle) == 1;
-    }
+    return NSApp.hidden && !NSApp.active && NSApp.modalWindow == nil &&
+           NSEvent.pressedMouseButtons == 0 &&
+           runningCopies(NSBundle.mainBundle) == 1;
 }

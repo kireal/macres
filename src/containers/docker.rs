@@ -3,83 +3,45 @@
 use super::{Container, Engine};
 use serde::Deserialize;
 use std::{
-    cell::RefCell,
     collections::HashSet,
-    ffi::{CString, c_char, c_int, c_long, c_void},
+    ffi::{CString, c_char, c_long},
     os::unix::{
         ffi::OsStrExt,
         fs::{FileTypeExt, MetadataExt},
     },
     path::{Path, PathBuf},
-    ptr::NonNull,
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 
-const INITIAL_BUF: usize = 8 * 1024;
 const LIST_LIMIT: usize = 4 * 1024 * 1024;
 const STATS_LIMIT: usize = 512 * 1024;
 const MAX_ROWS: usize = 256;
 const ENGINE_BUDGET: Duration = Duration::from_secs(2);
 const CALL_BUDGET: Duration = Duration::from_millis(800);
 
-type WriteFn = unsafe extern "C" fn(*const u8, usize, *mut c_void) -> usize;
-
 unsafe extern "C" {
-    fn mr_docker_open(socket: *const c_char) -> *mut c_void;
-    fn mr_docker_close(handle: *mut c_void);
     fn mr_docker_get(
-        handle: *mut c_void,
+        socket: *const c_char,
         url: *const c_char,
         timeout_ms: c_long,
-        write: WriteFn,
-        ctx: *mut c_void,
+        out: *mut u8,
+        capacity: usize,
         status: *mut c_long,
-    ) -> c_int;
-}
-
-struct WriteCtx<'a> {
-    buf: &'a mut Vec<u8>,
-    limit: usize,
-}
-
-unsafe extern "C" fn write_body(data: *const u8, len: usize, ctx: *mut c_void) -> usize {
-    if len == 0 {
-        return 0;
-    }
-    // SAFETY: `ctx` points to a live `WriteCtx` for the duration of `mr_docker_get`.
-    let ctx = unsafe { &mut *(ctx as *mut WriteCtx<'_>) };
-    if len > ctx.limit.saturating_sub(ctx.buf.len()) || ctx.buf.try_reserve(len).is_err() {
-        return 0;
-    }
-    // SAFETY: libcurl supplies `len` readable bytes for this synchronous callback.
-    let chunk = unsafe { std::slice::from_raw_parts(data, len) };
-    ctx.buf.extend_from_slice(chunk);
-    len
+    ) -> usize;
 }
 
 struct EngineClient<'a> {
-    handle: NonNull<c_void>,
-    buf: RefCell<Vec<u8>>,
+    socket: CString,
     deadline: Instant,
     cancelled: &'a AtomicBool,
-}
-
-impl Drop for EngineClient<'_> {
-    fn drop(&mut self) {
-        // SAFETY: `handle` was created by `mr_docker_open` and is exclusively owned here.
-        unsafe { mr_docker_close(self.handle.as_ptr()) };
-    }
 }
 
 impl<'a> EngineClient<'a> {
     fn new(path: &Path, cancelled: &'a AtomicBool) -> Option<Self> {
         let socket = CString::new(path.as_os_str().as_bytes()).ok()?;
-        // SAFETY: `socket` is a NUL-terminated path copied by libcurl before returning.
-        let handle = NonNull::new(unsafe { mr_docker_open(socket.as_ptr()) })?;
         Some(Self {
-            handle,
-            buf: RefCell::new(Vec::with_capacity(INITIAL_BUF)),
+            socket,
             deadline: Instant::now() + ENGINE_BUDGET,
             cancelled,
         })
@@ -92,50 +54,37 @@ impl<'a> EngineClient<'a> {
         self.deadline.saturating_duration_since(Instant::now())
     }
 
-    fn fetch<T>(
-        &self,
-        endpoint: &str,
-        limit: usize,
-        parse: impl FnOnce(&[u8]) -> Result<T, c_long>,
-    ) -> Result<T, c_long> {
+    fn get(&self, endpoint: &str, limit: usize) -> Result<Vec<u8>, c_long> {
         let timeout = self.remaining().min(CALL_BUDGET).as_millis() as c_long;
         if timeout == 0 {
             return Err(0);
         }
         let url = CString::new(format!("http://localhost/{endpoint}")).map_err(|_| 0)?;
         let mut status = 0;
-        let mut buf = self.buf.borrow_mut();
-        buf.clear();
-        let mut ctx = WriteCtx {
-            buf: &mut buf,
-            limit,
-        };
-        // SAFETY: `handle`, `url`, `ctx`, and `status` live for this synchronous call.
-        let ok = unsafe {
+        let mut body = Vec::<u8>::with_capacity(limit);
+        // SAFETY: both C strings and the exclusive buffer live through this
+        // synchronous call. The bridge sets status and bounds each write.
+        let n = unsafe {
             mr_docker_get(
-                self.handle.as_ptr(),
+                self.socket.as_ptr(),
                 url.as_ptr(),
                 timeout,
-                write_body,
-                (&mut ctx as *mut WriteCtx<'_>).cast(),
+                body.as_mut_ptr(),
+                limit,
                 &mut status,
             )
         };
-        if ok == 0 || buf.is_empty() || buf.len() > limit {
+        if n == 0 || n > limit {
             return Err(status);
         }
-        parse(&buf)
-    }
-
-    #[cfg(test)]
-    fn get(&self, endpoint: &str, limit: usize) -> Result<Vec<u8>, c_long> {
-        self.fetch(endpoint, limit, |body| Ok(body.to_vec()))
+        // SAFETY: the callback wrote exactly these n contiguous bytes.
+        unsafe { body.set_len(n) };
+        Ok(body)
     }
 
     fn list(&self, version: &str) -> Result<Vec<Listing>, c_long> {
-        self.fetch(&format!("{version}/containers/json"), LIST_LIMIT, |body| {
-            serde_json::from_slice(body).map_err(|_| 0)
-        })
+        let body = self.get(&format!("{version}/containers/json"), LIST_LIMIT)?;
+        serde_json::from_slice(&body).map_err(|_| 0)
     }
 
     fn snapshot(&self, name: &str) -> Engine {
@@ -148,8 +97,8 @@ impl<'a> EngineClient<'a> {
         let mut version = String::from("v1.44");
         let mut listings = self.list(&version);
         if matches!(listings, Err(400))
-            && let Ok(Some(advertised)) =
-                self.fetch("version", 64 * 1024, |body| Ok(engine_version(body)))
+            && let Ok(body) = self.get("version", 64 * 1024)
+            && let Some(advertised) = engine_version(&body)
             && advertised != version
         {
             version = advertised;
@@ -174,9 +123,9 @@ impl<'a> EngineClient<'a> {
                     "{version}/containers/{}/stats?stream=false&one-shot=true",
                     row.id
                 );
-                if let Ok(stats) = self.fetch(&endpoint, STATS_LIMIT, |body| {
-                    serde_json::from_slice::<Stats>(body).map_err(|_| 0)
-                }) {
+                if let Ok(body) = self.get(&endpoint, STATS_LIMIT)
+                    && let Ok(stats) = serde_json::from_slice::<Stats>(&body)
+                {
                     row.sampled_at = Some(Instant::now());
                     stats.apply(&mut row);
                 }

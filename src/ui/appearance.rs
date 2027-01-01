@@ -12,7 +12,7 @@ use std::sync::Arc;
 pub(super) fn brand(
     p: &Painter,
     r: Rect,
-    logo: Option<TextureId>,
+    logo: TextureId,
     guides: Option<&super::byte::Byte>,
     pal: &Design,
 ) -> Rect {
@@ -31,14 +31,12 @@ pub(super) fn brand(
     } else {
         match pal.id {
             Skin::Night => {
-                if let Some(logo) = logo {
-                    p.image(
-                        logo,
-                        r,
-                        Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
-                        Color32::WHITE,
-                    );
-                }
+                p.image(
+                    logo,
+                    r,
+                    Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                    Color32::WHITE,
+                );
             }
             Skin::Expanse => {
                 // A flight path crossing the orbit twice.
@@ -104,7 +102,7 @@ pub(super) fn brand(
 
 #[derive(Default)]
 pub(super) struct Artwork {
-    sky: std::cell::RefCell<Option<(Skin, TextureHandle)>>,
+    skies: [std::cell::OnceCell<TextureHandle>; Skin::ALL.len()],
 }
 
 impl Artwork {
@@ -121,37 +119,30 @@ impl Artwork {
                     (strip.width() * 0.14).min(68.),
                 );
             }
-            *self.sky.borrow_mut() = None;
             return;
         }
         let skin = theme.id;
         if matches!(skin, Skin::Winamp | Skin::Studio) {
-            *self.sky.borrow_mut() = None;
             return;
         }
-        let mut slot = self.sky.borrow_mut();
-        let needs_load = !matches!(slot.as_ref(), Some((cached, _)) if *cached == skin);
-        if needs_load {
+        let image = self.skies[skin as usize].get_or_init(|| {
             let sampling = if skin == Skin::Night {
                 TextureOptions::NEAREST
             } else {
                 TextureOptions::LINEAR
             };
-            let handle = pack::preset(skin)
+            pack::preset(skin)
                 .design
                 .banner
                 .as_ref()
                 .expect("preset header")
-                .upload(p.ctx(), skin.name(), sampling);
-            *slot = Some((skin, handle));
-        }
-        let image_id = slot.as_ref().unwrap().1.id();
-        drop(slot);
+                .upload(p.ctx(), skin.name(), sampling)
+        });
         if skin == Skin::Night {
             let width = (r.height() * 12.).min(r.width() - 635.);
             let sky = Rect::from_center_size(r.center() - vec2(10., 0.), vec2(width, r.height()));
             p.image(
-                image_id,
+                image.id(),
                 sky,
                 Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
                 Color32::WHITE,
@@ -178,7 +169,7 @@ impl Artwork {
         let uv = Rect::from_center_size(pos2(0.5 + shift, 0.5), vec2(span, 1.));
         fade(
             p,
-            image_id,
+            image.id(),
             rect(origin, r.top(), visible, r.height()),
             uv,
             80.,
@@ -226,11 +217,6 @@ impl Card {
             swatches: [theme.panel, theme.accent, theme.secondary, theme.memory],
         }
     }
-
-    fn preset(skin: Skin) -> Self {
-        let source = pack::preset(skin);
-        Self::new(&source.design)
-    }
 }
 
 // Keep the five originals in their familiar positions. Limit memory and
@@ -276,7 +262,7 @@ impl Picker {
         self.cards.clear();
         if page == 0 {
             self.cards
-                .extend(Skin::ALL.map(|s| (s.into(), Ok(Card::preset(s)))));
+                .extend(Skin::ALL.map(|s| (s.into(), Ok(Card::new(&s.design())))));
         } else {
             self.cards.extend(
                 self.local
@@ -471,13 +457,7 @@ impl Picker {
                 StrokeKind::Inside,
             );
             let preview = tile.shrink(4.).with_max_y(tile.bottom() - 46.);
-            let thumb = if selected && matches!(*key, Key::Preset(_)) && current.portrait.is_none()
-            {
-                None
-            } else {
-                id.portrait.as_ref()
-            };
-            guides.preview(p, preview, guide.skin, thumb);
+            guides.preview(p, preview, guide.skin, id.portrait.as_ref());
             let y = tile.bottom() - 33.;
             let fg = if selected { pal.accent } else { pal.bright };
             let name = rect(

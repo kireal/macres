@@ -1,4 +1,4 @@
-//! Read-only Metal mirror and interactive dashboard. The network code
+//! Read-only mirror and interactive dashboard. The network code
 //! receives no reference to the app, sampler, archive or input handling.
 mod feed;
 mod frame;

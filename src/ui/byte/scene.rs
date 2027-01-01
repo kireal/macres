@@ -10,7 +10,7 @@ const MINT: u32 = 0x71ffda;
 const ICE: u32 = 0xd1deff;
 
 pub(super) struct Scene {
-    portrait: std::cell::RefCell<Option<(Skin, TextureHandle)>>,
+    portraits: [std::cell::OnceCell<TextureHandle>; Skin::ALL.len()],
     next_blink: f64,
     blinking: bool,
     entered: Option<f64>,
@@ -43,7 +43,7 @@ impl super::Byte {
 impl Scene {
     pub(super) fn new(ctx: &Context) -> Self {
         Self {
-            portrait: std::cell::RefCell::new(None),
+            portraits: Default::default(),
             next_blink: ctx.input(|i| i.time) + 28.,
             blinking: false,
             entered: None,
@@ -52,22 +52,21 @@ impl Scene {
     }
 
     fn texture(&self, ctx: &Context, skin: Skin) -> TextureId {
-        let mut slot = self.portrait.borrow_mut();
-        if !matches!(slot.as_ref(), Some((cached, _)) if *cached == skin) {
-            let sampling = if matches!(skin, Skin::Night | Skin::Winamp) {
-                TextureOptions::NEAREST
-            } else {
-                TextureOptions::LINEAR
-            };
-            let handle = preset(skin)
-                .design
-                .portrait
-                .as_ref()
-                .expect("preset portrait")
-                .upload(ctx, skin.guide().name(), sampling);
-            *slot = Some((skin, handle));
-        }
-        slot.as_ref().unwrap().1.id()
+        self.portraits[skin as usize]
+            .get_or_init(|| {
+                let sampling = if matches!(skin, Skin::Night | Skin::Winamp) {
+                    TextureOptions::NEAREST
+                } else {
+                    TextureOptions::LINEAR
+                };
+                preset(skin)
+                    .design
+                    .portrait
+                    .as_ref()
+                    .expect("preset portrait")
+                    .upload(ctx, skin.guide().name(), sampling)
+            })
+            .id()
     }
 
     fn portrait(
@@ -342,8 +341,7 @@ impl Pixels {
 
     fn pixel(pose: usize, x: i32, y: i32) -> u32 {
         let i = (pose * 160 * 56 + (y * 160 + x) as usize) * 4;
-        let night = preset(Skin::Night);
-        let pixels = night
+        let pixels = preset(Skin::Night)
             .design
             .portrait
             .as_ref()

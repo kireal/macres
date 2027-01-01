@@ -122,7 +122,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_icon(ui::window_icon())
         .with_inner_size(launch.size)
         .with_min_inner_size([740.0, 480.0])
-        .with_clamp_size_to_monitor_size(!capture)
         .with_fullsize_content_view(true)
         .with_title_shown(false)
         .with_titlebar_shown(false)
@@ -137,7 +136,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if positioned {
         viewport = viewport.with_position([frame[0], frame[1]]);
     }
-    let result = render::run(viewport, !positioned, move |ctx| ui::App::new(ctx, launch));
+    let result = render::run(viewport, move |ctx| ui::App::new(ctx, launch));
     if !capture
         && let Err(err) = &result
         && let Ok(text) = std::ffi::CString::new(err.to_string())
