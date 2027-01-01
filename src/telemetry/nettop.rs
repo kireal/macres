@@ -159,6 +159,26 @@ fn open_terminal() -> Option<(File, OwnedFd)> {
     Some((ours, theirs))
 }
 
+/// Starts nettop on `terminal`, as the leader of a session that the terminal controls.
+fn spawn(terminal: OwnedFd) -> Option<Child> {
+    let mut cmd = Command::new("/usr/bin/nettop");
+    cmd.args(ARGS)
+        .stdin(terminal.try_clone().ok()?)
+        .stdout(terminal)
+        .stderr(Stdio::null());
+    // a session of its own, with the terminal as its controlling one: closing it hangs nettop up
+    let session = || unsafe {
+        // `nohup` ignores hangups, and a child would inherit that
+        libc::signal(libc::SIGHUP, libc::SIG_DFL);
+        if libc::setsid() == -1 || libc::ioctl(0, libc::TIOCSCTTY.into(), 0) == -1 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    };
+    // dropping `cmd` closes our copies of nettop's end, so the reader sees it end
+    unsafe { cmd.pre_exec(session) }.spawn().ok()
+}
+
 /// A running nettop and the rates of its latest sample; dropping it stops nettop.
 pub struct NetTop {
     child: Child,
@@ -169,21 +189,7 @@ impl NetTop {
     /// Starts nettop, with a thread reading it; None when it can't start.
     pub fn start() -> Option<Self> {
         let (ours, theirs) = open_terminal()?;
-        let mut cmd = Command::new("/usr/bin/nettop");
-        cmd.args(ARGS)
-            .stdin(theirs.try_clone().ok()?)
-            .stdout(theirs)
-            .stderr(Stdio::null());
-        // a session of its own, with the terminal as its controlling one: closing it hangs nettop up
-        let session = || match unsafe {
-            libc::setsid() != -1 && libc::ioctl(0, libc::TIOCSCTTY.into(), 0) != -1
-        } {
-            true => Ok(()),
-            false => Err(io::Error::last_os_error()),
-        };
-        let child = unsafe { cmd.pre_exec(session) }.spawn().ok()?;
-        drop(cmd); // our copies of nettop's end, so the reader sees it end
-
+        let child = spawn(theirs)?;
         let rates = Arc::new(Mutex::new(None));
         let shared = rates.clone();
         let net = Self { child, rates };
@@ -229,6 +235,27 @@ impl Drop for NetTop {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// As when `nohup` starts MacRes and it is then killed without dropping `NetTop`.
+    #[test]
+    fn nettop_ends_with_its_terminal_even_if_macres_ignores_hangups() {
+        let (ours, theirs) = open_terminal().unwrap();
+        let previous = unsafe { libc::signal(libc::SIGHUP, libc::SIG_IGN) };
+        let child = spawn(theirs);
+        unsafe { libc::signal(libc::SIGHUP, previous) };
+        let mut child = child.unwrap();
+        drop(ours);
+
+        let start = Instant::now();
+        let mut ended = false;
+        while !ended && start.elapsed() < Duration::from_secs(5) {
+            thread::sleep(Duration::from_millis(20));
+            ended = child.try_wait().unwrap().is_some();
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(ended, "nettop outlived its terminal");
+    }
 
     #[test]
     fn lines_give_the_pid_and_the_bytes() {
