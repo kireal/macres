@@ -136,16 +136,18 @@ impl Dashboard<'_> {
         }
     }
 
-    pub(super) fn instrument(&self, ui: &Ui, r: Rect, kind: Instrument) -> bool {
+    pub(super) fn instrument(&self, ui: &Ui, kind: Instrument, response: Response) -> bool {
         let pal = palette(ui.ctx());
         let (title, glyph, accent) = kind.style(&pal);
-        let response = click(ui, r, ("panel", kind));
+        let r = response.rect;
         let p = ui.painter().with_clip_rect(r.expand(2.0));
-        let hovered = response.hovered() || response.has_focus();
+        let hovered = !response.dragged() && (response.hovered() || response.has_focus());
         panel(
             &p,
             r,
-            if hovered {
+            if response.dragged() {
+                accent
+            } else if hovered {
                 blend(pal.edge, accent, 0.72)
             } else {
                 pal.edge

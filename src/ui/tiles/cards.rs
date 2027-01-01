@@ -37,8 +37,8 @@ impl Grid {
             .area
             .with_min_y(self.area.top() + bar)
             .with_max_y(self.area.top() + self.height(tiles));
-        let first = (self.top - bar).max((r.height() - self.gap) * 0.5).round();
-        tiles.cells(r, first, self.gap)
+        let first = (self.top - bar).max((r.height() - CHART_GAP) * 0.5).round();
+        tiles.cells(r, first, CHART_GAP)
     }
 
     fn grip(&self, tiles: Tiles, i: usize, r: Rect) -> Rect {
@@ -170,7 +170,7 @@ impl Editor {
                     label = format!("Size {}", view.layout[i].size.label());
                 } else if let Some(&(to, _)) = cells
                     .iter()
-                    .find(|(_, r)| r.expand(gap * 0.5).contains(pos))
+                    .find(|(_, r)| r.expand(CHART_GAP * 0.5).contains(pos))
                 {
                     view.move_to(i, to);
                     let slot = view.layout[..view.selected]
@@ -231,7 +231,7 @@ impl Editor {
     }
 }
 
-fn drag_label(ui: &Ui, pos: Pos2, kind: Kind, label: &str) {
+pub(super) fn drag_label(ui: &Ui, pos: Pos2, kind: Kind, label: &str) {
     let pal = palette(ui.ctx());
     let (title, glyph, ink) = kind.style(&pal);
     let p = ui

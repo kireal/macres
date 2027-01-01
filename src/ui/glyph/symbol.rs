@@ -169,6 +169,13 @@ pub(super) fn paint(glyph: Glyph, p: &Painter, center: Pos2, size: f32, ink: Col
             outline(&[(-5, -8), (5, -8), (4, -2), (7, 2), (-7, 2), (-4, -2)]);
             line((0, 2), (0, 9));
         }
+        Glyph::ChartSizes => {
+            frame((-9, -7), (9, 7), 2.);
+            line((-9, 0), (9, 0));
+            for x in [-1, 4] {
+                line((x, -7), (x, 7));
+            }
+        }
         Glyph::Settings => {
             // Repeat one tooth around the hub. Keep open space around the bore.
             let mut rim = Vec::with_capacity(32);

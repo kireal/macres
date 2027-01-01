@@ -126,7 +126,12 @@ impl Divider {
         if hot {
             let line = match self {
                 Self::List => rect(strip.left(), strip.center().y, strip.width(), 1.),
-                Self::Charts(_) => rect(strip.center().x, strip.top(), 1., strip.height()),
+                Self::Charts(_) => rect(
+                    strip.center().x - 1.,
+                    strip.top() + 14.,
+                    1.,
+                    strip.height() - 28.,
+                ),
             };
             fill(ui.painter(), line, blend(pal.base, pal.accent, 0.6));
         }

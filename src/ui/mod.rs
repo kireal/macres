@@ -745,7 +745,8 @@ impl App {
                 self.dialog = Some(Dialog::Process(id));
             }
         }
-        if key(Key::Escape) {
+        // Escape already stopped a drag. Leave the current filter and view alone.
+        if ctx.drag_stopped_id().is_none() && key(Key::Escape) {
             let active = match self.table.pane {
                 Pane::Swarm => self.card_tree.as_mut(),
                 Pane::Processes => self.local_tree.as_mut(),
@@ -908,14 +909,23 @@ impl App {
         })
     }
 
+    fn controls_origin(&self, r: Rect, sidebar: bool) -> f32 {
+        // Studio keeps Settings in the sidebar and the guide on the right.
+        r.right()
+            - match (sidebar, self.monitor.advising()) {
+                (true, true) => 113.,
+                (true, false) => 8.,
+                (false, _) => 51.,
+            }
+    }
+
     fn controls_left(&self, r: Rect, sidebar: bool) -> f32 {
-        let width = match (sidebar, self.monitor.advising()) {
-            (true, true) => 274.,
-            (true, false) => 169.,
-            (false, true) => 316.,
-            (false, false) => 212.,
+        let guide = if !sidebar && self.monitor.advising() {
+            104.
+        } else {
+            0.
         };
-        r.right() - width
+        self.controls_origin(r, sidebar) - 203. - guide
     }
 
     fn header(&mut self, ui: &Ui, r: Rect, restore_sidebar: bool) {
@@ -1064,11 +1074,7 @@ impl App {
         let pal = palette(ctx);
         let p = ui.painter();
         let y = r.center().y;
-        let origin = if sidebar {
-            self.controls_left(r, true) + 161.
-        } else {
-            r.right() - 51.
-        };
+        let origin = self.controls_origin(r, sidebar);
         if !sidebar
             && button(
                 ui,
@@ -1147,10 +1153,11 @@ impl App {
                 }
             }
         });
+        let sizes = self.chart_size_button(ui, speed);
         let first = if self.monitor.advising() {
-            self.guide_button(ui, sidebar, origin, speed)
+            self.guide_button(ui, sidebar, origin, sizes)
         } else {
-            speed
+            sizes
         };
         if sidebar {
             return;
@@ -1177,11 +1184,11 @@ impl App {
         }
     }
 
-    fn guide_button(&mut self, ui: &Ui, sidebar: bool, origin: f32, speed: Rect) -> Rect {
+    fn guide_button(&mut self, ui: &Ui, sidebar: bool, origin: f32, sizes: Rect) -> Rect {
         let ctx = ui.ctx();
         let pal = palette(ctx);
         let p = ui.painter();
-        let y = speed.center().y;
+        let y = sizes.center().y;
         let name = pal.guide.name();
         let width = p.layout_no_wrap(name.into(), sans(14.), pal.text).size().x;
         // Give longer names the full button instead of cutting them off
@@ -1191,7 +1198,7 @@ impl App {
             rect(origin + 2., y - 17., 95., 34.)
         } else {
             let w = if text_only { 95. } else { 84. };
-            rect(speed.left() - 8. - w, y - 17., w, 34.)
+            rect(sizes.left() - 8. - w, y - 17., w, 34.)
         };
         let talk = click(ui, guide, "toggle-byte");
         let active = self.byte_docked(ctx);

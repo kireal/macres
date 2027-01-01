@@ -15,6 +15,7 @@ use egui::*;
 
 const MIN_CHART_WIDTH: f32 = 230.;
 const WIDTH_STEP: f32 = 16.;
+const CHART_GAP: f32 = 4.;
 
 fn columns(count: usize) -> usize {
     if count == 4 { 2 } else { 3 }
@@ -29,6 +30,13 @@ enum Size {
 
 impl Size {
     const ALL: [Self; 3] = [Self::Small, Self::Medium, Self::Large];
+
+    fn standard(chart: Instrument) -> Self {
+        match chart {
+            Instrument::Cpu | Instrument::Power => Self::Large,
+            _ => Self::Medium,
+        }
+    }
 
     fn label(self) -> &'static str {
         match self {
@@ -133,10 +141,7 @@ impl Default for Tiles {
     fn default() -> Self {
         Self::Local(Instrument::ALL.map(|kind| Tile {
             kind: Kind::Chart(kind),
-            size: match kind {
-                Instrument::Cpu | Instrument::Power => Size::Large,
-                _ => Size::Medium,
-            },
+            size: Size::standard(kind),
             visible: true,
             width: 0,
         }))
@@ -170,9 +175,29 @@ impl Tiles {
         self.iter().any(|t| t.kind == Kind::Processes && t.visible)
     }
 
+    fn has_chart_pair(&self) -> bool {
+        self.iter()
+            .filter(|t| t.visible && t.kind != Kind::Processes)
+            .nth(1)
+            .is_some()
+    }
+
     pub fn show_processes(&mut self) {
         if let Some(tile) = self.iter_mut().find(|t| t.kind == Kind::Processes) {
             tile.visible = true;
+        }
+    }
+
+    fn restore_chart_sizes(&mut self) {
+        let swarm = matches!(self, Self::Swarm(_));
+        for tile in self.iter_mut().filter(|t| t.visible) {
+            if let Kind::Chart(chart) = tile.kind {
+                tile.set_size(if swarm {
+                    Size::Medium
+                } else {
+                    Size::standard(chart)
+                });
+            }
         }
     }
 
@@ -285,6 +310,53 @@ impl Tiles {
             },
             1 | 2 => top,
             _ => top + gap + bottom,
+        }
+    }
+
+    fn chart_id(&self, kind: Kind) -> Id {
+        Id::unique(("dashboard-chart", matches!(self, Self::Swarm(_)), kind))
+    }
+
+    // Hit-test the original cells on every frame. The preview can have
+    // different widths, so using it as the target would make tiles jump.
+    fn drag_chart(&mut self, ui: &Ui, area: Rect, top: f32) -> Option<Self> {
+        let ctx = ui.ctx();
+        let id = ctx.dragged_id().or_else(|| ctx.drag_stopped_id())?;
+        let from = self
+            .iter()
+            .position(|t| t.visible && self.chart_id(t.kind) == id)?;
+        let response = ctx.read_response(id)?;
+        let held = response.dragged_by(PointerButton::Primary);
+        if !held
+            && (!response.drag_stopped_by(PointerButton::Primary)
+                || ctx.input(|i| i.key_pressed(Key::Escape)))
+        {
+            return None;
+        }
+        let pos = ctx.pointer_interact_pos()?;
+        let mut view = *self;
+        let cells = self.cells(area, top, CHART_GAP);
+        let target = cells.iter().find(|&&(i, r)| {
+            self[i].kind != Kind::Processes && r.expand(CHART_GAP * 0.5).contains(pos)
+        });
+        if let Some(&(to, _)) = target
+            && to != from
+        {
+            view.move_to(from, to);
+            view.retain_widths(*self);
+        }
+        if held {
+            ctx.set_cursor_icon(CursorIcon::Grabbing);
+            let hint = match target {
+                Some(&(to, _)) if to == from => "Drag to move",
+                Some(_) => "Drop to move",
+                None => "Release to cancel",
+            };
+            cards::drag_label(ui, pos, self[from].kind, hint);
+            Some(view)
+        } else {
+            *self = view;
+            None
         }
     }
 
@@ -413,8 +485,8 @@ impl Tiles {
         }
     }
 
-    fn chart_cells(&mut self, ui: &Ui, area: Rect, top: f32, gap: f32) -> Vec<(usize, Rect)> {
-        let mut cells = self.cells(area, top, gap);
+    fn chart_cells(&mut self, ui: &Ui, area: Rect, top: f32) -> Vec<(usize, Rect)> {
+        let mut cells = self.cells(area, top, CHART_GAP);
         let cols = columns(cells.len());
         'rows: for row in cells.chunks_mut(cols) {
             for col in 0..row.len() - 1 {
@@ -426,18 +498,11 @@ impl Tiles {
                         for (i, _) in row {
                             self[*i].width = 0;
                         }
-                        cells = self.cells(area, top, gap);
+                        cells = self.cells(area, top, CHART_GAP);
                     }
                     None => continue,
                 }
                 break 'rows;
-            }
-        }
-        for row in cells.chunks(cols) {
-            for pair in row.windows(2) {
-                let (i, r) = pair[0];
-                let strip = Rect::from_min_max(r.right_top(), pair[1].1.left_bottom());
-                Divider::Charts(i).draw(ui, strip, true);
             }
         }
         cells
@@ -504,6 +569,37 @@ impl Tiles {
 }
 
 impl App {
+    pub(super) fn chart_size_button(&mut self, ui: &Ui, speed: Rect) -> Rect {
+        if self.table.expanded {
+            return speed;
+        }
+        let (tiles, editor) = self.active_layout();
+        let mut layout = editor.as_ref().map_or(*tiles, Editor::layout);
+        if !layout.has_chart_pair() {
+            return speed;
+        }
+        let sizes = rect(speed.left() - 42., speed.top(), 34., 34.);
+        if button(
+            ui,
+            sizes,
+            "chart-sizes",
+            Glyph::ChartSizes,
+            false,
+            "Restore default chart sizes without changing the order or hidden charts",
+        ) {
+            layout.restore_chart_sizes();
+            if let Some(editor) = editor {
+                editor.change(editor::Draft {
+                    layout,
+                    ..editor.draft
+                });
+            } else {
+                *tiles = layout;
+            }
+        }
+        sizes
+    }
+
     pub(super) fn show_tiles(
         &mut self,
         ui: &mut Ui,
@@ -535,13 +631,13 @@ impl App {
             const MIN_ROW: f32 = 130.;
             let two_rows = count > 3;
             let min = if two_rows {
-                2. * MIN_ROW + gap
+                2. * MIN_ROW + CHART_GAP
             } else {
                 MIN_ROW
             };
             let height = self.list_split(ui, area, gap, normal, min, density);
             let top = if two_rows {
-                let rows = height - gap;
+                let rows = height - CHART_GAP;
                 (rows * top / (top + bottom))
                     .round()
                     .clamp(MIN_ROW, rows - MIN_ROW)
@@ -563,26 +659,50 @@ impl App {
         {
             self.edit_layout();
         }
-        let interactive = !swarm
-            && self.dialog.is_none()
-            && self.capture.is_none()
-            && !Popup::is_any_open(ui.ctx());
-        let cells = if interactive {
-            self.tiles.chart_cells(ui, r, top, gap)
+        self.show_charts(ui, r, top, swarm);
+        (height, density)
+    }
+
+    fn show_charts(&mut self, ui: &mut Ui, r: Rect, top: f32, swarm: bool) {
+        let interactive =
+            self.dialog.is_none() && self.capture.is_none() && !Popup::is_any_open(ui.ctx());
+        let (layout, _) = self.active_layout();
+        // Swarm charts have no detail action, so keep them out of the tab order.
+        let mut sense = if interactive && !swarm {
+            Sense::click()
         } else {
-            tiles.cells(r, top, gap)
+            Sense::hover()
         };
-        let tiles = *self.active_layout().0;
-        for (i, panel) in cells {
+        let mut preview = if interactive && layout.has_chart_pair() {
+            sense |= Sense::CLICK | Sense::DRAG;
+            layout.drag_chart(ui, r, top)
+        } else {
+            None
+        };
+        let tiles = preview.as_mut().unwrap_or(layout);
+        let cells = if interactive && !swarm {
+            tiles.chart_cells(ui, r, top)
+        } else {
+            tiles.cells(r, top, CHART_GAP)
+        };
+        let tiles = *tiles;
+        for &(i, panel) in &cells {
             let kind = tiles[i].kind;
             match kind {
                 Kind::Processes => self.swarm_processes(ui, panel),
-                Kind::Chart(chart) if swarm => {
-                    self.swarm
-                        .overview_graph(ui, panel, chart, self.window, self.glide);
-                }
                 Kind::Chart(chart) => {
-                    if self.dashboard().instrument(ui, panel, chart) {
+                    let response = ui.interact(panel, tiles.chart_id(kind), sense);
+                    if response.hovered() && !response.dragged() && sense.senses_click() {
+                        ui.ctx().set_cursor_icon(if swarm {
+                            CursorIcon::Grab
+                        } else {
+                            CursorIcon::PointingHand
+                        });
+                    }
+                    if swarm {
+                        self.swarm
+                            .overview_graph(ui, response, chart, self.window, self.glide);
+                    } else if self.dashboard().instrument(ui, chart, response) {
                         self.dialog = Some(Dialog::Instrument(chart));
                     }
                 }
@@ -591,7 +711,16 @@ impl App {
                 *self.active_layout().1 = Some(editor);
             }
         }
-        (height, density)
+        // Draw last so the border wins over the two draggable chart bodies.
+        if interactive && !swarm {
+            for row in cells.chunks(columns(cells.len())) {
+                for &(i, panel) in &row[..row.len() - 1] {
+                    let edge =
+                        Rect::from_center_size(panel.right_center(), vec2(12., panel.height()));
+                    Divider::Charts(i).draw(ui, edge, true);
+                }
+            }
+        }
     }
 }
 

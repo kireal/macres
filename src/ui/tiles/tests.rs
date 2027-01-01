@@ -97,6 +97,133 @@ fn chart_dividers(ctx: &Context) -> Vec<Rect> {
 }
 
 #[test]
+fn dashboard_drag_previews_the_move_and_only_a_drop_commits() {
+    let (ctx, mut app) = fixture();
+    let size = vec2(1280., 840.);
+    app.tiles[1].visible = false;
+    app.table.search("Worker".into());
+    let initial = app.tiles;
+    render(&ctx, &mut app, size, vec![]);
+    let chart = |i: Instrument| {
+        ctx.read_response(initial.chart_id(Kind::Chart(i)))
+            .unwrap()
+            .rect
+    };
+    let from = chart(Instrument::Cpu).center();
+    let disk = chart(Instrument::Disk);
+    let to = disk.center();
+    let list = divider(&ctx);
+    let press = |pos, down| pointer(pos, PointerButton::Primary, down);
+    for cancel in [true, false] {
+        render(&ctx, &mut app, size, press(from, true));
+        let preview = render(&ctx, &mut app, size, vec![Event::PointerMoved(to)]);
+        assert_eq!(preview.platform_output.cursor_icon, CursorIcon::Grabbing);
+        assert_eq!(app.tiles, initial);
+        // The title moved into the bottom row, above the pointer's drag label.
+        assert!(
+            labels(&preview).any(|(s, r)| s == "CPU" && (disk.top()..to.y).contains(&r.center().y))
+        );
+        if cancel {
+            render(&ctx, &mut app, size, vec![key(Key::Escape)]);
+        }
+        render(&ctx, &mut app, size, press(to, false));
+        assert!(app.dialog.is_none() && app.tile_editor.is_none());
+        assert_eq!(divider(&ctx), list);
+        assert_eq!(app.table.filter, "Worker");
+        if cancel {
+            assert_eq!(app.tiles, initial);
+        }
+    }
+    assert_eq!(
+        app.tiles.encode(),
+        "memory:M,-gpu:M,power:L,network:M,disk:M,cpu:L"
+    );
+    click_at(&ctx, &mut app, size, chart(Instrument::Cpu).center());
+    assert_eq!(app.dialog, Some(Dialog::Instrument(Instrument::Cpu)));
+}
+
+#[test]
+fn chart_sizes_keep_order_hidden_presets_and_list_height_and_support_undo() {
+    let (ctx, mut app) = fixture();
+    let size = vec2(1280., 840.);
+    app.tiles = Tiles::parse("disk:L,-gpu:S,power:S,memory:S,cpu:M,network:L").unwrap();
+    for (tile, width) in app.tiles.iter_mut().zip([410, 0, 400, 416, 600, 638]) {
+        tile.width = width;
+    }
+    app.list_height_delta = 31;
+    let original = app.tiles;
+    let expected = Tiles::parse("disk:M,-gpu:S,power:L,memory:M,cpu:L,network:M").unwrap();
+    render(&ctx, &mut app, size, vec![]);
+    let list = divider(&ctx);
+    let reset = ctx
+        .read_response(ViewportId::ROOT.root_ui_id().with("chart-sizes"))
+        .unwrap()
+        .rect
+        .center();
+    app.edit_layout();
+    render(&ctx, &mut app, size, vec![]);
+    click_at(&ctx, &mut app, size, reset);
+    assert_eq!(draft(&app), expected);
+    assert_eq!(app.tiles, original);
+    click_label(&ctx, &mut app, size, "Undo");
+    assert_eq!(draft(&app), original);
+    click_label(&ctx, &mut app, size, "Cancel");
+    click_at(&ctx, &mut app, size, reset);
+    assert_eq!(app.tiles, expected);
+    assert_eq!(divider(&ctx), list);
+    assert_eq!(app.list_height_delta, 31);
+}
+
+#[test]
+fn swarm_chart_drops_leave_the_process_card_and_local_layout_alone() {
+    let (ctx, mut app) = fixture();
+    app.set_dashboard(true);
+    let size = vec2(960., 630.);
+    app.swarm_tiles = Tiles::parse_swarm("processes:L,cpu:S,memory:L,disk:M,network:S").unwrap();
+    let initial = app.swarm_tiles;
+    render(&ctx, &mut app, size, vec![]);
+    let center = |i| {
+        ctx.read_response(initial.chart_id(Kind::Chart(i)))
+            .unwrap()
+            .rect
+            .center()
+    };
+    let from = center(Instrument::Memory);
+    let to = center(Instrument::Network);
+    for dest in [pos2(85., 134.), pos2(500., 506.), to] {
+        render(
+            &ctx,
+            &mut app,
+            size,
+            pointer(from, PointerButton::Primary, true),
+        );
+        render(&ctx, &mut app, size, vec![Event::PointerMoved(to)]);
+        render(
+            &ctx,
+            &mut app,
+            size,
+            pointer(dest, PointerButton::Primary, false),
+        );
+        if dest != to {
+            assert_eq!(app.swarm_tiles, initial);
+        }
+    }
+    assert_eq!(
+        app.swarm_tiles.encode(),
+        "processes:L,cpu:S,disk:M,network:S,memory:L"
+    );
+    let reset = ctx
+        .read_response(ViewportId::ROOT.root_ui_id().with("chart-sizes"))
+        .unwrap();
+    click_at(&ctx, &mut app, size, reset.rect.center());
+    assert_eq!(
+        app.swarm_tiles.encode(),
+        "processes:L,cpu:M,disk:M,network:M,memory:M"
+    );
+    assert_eq!(app.tiles, Tiles::default());
+}
+
+#[test]
 fn dragging_a_chart_divider_only_changes_its_two_neighbors() {
     let size = vec2(1280., 840.);
     for index in 0..4 {
@@ -105,11 +232,26 @@ fn dragging_a_chart_divider_only_changes_its_two_neighbors() {
         let before = chart_dividers(&ctx);
         assert_eq!(before.len(), 4);
         let list = divider(&ctx);
-        let start = before[index].center();
+        let edge = before[index].center();
+        // The same wide target covers both sides of the visible border.
+        let start = edge + vec2([0., -5., 5., 0.][index], 0.);
         let press = |x, down| pointer(start + vec2(x, 0.), PointerButton::Primary, down);
         render(&ctx, &mut app, size, press(0., true));
-        let left_limit = if index % 2 == 0 { -306. } else { -115. };
-        for (travel, change) in [(-800., left_limit), (800., 115.), (-41., -41.)] {
+        let i = index + index / 2;
+        let panel = |i: usize| {
+            ctx.read_response(app.tiles.chart_id(app.tiles[i].kind))
+                .unwrap()
+                .rect
+        };
+        let (left, right) = (panel(i), panel(i + 1));
+        assert_eq!(edge, left.right_center());
+        assert_eq!(right.left() - left.right(), CHART_GAP);
+        assert_eq!(before[index].width(), 12.);
+        for (travel, change) in [
+            (-800., MIN_CHART_WIDTH - left.width()),
+            (800., right.width() - MIN_CHART_WIDTH),
+            (-41., -41.),
+        ] {
             let out = render(
                 &ctx,
                 &mut app,
@@ -129,7 +271,7 @@ fn dragging_a_chart_divider_only_changes_its_two_neighbors() {
         render(&ctx, &mut app, size, press(56., false));
         render(&ctx, &mut app, size, vec![]);
         let moved = chart_dividers(&ctx)[index].center();
-        assert_eq!(moved, start + vec2(56., 0.));
+        assert_eq!(moved, edge + vec2(56., 0.));
         assert_ne!(app.tiles, Tiles::default());
         assert!(app.dialog.is_none());
         for _ in 0..2 {
@@ -200,7 +342,7 @@ fn keyboard_steps_use_the_displayed_width_after_a_drag() {
     let size = vec2(1280., 840.);
     render(&ctx, &mut app, size, vec![]);
     let start = chart_dividers(&ctx)[0].center();
-    let end = start - vec2(306., 0.);
+    let end = pos2(40., start.y);
     render(
         &ctx,
         &mut app,
@@ -238,13 +380,13 @@ fn keyboard_steps_use_the_displayed_width_after_a_drag() {
 #[test]
 fn a_minimum_width_neighbor_does_not_block_the_resize_key() {
     let (ctx, mut app) = fixture();
-    for (tile, width) in app.tiles.iter_mut().zip([230, 230, 766]) {
+    for (tile, width) in app.tiles.iter_mut().zip([230, 230, 782]) {
         tile.width = width;
     }
     app.edit_layout();
     render(&ctx, &mut app, vec2(1280., 840.), vec![key(Key::Plus)]);
     let row = draft(&app);
-    assert_eq!([row[0].width, row[1].width, row[2].width], [246, 230, 750]);
+    assert_eq!([row[0].width, row[1].width, row[2].width], [246, 230, 766]);
 }
 
 #[test]
@@ -298,7 +440,7 @@ fn list_divider_resizes_both_rows_live_and_commits_the_release_position() {
     let start = initial.left_center() + vec2(72., 3.);
     let press = |pos, down| pointer(pos, PointerButton::Primary, down);
     render(&ctx, &mut app, size, press(start, true));
-    for (travel, change) in [(-500., -110.), (500., 134.), (52., 52.), (-43., -43.)] {
+    for (travel, change) in [(-500., -118.), (500., 134.), (52., 52.), (-43., -43.)] {
         let p = start + vec2(0., travel);
         let out = render(&ctx, &mut app, size, vec![Event::PointerMoved(p)]);
         assert_eq!(out.platform_output.cursor_icon, CursorIcon::ResizeVertical);
@@ -314,7 +456,7 @@ fn list_divider_resizes_both_rows_live_and_commits_the_release_position() {
         };
         assert_eq!(power.bottom(), initial.top() + change);
         assert_eq!(grip().top(), power.bottom());
-        assert_eq!(power.top() - cpu.bottom(), 12.);
+        assert_eq!(power.top() - cpu.bottom(), CHART_GAP);
         assert!(cpu.height() >= 130. && power.height() >= 130.);
         assert_eq!(app.list_height_delta, 0);
     }
@@ -530,7 +672,7 @@ fn footer_drag_resize_hide_restore_and_reset_at_small_size() {
     click_at(&ctx, &mut app, size, small);
     assert_eq!(draft(&app)[0].size, Size::Small);
     render(&ctx, &mut app, size, vec![]);
-    let gpu = draft(&app).cells(rect(10., 112., 940., 286.), 147., 9.)[0].1;
+    let gpu = draft(&app).cells(rect(10., 112., 940., 286.), 147., CHART_GAP)[0].1;
     click_at(
         &ctx,
         &mut app,
@@ -580,14 +722,14 @@ fn move_controls_skip_hidden_tiles_and_themes_preserve_the_order_and_sizes() {
             draft(&app).encode(),
             "network:L,-cpu:M,gpu:S,memory:M,disk:L,-power:S"
         );
-        let first = draft(&app).cells(area, 121., 9.)[0].1.left_bottom();
+        let first = draft(&app).cells(area, 121., CHART_GAP)[0].1.left_bottom();
         click_at(&ctx, &mut app, size, first + vec2(53., -23.));
         assert_eq!(
             draft(&app).encode(),
             "gpu:S,-cpu:M,network:L,memory:M,disk:L,-power:S"
         );
         render(&ctx, &mut app, size, vec![]);
-        let moved = draft(&app).cells(area, 121., 9.)[1].1.left_bottom();
+        let moved = draft(&app).cells(area, 121., CHART_GAP)[1].1.left_bottom();
         click_at(&ctx, &mut app, size, moved + vec2(23., -23.));
         assert_eq!(
             draft(&app).encode(),
@@ -658,7 +800,7 @@ fn narrow_tiles_fit_readings_in_either_row_in_every_theme() {
                 for (text, r) in labels(&frame).filter(|(s, _)| !s.is_empty()) {
                     assert!(
                         app.tiles
-                            .panels(area, height, 9.)
+                            .panels(area, height, CHART_GAP)
                             .any(|(_, panel)| panel.expand(1.).contains_rect(r)),
                         "{text} {r:?} in {theme:?}"
                     );
@@ -925,7 +1067,10 @@ fn a_drag_previews_real_history_and_records_only_the_drop() {
     app.edit_layout();
     let initial = render(&ctx, &mut app, size, vec![]);
     assert!(labels(&initial).any(|(s, _)| s == "66.5%"));
-    let cpu = app.tiles.cells(rect(10., 112., 940., 286.), 147., 9.)[0].1;
+    let cpu = app
+        .tiles
+        .cells(rect(10., 112., 940., 286.), 147., CHART_GAP)[0]
+        .1;
     let from = pos2(cpu.right() - 5., cpu.center().y);
     render(
         &ctx,

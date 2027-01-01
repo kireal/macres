@@ -66,7 +66,11 @@ For the portable ZIP, use `shasum -a 256 MacRes-apple-silicon.zip`. Compare the 
 
 ## Arrange tiles on This Mac
 
-Drag a vertical divider left or right to resize the two charts beside it. Each chart stays at least 230 points wide. Click the divider and use `←` or `→` for 16-point steps. Press `Esc` to cancel a drag. Double-click the divider or press `Return` to restore that row’s S/M/L sizes.
+Drag a chart onto another chart to move it there. The other charts shift as you drag. Release to keep the new order, or press `Esc` or drop outside the charts to cancel. A click still opens details.
+
+Click the **grid button** beside the refresh rate to restore the original chart sizes. CPU and Power get more space. Your order, hidden charts and Processes divider stay in place.
+
+Drag the handle on a chart’s right edge to resize it and its neighbor. Each chart stays at least 230 points wide. Click the handle and use `←` or `→` for 16-point steps. Press `Esc` to cancel a drag. Double-click the handle or press `Return` to restore that row’s S/M/L sizes.
 
 Drag the divider above **Processes** up to see more rows or down for taller graphs. Both resize as you drag. MacRes leaves room for at least three process rows and keeps each graph row at least 130 points tall. Press `Esc` to cancel a drag or double-click the divider to reset it.
 
@@ -74,7 +78,7 @@ Click the divider or press `Tab` to focus it. Use `↑` or `↓` to adjust it by
 
 Click **Layout** beside uptime, press `⌘L` or choose **View → Edit Layout**. You can also right-click a tile to resize or hide it.
 
-- **Move** a chart by dragging it. The other charts make room before you drop it. Release outside the tiles or press `Esc` during a drag to abandon that move. Use the arrow buttons to move one place at a time.
+- **Move** a chart by dragging it or use the arrow buttons to move one place at a time.
 - **Resize** with **S**, **M** or **L**, or drag the handle on the tile’s edge. When a single tile fills the row, drag its bottom handle to change its height.
 - **Hide** a tile with **×**. Click its name under **Add back** to restore its position and size preset. Changing a preset or rearranging charts resets custom widths only in the affected rows.
 - **Presets** offers Essentials, Compute, Transfers and Processes only. Choose **Reset** for the original six tiles.
@@ -91,7 +95,9 @@ The `1`–`6` shortcuts still open CPU, GPU, Memory, Power, Network and Disk I/O
 
 ## Arrange tiles in Swarm
 
-Select **Swarm** at the top of the window or in the Studio sidebar. Click **Layout** beside the host count or press `⌘L`. The editor uses the [same controls as This Mac](#arrange-tiles-on-this-mac). Each dashboard keeps its own layout and unfinished edits.
+Select **Swarm** at the top of the window or in the Studio sidebar. Drag charts to reorder them or click the grid button to restore equal chart sizes. The Processes card stays in place.
+
+Click **Layout** beside the host count or press `⌘L`. The editor uses the [same controls as This Mac](#arrange-tiles-on-this-mac). Each dashboard keeps its own layout and unfinished edits.
 
 - Swarm starts with four charts above the host list. To show **Processes**, choose it under **Add back** and click **Done**. To hide it again, click **×** in Layout or right-click the card and choose **Hide Processes**.
 - Drag **Processes** to the left or right edge. It spans both rows so the list, Usage and Tasks have room. Use **S**, **M** or **L** to change its width.
