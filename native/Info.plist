@@ -17,6 +17,5 @@
     <key>NSHighResolutionCapable</key><true/>
     <key>NSHumanReadableCopyright</key><string>© 2026 kireal and WinRes contributors</string>
     <key>NSLocalNetworkUsageDescription</key><string>Swarm reads resource usage over SSH from hosts you add. Overview and host details show busy processes. History can optionally record their names or keep connections open across views.</string>
-    <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
 </dict>
 </plist>

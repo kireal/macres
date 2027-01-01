@@ -237,9 +237,11 @@ impl Preferences {
                 _ => (),
             }
         }
+        let layout = p.tiles;
         for (tile, width) in p.tiles.iter_mut().zip(widths) {
             tile.width = width;
         }
+        p.tiles.retain_widths(layout);
         p
     }
     pub fn load() -> Self {
@@ -561,7 +563,12 @@ mod tests {
             "tile_widths=[0,420,360,446,0,0]\ntiles=-gpu:S,cpu:L,disk:M,network:L,power:M,memory:S",
         );
         assert_eq!(layout.tiles[1].width, 420);
-        assert_eq!(Preferences::parse("tile_widths=[1,2]").tiles, initial.tiles);
+        for bad in ["[1,2]", "[0,330,460,0,0,0]"] {
+            assert_eq!(
+                Preferences::parse(&format!("tile_widths={bad}")).tiles,
+                initial.tiles
+            );
+        }
         assert_ne!(layout.tiles, initial.tiles);
         let mut changed = initial.clone();
         changed.apply_settings(&crate::control::settings::Request {

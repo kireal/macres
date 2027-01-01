@@ -11,6 +11,13 @@ use std::{
 const MANIFEST: &str = "theme.json";
 const NO_FOLDER: &str = "Cannot read the MacRes Themes folder.";
 
+// A local cache key. Replacing just the bytes of a PNG also changes it.
+pub(super) fn revision(files: &impl Hash) -> u64 {
+    let mut hash = DefaultHasher::new();
+    files.hash(&mut hash);
+    hash.finish()
+}
+
 pub(crate) fn root() -> Result<PathBuf, String> {
     // Unit tests drive the real picker in parallel. Keep its discovery and
     // any test imports out of the user's library, even during cargo test.
@@ -175,11 +182,7 @@ impl Source {
                 }
             }
         }
-        // Detect edits even if an author replaces only one image under the
-        // same filename. This is a local cache key, not a trust decision.
-        let mut hash = DefaultHasher::new();
-        files.hash(&mut hash);
-        design.revision = hash.finish();
+        design.revision = revision(&files);
         Ok(Self { design, files })
     }
 

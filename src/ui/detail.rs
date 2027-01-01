@@ -92,7 +92,9 @@ impl Ending {
             "Back"
         };
         let keep = !button(96.0, close, Glyph::Close);
-        let force = !matches!(self.asked, Some(Err(_))) && button(118.0, "Force end", Glyph::Bolt);
+        // A refused app quit still allows an explicit force request. A gone
+        // process or a permissions error does not.
+        let force = self.can_force() && button(118.0, "Force end", Glyph::Bolt);
         if force || self.asked.is_none() && button(76.0, "End", Glyph::Check) {
             self.asked = Some(end(pid, start, force));
         }
@@ -105,6 +107,24 @@ impl Ending {
             false,
         );
         keep
+    }
+
+    fn can_force(&self) -> bool {
+        match &self.asked {
+            Some(Err(error)) => error.raw_os_error() == Some(libc::EIO),
+            _ => true,
+        }
+    }
+}
+
+#[test]
+fn only_a_failed_app_quit_allows_force_after_an_error() {
+    for code in [libc::EIO, libc::ESRCH, libc::EPERM, libc::EINVAL] {
+        let ending = Ending {
+            process: (123, 456),
+            asked: Some(Err(std::io::Error::from_raw_os_error(code))),
+        };
+        assert_eq!(ending.can_force(), code == libc::EIO);
     }
 }
 

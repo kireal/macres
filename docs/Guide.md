@@ -76,12 +76,12 @@ Click **Layout** beside uptime, press `⌘L` or choose **View → Edit Layout**.
 
 - **Move** a chart by dragging it. The other charts make room before you drop it. Release outside the tiles or press `Esc` during a drag to abandon that move. Use the arrow buttons to move one place at a time.
 - **Resize** with **S**, **M** or **L**, or drag the handle on the tile’s edge. When a single tile fills the row, drag its bottom handle to change its height.
-- **Hide** a tile with **×**. Click its name under **Add back** to restore its position and size.
+- **Hide** a tile with **×**. Click its name under **Add back** to restore its position and size preset. Changing a preset or rearranging charts resets custom widths only in the affected rows.
 - **Presets** offers Essentials, Compute, Transfers and Processes only. Choose **Reset** for the original six tiles.
 
 **Undo** (`⌘Z`) and **Redo** (`⇧⌘Z`) work across moves, size changes and presets. **Done** (`⌘Return`) applies the layout. **Cancel** or `Esc` discards the draft. MacRes saves the applied layout when you close the window or quit.
 
-With the keyboard, use `←` and `→` to select a tile, hold `Shift` to move it, press `+` or `−` to resize and press `Delete` to hide it. Press `A` to focus **Add back**, then `Tab` to choose a tile and `Return` to restore it.
+With the keyboard, use `←` and `→` to select a tile, hold `Shift` to move it, press `+` or `−` to resize and press `Delete` to hide it. In a custom row, `+` and `−` adjust the chart’s current width by up to 16 points. Press `A` to focus **Add back**, then `Tab` to choose a tile and `Return` to restore it.
 
 The `1`–`6` shortcuts still open CPU, GPU, Memory, Power, Network and Disk I/O in that order, even for hidden tiles. Exported snapshots use the default layout. The browser’s Explore view adapts to its screen. Mirror shows your window.
 
@@ -168,7 +168,7 @@ Click a process to open **Process Details** and choose **End process**. MacRes a
 - **End** asks an app to quit so it can offer to save your work. If macOS can’t send the request, MacRes shows an error and leaves the app running. Other processes receive a request to stop, which they can ignore.
 - **Force end** stops the process at once. Unsaved work is lost.
 
-macOS only lets you end processes that you own. A group of several processes has no **End process** button, so press `G` to list them separately first. You can only end processes on this Mac, not on saved hosts.
+MacRes uses your current permissions. If a process requires administrator approval, use Activity Monitor. To end one process in a group, press `G` to list them separately first. **End process** is available only on this Mac.
 
 ### See what uses CPU and memory
 

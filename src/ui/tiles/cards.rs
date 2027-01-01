@@ -104,7 +104,26 @@ impl Editor {
             count,
             hidden: count < self.draft.layout.len(),
         };
-        let cells = grid.cells(self.draft.layout);
+        let mut cells = grid.cells(self.draft.layout);
+        if self.width_step != 0. {
+            let step = std::mem::take(&mut self.width_step);
+            let mut next = self.draft;
+            let cols = columns(cells.len());
+            for row in cells.chunks_mut(cols) {
+                let Some(col) = row.iter().position(|c| c.0 == next.selected) else {
+                    continue;
+                };
+                // Prefer the nearest neighbor with room to give.
+                let other = (0..row.len())
+                    .filter(|&i| i != col && (step < 0. || row[i].1.width() > MIN_CHART_WIDTH))
+                    .min_by_key(|&i| i.abs_diff(col));
+                if let Some(i) = other {
+                    next.layout.shift(row, col, i, step, true);
+                }
+                break;
+            }
+            self.change(next);
+        }
         let mut view = self.draft;
         let mut dragging = None;
         // Always hit-test the original positions, even while showing the
@@ -162,6 +181,7 @@ impl Editor {
                 } else {
                     label = "Release to cancel".into();
                 }
+                view.layout.retain_widths(self.draft.layout);
                 if held {
                     ui.ctx()
                         .set_cursor_icon(if resize { cursor } else { CursorIcon::Grabbing });
@@ -269,7 +289,7 @@ impl Draft {
         );
         for (n, size) in Size::ALL.into_iter().enumerate() {
             let cell = rect(x + 32. + n as f32 * 27., y - 12., 26., 24.);
-            if choice(ui, cell, id, size.label(), tile.size == size) {
+            if choice(ui, cell, id, size.label(), tile.uses(size)) {
                 next.layout[i].set_size(size);
                 next.selected = i;
             }

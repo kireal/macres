@@ -119,7 +119,10 @@ bool mr_surface_begin_frame(
         }
         void *base = IOSurfaceGetBaseAddress(surf);
         size_t stride = IOSurfaceGetBytesPerRow(surf);
-        if (!base || stride < (size_t)width * 4) {
+        // Validate the whole Rust pixel slice here, while we can still unlock
+        // on failure. A successful return always transfers the lock.
+        if (!base || stride < (size_t)width * 4 || stride > UINT32_MAX ||
+            stride % sizeof(uint32_t) || height > PTRDIFF_MAX / stride) {
             IOSurfaceUnlock(surf, 0, NULL);
             return false;
         }

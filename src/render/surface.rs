@@ -73,15 +73,15 @@ impl Surface {
                 &raw mut stride_bytes,
             )
         };
-        let old = self.contents.begin([width as usize, height as usize]);
-        if !ok || ptr.is_null() || stride_bytes % 4 != 0 {
+        if !ok {
             self.contents = Contents::default();
             return None;
         }
+        let old = self.contents.begin([width as usize, height as usize]);
         let stride_px = (stride_bytes / 4) as usize;
-        let len = stride_px.checked_mul(height as usize)?;
-        // SAFETY: `IOSurfaceLock` succeeded; base address is 16-byte aligned and covers
-        // `stride_bytes * height` bytes until `mr_surface_end_frame` unlocks it.
+        let len = stride_px * height as usize;
+        // SAFETY: begin_frame validates the pointer, stride and byte length.
+        // The IOSurface stays locked until LockedFrame presents or drops.
         let pixels = unsafe { std::slice::from_raw_parts_mut(ptr.cast::<u32>(), len) };
         Some(LockedFrame {
             surface: self,

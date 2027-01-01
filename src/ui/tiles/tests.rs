@@ -195,6 +195,100 @@ fn saved_proportions_survive_a_narrow_window_and_yield_to_presets() {
 }
 
 #[test]
+fn keyboard_steps_use_the_displayed_width_after_a_drag() {
+    let (ctx, mut app) = fixture();
+    let size = vec2(1280., 840.);
+    render(&ctx, &mut app, size, vec![]);
+    let start = chart_dividers(&ctx)[0].center();
+    let end = start - vec2(306., 0.);
+    render(
+        &ctx,
+        &mut app,
+        size,
+        pointer(start, PointerButton::Primary, true),
+    );
+    render(&ctx, &mut app, size, vec![Event::PointerMoved(end)]);
+    render(
+        &ctx,
+        &mut app,
+        size,
+        pointer(end, PointerButton::Primary, false),
+    );
+    let custom = app.tiles;
+    assert_eq!(custom[0].width, 230);
+    app.edit_layout();
+    let press = |app: &mut App, k| {
+        render(&ctx, app, size, vec![key(k)]);
+        draft(app)[0].width
+    };
+    assert_eq!(press(&mut app, Key::Minus), 230);
+    assert_eq!(press(&mut app, Key::Plus), 246);
+    assert_eq!(press(&mut app, Key::Minus), 230);
+    assert_eq!(draft(&app), custom);
+    render(
+        &ctx,
+        &mut app,
+        size,
+        vec![shortcut(Key::Z, Modifiers::COMMAND)],
+    );
+    assert_eq!(draft(&app)[0].width, 246);
+    assert_eq!(app.tiles, custom);
+}
+
+#[test]
+fn a_minimum_width_neighbor_does_not_block_the_resize_key() {
+    let (ctx, mut app) = fixture();
+    for (tile, width) in app.tiles.iter_mut().zip([230, 230, 766]) {
+        tile.width = width;
+    }
+    app.edit_layout();
+    render(&ctx, &mut app, vec2(1280., 840.), vec![key(Key::Plus)]);
+    let row = draft(&app);
+    assert_eq!([row[0].width, row[1].width, row[2].width], [246, 230, 750]);
+}
+
+#[test]
+fn layout_changes_only_reset_rows_that_changed() {
+    let (ctx, mut app) = fixture();
+    let size = vec2(1280., 840.);
+    for (tile, width) in app.tiles.iter_mut().zip([436, 330, 460, 651, 230, 345]) {
+        tile.width = width;
+    }
+    let original = app.tiles;
+    let apply = |edit| {
+        let mut editor = Editor::new(original);
+        editor.change(edit);
+        editor.layout()
+    };
+    let mut edit = editor::Draft::new(original);
+    edit.move_to(0, 1);
+    let moved = apply(edit);
+    assert!(moved[..3].iter().all(|t| t.width == 0));
+    assert_eq!(moved[3..], original[3..]);
+    edit = editor::Draft::new(original);
+    edit.move_to(0, 3);
+    assert!(apply(edit).iter().all(|t| t.width == 0));
+    edit = editor::Draft::new(original);
+    edit.layout[0].set_size(Size::Medium);
+    let preset = apply(edit);
+    assert!(preset[..3].iter().all(|t| t.width == 0));
+    assert_eq!(preset[3..], original[3..]);
+    edit = editor::Draft::new(original);
+    edit.hide(5);
+    let mut hidden = apply(edit);
+    assert_eq!(hidden[..3], original[..3]);
+    assert!(hidden[3..].iter().all(|t| t.width == 0));
+    hidden[3].width = 700;
+    hidden[4].width = 538;
+    app.tile_editor = Some(Editor::new(hidden));
+    render(&ctx, &mut app, size, vec![]);
+    click_label(&ctx, &mut app, size, "DISK I/O");
+    assert!(draft(&app)[5].visible);
+    assert_eq!(draft(&app)[..3], original[..3]);
+    assert!(draft(&app)[3..].iter().all(|t| t.width == 0));
+}
+
+#[test]
 fn list_divider_resizes_both_rows_live_and_commits_the_release_position() {
     let (ctx, mut app) = fixture();
     let size = vec2(1280., 840.);

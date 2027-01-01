@@ -233,10 +233,16 @@ impl Dashboard<'_> {
             Instrument::Memory => (Metric::Memory, percent(h.memory.used, h.memory.total)),
             _ => unreachable!(),
         };
-        let facts = self.facts(kind, &pal);
+        let title_hovered = hovered && ui.rect_contains_pointer(r.with_max_y(body.top()));
+        let compact = r.height() < 180.;
+        let facts = if !compact || title_hovered {
+            self.facts(kind, &pal)
+        } else {
+            Vec::new()
+        };
         // A percentage tile can move into the shorter row. Give its
         // reading the subtitle slot so the history still has room.
-        if r.height() < 180. {
+        if compact {
             let text = fmt::percent(value);
             let font = mono(15.);
             let color = if pal.id == Skin::Studio {
@@ -286,7 +292,7 @@ impl Dashboard<'_> {
             }
         }
         let clicked = response.clicked();
-        if hovered && !facts.is_empty() && ui.rect_contains_pointer(r.with_max_y(body.top())) {
+        if title_hovered && !facts.is_empty() {
             let facts: Vec<_> = facts.into_iter().map(|fact| fact.text).collect();
             response.on_hover_text(facts.join("   ·   "));
         }

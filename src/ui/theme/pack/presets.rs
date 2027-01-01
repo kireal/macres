@@ -1,10 +1,7 @@
 //! Both the app and standalone CLI embed the checked-in packs. The bundle
 //! ships the same folders as readable examples. Local packs stay editable.
 use super::{Design, Key, Manifest, Skin, Source};
-use std::{
-    hash::{DefaultHasher, Hash, Hasher},
-    sync::OnceLock,
-};
+use std::sync::OnceLock;
 
 fn static_files(skin: Skin) -> &'static [(&'static str, &'static [u8])] {
     macro_rules! bundle {
@@ -39,7 +36,6 @@ pub(crate) fn metadata(skin: Skin) -> &'static Design {
         let json = preset_file(skin, "theme.json").expect("bundled theme.json");
         let manifest: Manifest = serde_json::from_slice(json).expect("validated bundled manifest");
         let mut design = manifest.resolve().expect("validated bundled design");
-        // The same revision as Source::resolve, which also decodes the files.
         let mut files = vec![("theme.json", json)];
         let names = [manifest.header, manifest.mark, manifest.guide.portrait];
         for name in names.iter().flatten() {
@@ -47,9 +43,7 @@ pub(crate) fn metadata(skin: Skin) -> &'static Design {
                 files.push((name, preset_file(skin, name).expect("bundled asset")));
             }
         }
-        let mut hash = DefaultHasher::new();
-        files.hash(&mut hash);
-        design.revision = hash.finish();
+        design.revision = super::files::revision(&files);
         design
     })
 }

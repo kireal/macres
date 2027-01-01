@@ -52,6 +52,7 @@ pub(in crate::ui) struct Editor {
     pub(super) past: Vec<Draft>,
     pub(super) future: Vec<Draft>,
     pub(super) focus_add: bool,
+    pub(super) width_step: f32,
 }
 
 #[derive(PartialEq, Eq)]
@@ -67,6 +68,7 @@ impl Editor {
             past: Vec::new(),
             future: Vec::new(),
             focus_add: false,
+            width_step: 0.,
         }
     }
 
@@ -74,8 +76,9 @@ impl Editor {
         self.draft.layout
     }
 
-    pub(super) fn change(&mut self, draft: Draft) {
+    pub(super) fn change(&mut self, mut draft: Draft) {
         if draft.layout != self.draft.layout {
+            draft.layout.retain_widths(self.draft.layout);
             if self.past.len() == 100 {
                 self.past.remove(0);
             }
@@ -131,12 +134,20 @@ impl Editor {
                 }
             }
             let key = |k| hit(Modifiers::NONE, k);
+            let mut resize = |step| {
+                if next.layout[next.selected].width == 0 {
+                    next.resize(step);
+                } else {
+                    // Apply the step to the actual card widths during layout.
+                    self.width_step = step as f32 * WIDTH_STEP;
+                }
+            };
             if key(Key::A) {
                 self.focus_add = next.layout.iter().any(|t| !t.visible);
             } else if key(Key::Minus) {
-                next.resize(-1);
+                resize(-1);
             } else if key(Key::Plus) || key(Key::Equals) {
-                next.resize(1);
+                resize(1);
             } else if key(Key::Backspace) || key(Key::Delete) {
                 next.hide(i);
             }
@@ -162,7 +173,7 @@ impl Tiles {
             let mut open = ui.button("Edit Layout").clicked();
             ui.separator();
             for (size, label) in Size::ALL.into_iter().zip(["Small", "Medium", "Large"]) {
-                if ui.selectable_label(self[i].size == size, label).clicked() {
+                if ui.selectable_label(self[i].uses(size), label).clicked() {
                     next.layout[i].set_size(size);
                     open = true;
                 }
