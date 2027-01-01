@@ -29,6 +29,7 @@ pub struct Table {
     selected: Option<Identity>,
     reset_scroll: bool,
     scroll_to: bool,
+    scroll: super::split::RowScroll,
     focus: bool,
 }
 
@@ -283,6 +284,7 @@ impl Table {
         ui: &mut Ui,
         inside: Rect,
         icons: &mut IconCache,
+        density: super::split::Density,
     ) -> Option<Identity> {
         let pal = palette(ui.ctx());
         let p = ui.painter().clone();
@@ -401,13 +403,9 @@ impl Table {
         );
         child.set_clip_rect(body);
         child.spacing_mut().item_spacing.y = 0.0;
-        let row_target = if body.height() < 205.0 { 26.0 } else { 31.0 };
-        let row_h = body.height() / (body.height() / row_target).round().max(1.);
-        let mut scroll = ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .animated(false);
+        let mut reveal = None;
         if std::mem::take(&mut self.reset_scroll) {
-            scroll = scroll.vertical_scroll_offset(0.0);
+            self.scroll.top = 0.;
         }
         if std::mem::take(&mut self.scroll_to)
             && let Some(selected) = &self.selected
@@ -416,11 +414,9 @@ impl Table {
                 .iter()
                 .position(|i| self.active()[*i].matches(selected))
         {
-            let current = scroll_offset(&child);
-            let top = idx as f32 * row_h;
-            let target = current.max(top + row_h - body.height()).min(top);
-            scroll = scroll.vertical_scroll_offset(target);
+            reveal = Some(idx..=idx);
         }
+        let (scroll, row_h) = self.scroll.area(body, density, self.order.len(), reveal);
         let mut open = None;
         let output = scroll.show_rows(&mut child, row_h, self.order.len(), |ui, range| {
             let p = ui.painter().clone();
@@ -461,24 +457,12 @@ impl Table {
                 y += row_h;
             }
         });
-        child.data_mut(|d| {
-            d.insert_temp(
-                child.scope_id().with("last-offset"),
-                output.state.clamped_offset().y,
-            )
-        });
+        self.scroll.top = output.state.unclamped_offset().y / row_h;
         if let Some(id) = &open {
             self.selected = Some(id.clone());
         }
         open
     }
-}
-
-fn scroll_offset(ui: &Ui) -> f32 {
-    ui.data(|d| {
-        d.get_temp(ui.scope_id().with("last-offset"))
-            .unwrap_or_default()
-    })
 }
 
 fn columns(r: Rect, power: Column) -> Vec<(Column, Rect)> {

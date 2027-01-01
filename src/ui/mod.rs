@@ -17,6 +17,7 @@ mod reader;
 mod report;
 use preferences::{Motion, Preferences};
 mod settings;
+mod split;
 mod studio;
 mod style;
 mod swarm;
@@ -114,6 +115,7 @@ pub struct App {
     preferences: Option<Preferences>,
     sidebar: bool,
     tiles: tiles::Tiles,
+    list_height_delta: i16,
     tile_editor: Option<tiles::Editor>,
     swarm_tiles: tiles::Tiles,
     swarm_editor: Option<tiles::Editor>,
@@ -290,6 +292,7 @@ impl App {
             waiting_since: Some(Instant::now()),
             sidebar: prefs.sidebar,
             tiles: prefs.tiles,
+            list_height_delta: prefs.list_height_delta,
             tile_editor: None,
             swarm_tiles: prefs.swarm_tiles,
             swarm_editor: None,
@@ -396,6 +399,7 @@ impl App {
         let prefs = Preferences {
             sidebar: self.sidebar,
             tiles: self.tiles,
+            list_height_delta: self.list_height_delta,
             swarm_tiles: self.swarm_tiles,
             theme: self.theme.key,
             millis: self.schedule.millis,
@@ -607,6 +611,13 @@ impl App {
     }
 
     fn keyboard(&mut self, ctx: &egui::Context) {
+        if (ctx.drag_stopped_id() == Some(split::id())
+            || ctx.memory(|m| m.had_focus_last_frame(split::id())))
+            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            ctx.data_mut(|d| d.remove::<f32>(split::id()));
+            return;
+        }
         if Self::shortcuts_blocked(ctx) {
             return;
         }
@@ -1672,23 +1683,27 @@ impl App {
         } else {
             None
         };
-        if !self.table.expanded {
+        let density = if self.table.expanded {
+            split::Density::new(body.height())
+        } else {
             let top_h = (r.height() * 0.268).clamp(190.0, 322.0).round();
             let bottom_h = (r.height() * 0.173).clamp(130.0, 224.0).round();
-            let height = self.show_tiles(ui, body, top_h, bottom_h, gap);
+            let (height, density) = self.show_tiles(ui, body, top_h, bottom_h, gap);
             body.set_top(body.top() + height + gap);
-        }
+            density
+        };
         match self.table.pane {
             Pane::Containers => {
                 self.table.pane = self.containers.show(
                     ui,
                     body,
+                    density,
                     &mut self.table.expanded,
                     self.schedule.paused,
                     self.container_feed.loading(),
                 )
             }
-            Pane::Processes => self.processes(ui, body),
+            Pane::Processes => self.processes(ui, body, density),
             Pane::Swarm => {
                 let (color, status) = self.status(&ctx);
                 let local = (status, color);

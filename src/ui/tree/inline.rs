@@ -84,12 +84,16 @@ impl App {
         }
     }
 
-    pub(in crate::ui) fn processes(&mut self, ui: &mut Ui, area: Rect) {
+    pub(in crate::ui) fn processes(
+        &mut self,
+        ui: &mut Ui,
+        area: Rect,
+        density: crate::ui::split::Density,
+    ) {
         let pal = palette(ui.ctx());
         panel(ui.painter(), area, pal.edge, pal.panel);
         let inner = area.shrink(2.);
-        let h = if inner.height() < 245. { 42. } else { 52. };
-        let bar = inner.with_max_y(inner.top() + h);
+        let bar = inner.with_max_y(inner.top() + density.bar);
         let y = bar.center().y;
         let current = self.local_tree.as_ref();
         let covered = self.dialog == Some(Dialog::Tree);
@@ -138,7 +142,7 @@ impl App {
         let body = inner.with_min_y(bar.bottom());
         let Some(mut tree) = self.local_tree.take() else {
             self.table.search_bar(ui, search);
-            if let Some(row) = self.table.show(ui, body, &mut self.icons) {
+            if let Some(row) = self.table.show(ui, body, &mut self.icons, density) {
                 self.dialog = Some(Dialog::Process(row));
             }
             return;

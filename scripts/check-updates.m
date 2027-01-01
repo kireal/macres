@@ -24,7 +24,7 @@ int main(void) {
         NSMenuItem *app = [NSApp.mainMenu addItemWithTitle:@"Test" action:NULL keyEquivalent:@""];
         app.submenu = [[NSMenu alloc] initWithTitle:@"Test"];
         dispatch_async(dispatch_get_main_queue(), ^{
-            // Mimic eframe showing its first window before the queued hide runs.
+            // Mimic the runner showing its first window before the queued hide runs.
             window = [[NSWindow alloc] initWithContentRect:NSMakeRect(20, 20, 740, 480)
                 styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
             if (!mr_updates_start(wake)) exit(1);

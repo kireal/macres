@@ -30,7 +30,7 @@ In **Settings → Software updates**, choose **Automatic** to install on quit or
 
 - **Find a process.** Press `⌘F` and try `cpu>2 ram>1g`. Press `G` to group apps with their helpers, `T` for a [process tree](docs/Guide.md#follow-a-process-tree) or `C` for [containers](docs/Guide.md#containers).
 - **Inspect a spike.** Click a chart and move across it to compare a sample with the average and peak. [Sensor availability](docs/Measurements.md) varies by Mac. Per-process watts are estimates.
-- **Arrange the dashboard.** Press `⌘L` to [move, resize or hide tiles](docs/Guide.md#arrange-tiles-on-this-mac). Press `⌘,` to [choose a theme](docs/Themes.md). You can also [create your own](docs/Themes.md#extend-the-collection).
+- **Arrange the dashboard.** Drag the divider above **Processes** for taller graphs or more rows. Press `⌘L` to [move, resize or hide tiles](docs/Guide.md#arrange-tiles-on-this-mac) or `⌘,` to [choose a theme](docs/Themes.md). You can also [create your own](docs/Themes.md#extend-the-collection).
 - **Ask what changed.** Turn on [Settings → Advisor](docs/Guide.md#ask-byte) for local analysis. Press `⌘B` and ask “Which apps are growing?” Press `⌘9` for [App Patterns](docs/Guide.md#app-patterns).
 
 [User guide](docs/Guide.md) · [Keyboard shortcuts](docs/Guide.md#controls) · [Process filters](docs/Guide.md#find-a-process)

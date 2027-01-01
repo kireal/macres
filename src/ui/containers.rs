@@ -159,7 +159,7 @@ pub(super) struct View {
     reset_scroll: bool,
     selected: Option<usize>,
     scroll_to: bool,
-    offset: f32,
+    scroll: super::split::RowScroll,
     details_open: bool,
 }
 
@@ -432,6 +432,7 @@ impl View {
         &mut self,
         ui: &mut Ui,
         r: Rect,
+        density: super::split::Density,
         expanded: &mut bool,
         paused: bool,
         loading: bool,
@@ -444,7 +445,7 @@ impl View {
         }
         panel(ui.painter(), r, pal.edge, pal.panel);
         let inside = r.shrink(2.);
-        let bar = inside.with_max_y(inside.top() + if inside.height() < 245. { 42. } else { 52. });
+        let bar = inside.with_max_y(inside.top() + density.bar);
         let switch = self.toolbar(ui, bar, expanded, paused, loading);
         let mut body = inside.with_min_y(bar.bottom());
         let header = body.with_max_y(body.top() + 30.);
@@ -516,26 +517,17 @@ impl View {
         );
         child.set_clip_rect(body);
         child.spacing_mut().item_spacing.y = 0.;
-        let target = if body.height() < 205. { 26. } else { 31. };
-        let height = body.height() / (body.height() / target).round().max(1.);
-        let mut scroll = ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .animated(false);
+        let mut reveal = None;
         if std::mem::take(&mut self.reset_scroll) {
-            self.offset = 0.;
-            scroll = scroll.vertical_scroll_offset(0.);
+            self.scroll.top = 0.;
         }
         if std::mem::take(&mut self.scroll_to)
             && let Some(i) = self.selected
         {
-            let top = i as f32 * height;
-            let with_heading = i > 0
-                && matches!(self.lines[i - 1], Line::Heading { .. })
-                && height * 2. <= body.height();
-            let first = if with_heading { top - height } else { top };
-            scroll = scroll
-                .vertical_scroll_offset(self.offset.max(top + height - body.height()).min(first));
+            let with_heading = i > 0 && matches!(self.lines[i - 1], Line::Heading { .. });
+            reveal = Some((i - usize::from(with_heading))..=i);
         }
+        let (scroll, height) = self.scroll.area(body, density, self.lines.len(), reveal);
         let output = scroll.show_rows(&mut child, height, self.lines.len(), |ui, range| {
             let mut y = ui.cursor().min.y;
             for i in range {
@@ -577,7 +569,7 @@ impl View {
                 y += height;
             }
         });
-        self.offset = output.state.clamped_offset().y;
+        self.scroll.top = output.state.unclamped_offset().y / height;
         switch
     }
 }

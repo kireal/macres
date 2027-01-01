@@ -1,6 +1,6 @@
 use super::*;
 use crate::ui::{
-    App, Dialog,
+    App, Dialog, split,
     tests::{click_at, click_label, fixture, key, labels, render},
 };
 
@@ -79,6 +79,203 @@ fn pointer(pos: Pos2, button: PointerButton, pressed: bool) -> Vec<Event> {
             modifiers: Modifiers::NONE,
         },
     ]
+}
+
+// Read hit targets from the frame just painted, even during a drag.
+fn divider(ctx: &Context) -> Option<Rect> {
+    ctx.interactive_rects_last_pass()
+        .into_iter()
+        .find(|r| r.width() > 880. && matches!(r.height(), 9. | 12.))
+}
+
+#[test]
+fn list_divider_resizes_both_rows_live_and_commits_the_release_position() {
+    let (ctx, mut app) = fixture();
+    let size = vec2(1280., 840.);
+    render(&ctx, &mut app, size, vec![]);
+    let grip = || divider(&ctx).unwrap();
+    let initial = grip();
+    let start = initial.left_center() + vec2(72., 3.);
+    let press = |pos, down| pointer(pos, PointerButton::Primary, down);
+    render(&ctx, &mut app, size, press(start, true));
+    for (travel, change) in [(-500., -110.), (500., 134.), (52., 52.), (-43., -43.)] {
+        let p = start + vec2(0., travel);
+        let out = render(&ctx, &mut app, size, vec![Event::PointerMoved(p)]);
+        assert_eq!(out.platform_output.cursor_icon, CursorIcon::ResizeVertical);
+        let left = ctx
+            .interactive_rects_last_pass()
+            .into_iter()
+            .filter(|r| {
+                r.left() == 15. && r.width() > 500. && r.width() < 600. && r.height() >= 130.
+            })
+            .collect::<Vec<_>>();
+        let [cpu, power] = left[..] else {
+            panic!("Unexpected chart targets {left:?}")
+        };
+        assert_eq!(power.bottom(), initial.top() + change);
+        assert_eq!(grip().top(), power.bottom());
+        assert_eq!(power.top() - cpu.bottom(), 12.);
+        assert!(cpu.height() >= 130. && power.height() >= 130.);
+        assert_eq!(app.list_height_delta, 0);
+    }
+    render(&ctx, &mut app, size, press(start - vec2(0., 55.), false));
+    assert_eq!(app.list_height_delta, 55);
+    assert!(app.dialog.is_none());
+    render(&ctx, &mut app, size, vec![]);
+    let moved = grip();
+    assert_eq!(moved.top(), initial.top() - 55.);
+    for _ in 0..2 {
+        click_at(&ctx, &mut app, size, moved.center());
+    }
+    assert_eq!(app.list_height_delta, 0);
+}
+
+#[test]
+fn plots_never_shrink_as_taller_tiles_gain_axis_labels_and_meters() {
+    let (ctx, mut app) = fixture();
+    let mut previous = [0.; 6];
+    for height in 130..=225 {
+        let h = height as f32;
+        let area = rect(0., 0., 940., 2. * h + 9. + 300.);
+        let mut frame = ctx.run_ui(RawInput::default(), |ui| {
+            app.show_tiles(ui, area, h, h, 9.);
+        });
+        frame.textures_delta.clear();
+        let inset = palette(&ctx).inset;
+        let mut plots = frame.shapes.iter().filter_map(|item| match &item.shape {
+            Shape::Rect(shape)
+                if shape.fill == inset
+                    && shape.rect.width() > 200.
+                    && shape.rect.height() > 35. =>
+            {
+                Some(shape.rect.height())
+            }
+            _ => None,
+        });
+        for last in &mut previous {
+            let current = plots.next().unwrap();
+            assert!(
+                current >= *last,
+                "Plot shrank from {last} to {current} at {h} pt"
+            );
+            *last = current;
+        }
+        assert!(plots.next().is_none());
+    }
+}
+
+#[test]
+fn resizing_a_scrolled_list_keeps_the_first_process_in_view() {
+    let (ctx, mut app) = fixture();
+    let size = vec2(1280., 840.);
+    app.table.navigate(1);
+    app.table.navigate(300);
+    render(&ctx, &mut app, size, vec![]);
+    let mut first = None;
+    for (delta, count) in [
+        (-134, 3),
+        (-81, 5),
+        (-33, 6),
+        (0, 7),
+        (16, 8),
+        (76, 10),
+        (110, 11),
+    ] {
+        app.list_height_delta = delta;
+        let frame = render(&ctx, &mut app, size, vec![]);
+        let mut rows =
+            labels(&frame).filter(|(s, r)| s.starts_with("Worker-") && r.center().y < 800.);
+        let name = rows.next().unwrap().0;
+        assert_eq!(name, first.get_or_insert_with(|| name.to_owned()));
+        assert_eq!(rows.count() + 1, count);
+    }
+    // At the end of the list, expanding should reveal earlier processes immediately.
+    app.table.navigate(1000);
+    app.list_height_delta = -134;
+    render(&ctx, &mut app, size, vec![]);
+    app.list_height_delta = 110;
+    let frame = render(&ctx, &mut app, size, vec![]);
+    assert_eq!(
+        labels(&frame)
+            .filter(|(s, r)| s.starts_with("Worker-") && (461.0..798.).contains(&r.center().y))
+            .count(),
+        11
+    );
+}
+
+#[test]
+fn canceling_a_resize_keeps_the_filter_and_the_saved_height() {
+    let (ctx, mut app) = fixture();
+    let size = vec2(960., 630.);
+    app.table.search("Worker".into());
+    app.list_height_delta = 120;
+    render(&ctx, &mut app, size, vec![]);
+    let start = divider(&ctx).unwrap().center();
+    render(
+        &ctx,
+        &mut app,
+        size,
+        pointer(start, PointerButton::Primary, true),
+    );
+    render(
+        &ctx,
+        &mut app,
+        size,
+        vec![Event::PointerMoved(start + vec2(0., 120.))],
+    );
+    render(&ctx, &mut app, size, vec![key(Key::Escape)]);
+    render(
+        &ctx,
+        &mut app,
+        size,
+        pointer(start, PointerButton::Primary, false),
+    );
+    assert_eq!(app.table.filter, "Worker");
+    assert_eq!(app.list_height_delta, 120);
+    assert_eq!(divider(&ctx).unwrap().center(), start);
+    // At this window size the saved adjustment is temporarily clamped.
+    render(&ctx, &mut app, vec2(1760., 930.), vec![]);
+    assert_eq!(divider(&ctx).unwrap().top(), 92. + 422. - 120.);
+}
+
+#[test]
+fn keyboard_split_keeps_tab_controls_aligned_and_stays_out_of_other_layouts() {
+    let (ctx, mut app) = fixture();
+    let size = vec2(1280., 840.);
+    let draw = |app: &mut App, keys| {
+        render(&ctx, app, size, keys);
+        divider(&ctx).map(|r| r.top())
+    };
+    let start = draw(&mut app, vec![]).unwrap();
+    click_at(&ctx, &mut app, size, divider(&ctx).unwrap().center());
+    assert!(ctx.memory(|m| m.has_focus(split::id())));
+    for _ in 0..2 {
+        draw(&mut app, vec![key(Key::ArrowUp)]);
+    }
+    assert!(app.table.selected().is_none());
+    assert_eq!(app.list_height_delta, 62);
+    draw(&mut app, vec![key(Key::ArrowDown)]);
+    assert_eq!(app.list_height_delta, 31);
+    assert_eq!(draw(&mut app, vec![key(Key::Enter)]), Some(start));
+    draw(&mut app, vec![key(Key::ArrowUp)]);
+    let saved = Some(start - 31.);
+    assert_eq!(draw(&mut app, vec![key(Key::C)]), saved);
+    assert_eq!(draw(&mut app, vec![key(Key::F)]), None);
+    assert_eq!(draw(&mut app, vec![key(Key::F)]), saved);
+    app.set_dashboard(true);
+    assert_eq!(draw(&mut app, vec![]), None);
+    app.set_dashboard(false);
+    app.edit_layout();
+    assert_eq!(draw(&mut app, vec![]), None);
+    app.finish_layout(Finish::Cancel);
+    assert_eq!(draw(&mut app, vec![]), saved);
+    for tile in app.tiles.iter_mut() {
+        tile.visible = false;
+    }
+    assert_eq!(draw(&mut app, vec![]), None);
+    app.tiles[0].visible = true;
+    let single = app.tiles.height(225., 145., 12.);
+    assert_eq!(draw(&mut app, vec![]), Some((92. + single - 31.).round()));
 }
 
 #[test]
@@ -246,7 +443,8 @@ fn narrow_tiles_fit_readings_in_either_row_in_every_theme() {
                     ..Default::default()
                 };
                 let mut frame = ctx.run_ui(input, |ui| {
-                    app.show_tiles(ui, area, height, height, 9.);
+                    let body = area.with_max_y(area.bottom() + 300.);
+                    app.show_tiles(ui, body, height, height, 9.);
                 });
                 frame.textures_delta.clear();
                 let mut seen = Vec::new();

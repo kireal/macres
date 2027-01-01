@@ -905,6 +905,8 @@ pub(super) fn readout_rect(screen: Rect, plot: Rect, rows: usize) -> Rect {
     Rect::from_min_size(origin.round().max(safe.min).min(safe.max - size), size)
 }
 
+pub(super) const AXIS_HEIGHT: f32 = 20.;
+
 pub fn graph(ui: &Ui, plot: Rect, traces: &[Trace], mirrored: bool, axis: bool) {
     let pal = palette(ui.ctx());
     let Some(selected) = draw_graph(ui, plot, traces, mirrored, axis) else {
@@ -983,7 +985,7 @@ fn paint_graph(
     }
     let p = ui.painter().with_clip_rect(r);
     let region_r = if axis {
-        r.with_max_y(r.bottom() - 20.0)
+        r.with_max_y(r.bottom() - AXIS_HEIGHT)
     } else {
         r
     };

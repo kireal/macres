@@ -1,5 +1,5 @@
 use super::{
-    chart::{Trace, graph, inspect_pointer},
+    chart::{AXIS_HEIGHT, Trace, graph, inspect_pointer},
     format as fmt, glide,
     glyph::Glyph,
     style::*,
@@ -161,7 +161,7 @@ impl Dashboard<'_> {
             Instrument::Power | Instrument::Network | Instrument::Disk
         );
         let small = bottom && r.width() < 300.;
-        let top = r.top() + if r.height() < 145. { 20. } else { 25. };
+        let top = r.top() + remap_clamp(r.height(), 130.0..=145., 20.0..=25.).round();
         let header = if pal.id == Skin::Studio {
             let mark = if hovered { Glyph::Expand } else { glyph };
             mark.paint(&p, pos2(x + 9., top), 18., accent);
@@ -251,13 +251,7 @@ impl Dashboard<'_> {
                 28.,
             );
             fit(&p, slot, &text, font, color, true);
-            graph(
-                ui,
-                body,
-                &[self.trace(title, metric, accent)],
-                false,
-                body.height() >= 88.,
-            );
+            percentage_graph(ui, body, self.trace(title, metric, accent), body.bottom());
         } else {
             // Put the current percentage above the newest end of the chart.
             // Facts start at the title and give way from the left, so
@@ -359,8 +353,7 @@ impl Dashboard<'_> {
         let trace = self.trace("CPU", Metric::Cpu, pal.accent);
         let stats = trace.stats();
         let footer = r.bottom() - if compact { 23. } else { 32. };
-        let plot = r.with_min_y(r.top() + 3.).with_max_y(footer - 16.);
-        graph(ui, plot, &[trace], false, !compact);
+        percentage_graph(ui, r, trace, footer - 16.);
 
         let y = footer - 3.;
         if stats.count > 0 && r.width() >= 330. && data.cpu_valid && count > 0 {
@@ -432,14 +425,12 @@ impl Dashboard<'_> {
         };
         let compact = r.height() < 160.0;
         let x = r.left();
-        let start = r.top() + 3.0;
         let y_mem = r.bottom() - if compact { 23.0 } else { 32.0 };
-        graph(
+        percentage_graph(
             ui,
-            rect(x, start, r.width(), y_mem - start - 16.0),
-            &[self.trace("GPU", Metric::Gpu, pal.secondary)],
-            false,
-            !compact,
+            r,
+            self.trace("GPU", Metric::Gpu, pal.secondary),
+            y_mem - 16.,
         );
         let (label, used, total) = ("Unified", g.vram_used, g.vram_total);
         left(p, x, y_mem, label, sans(13.5), pal.text);
@@ -469,16 +460,13 @@ impl Dashboard<'_> {
         let x = r.left();
         let compact = r.height() < 160.0;
         let pct = percent(m.used, m.total);
-        let start = r.top() + 3.0;
         let gauge_h = if compact { 8.0 } else { 13.0 };
         let line_y = r.bottom() - if compact { 23.0 } else { 32.0 };
-        let graph_end = line_y - 16.0;
-        graph(
+        percentage_graph(
             ui,
-            rect(x, start, r.width(), graph_end - start),
-            &[self.trace("Memory", Metric::Memory, pal.memory)],
-            false,
-            !compact,
+            r,
+            self.trace("Memory", Metric::Memory, pal.memory),
+            line_y - 16.,
         );
         if m.total > 0 {
             let small = r.width() < 283.0;
@@ -567,12 +555,11 @@ impl Dashboard<'_> {
                 }
             }
         }
-        graph(
+        meter_graph(
             ui,
             plot,
             &[self.trace(scope.label(), Metric::Power(scope), pal.warning)],
             false,
-            plot.height() >= 88.,
         );
     }
 
@@ -680,8 +667,33 @@ impl Dashboard<'_> {
                 left(p, end - unit_w + 4., y + 1., units, unit_font, pal.text);
             }
         }
-        graph(ui, plot, &plots, true, plot.height() >= 88.);
+        meter_graph(ui, plot, &plots, true);
     }
+}
+
+// Grow the space for labels as the tile grows. Taking their full height
+// at once would make the graph shrink while dragging the divider down.
+fn percentage_graph(ui: &Ui, body: Rect, trace: Trace, footer_top: f32) {
+    let mut plot = body.with_min_y(body.top() + 3.);
+    // Keep at least 72 points of history. Until the meters and time axis
+    // fit, give them four of every five additional points.
+    let spare = ((plot.height() - 72.) * 0.8)
+        .round()
+        .clamp(0., 48. + AXIS_HEIGHT);
+    let bottom = plot.bottom() - spare;
+    let axis = footer_top - bottom >= AXIS_HEIGHT;
+    plot.set_bottom(bottom + if axis { AXIS_HEIGHT } else { 0. });
+    graph(ui, plot, &[trace], false, axis);
+}
+
+fn meter_graph(ui: &Ui, mut plot: Rect, traces: &[Trace], mirrored: bool) {
+    // Power and transfer charts need only the time axis.
+    let spare = ((plot.height() - 84.) * 0.5).round().clamp(0., AXIS_HEIGHT);
+    let axis = spare == AXIS_HEIGHT;
+    if !axis {
+        plot.set_bottom(plot.bottom() - spare);
+    }
+    graph(ui, plot, traces, mirrored, axis);
 }
 
 /// One detail beside a tile's title. `widest` reserves room for its value.

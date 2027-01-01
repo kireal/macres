@@ -72,7 +72,7 @@ The [spike detector](../src/history/spike.rs) runs when a chart series changes. 
 
 ## Testing and benchmarks
 
-The regular tests exercise SQLite retention and restart handling, placement, time weighting, spike detection, simulated Linux counters, Swarm host editing, SSH failure handling, counter parsing, pause and reconnect state, process grouping, filters, power estimates, device identity, counter resets, sampling gaps, a simulated hour of activity, display scaling, chart geometry and keyboard navigation. CI runs the regular tests and verifies packaging without opening a window. Use a Mac with a working Metal display for the full [smoke test](../scripts/smoke.sh).
+The regular tests exercise SQLite retention and restart handling, placement, time weighting, spike detection, simulated Linux counters, Swarm host editing, SSH failure handling, counter parsing, pause and reconnect state, process grouping, filters, power estimates, device identity, counter resets, sampling gaps, a simulated hour of activity, display scaling, chart geometry and keyboard navigation. CI runs the regular tests and verifies packaging without opening a window. Run the full [smoke test](../scripts/smoke.sh) on a Mac with a logged-in desktop.
 
 The optional tests profile SQLite writes and a simulated hour of 13 hosts, run the Swarm collector locally without SSH, check available local Docker sockets, read the local counters, verify process group totals, exercise pause and sensor opt-out, check Mach host reference counts and measure CPU-side display work. Run them one at a time because the live benchmark measures CPU time for the entire test process.
 

@@ -42,6 +42,7 @@ pub(super) struct Preferences {
     pub theme: ThemeKey,
     pub sidebar: bool,
     pub tiles: Tiles,
+    pub list_height_delta: i16,
     pub swarm_tiles: Tiles,
     pub millis: u64,
     pub history: u64,
@@ -115,6 +116,7 @@ impl Default for Preferences {
             theme: ThemeKey::default(),
             sidebar: true,
             tiles: Tiles::default(),
+            list_height_delta: 0,
             swarm_tiles: Tiles::swarm(),
             millis: 1000,
             history: 60,
@@ -173,6 +175,7 @@ impl Preferences {
             match key.trim() {
                 "sidebar" => p.sidebar = val.parse().unwrap_or(p.sidebar),
                 "tiles" => p.tiles = Tiles::parse(val).unwrap_or(p.tiles),
+                "list_height_delta" => p.list_height_delta = val.parse().unwrap_or_default(),
                 "swarm_tiles" => p.swarm_tiles = Tiles::parse_swarm(val).unwrap_or(p.swarm_tiles),
                 // A damaged or temporarily absent pack must not erase the
                 // saved ID when an unrelated setting is written.
@@ -278,7 +281,11 @@ impl Preferences {
             self.topmost,
             self.sort.column.label(),
             self.sort.desc
-        ) + &format!("swarm_tiles={}\n", self.swarm_tiles.encode())
+        ) + &format!(
+            "swarm_tiles={}\nlist_height_delta={}\n",
+            self.swarm_tiles.encode(),
+            self.list_height_delta
+        )
     }
     fn save_to(&self, path: &Path) -> io::Result<()> {
         if let Some(parent) = path.parent() {
@@ -401,6 +408,7 @@ impl Preferences {
             theme,
             sidebar,
             tiles,
+            list_height_delta,
             swarm_tiles,
             millis,
             history,
@@ -573,6 +581,29 @@ mod tests {
         assert_eq!(saved.theme, Skin::Night.into());
         assert!(saved.swarm_tiles.processes());
         assert_eq!(Preferences::parse(&saved.encode()), saved);
+    }
+
+    #[test]
+    fn list_height_is_optional_and_merges_independently_of_tile_edits() {
+        let defaults = Preferences::default();
+        for bad in ["", "broken", "65536"] {
+            assert_eq!(
+                Preferences::parse(&format!("list_height_delta={bad}")),
+                defaults
+            );
+        }
+        let mut disk = Preferences::parse("tiles=-gpu:S,cpu:L,disk:M,network:L,power:M,memory:S");
+        let layout = disk.tiles;
+        for adjustment in [-67, 84] {
+            let closing = Preferences {
+                list_height_delta: adjustment,
+                ..defaults.clone()
+            };
+            disk.merge_display(&defaults, &closing);
+            assert_eq!(disk.tiles, layout);
+            assert_eq!(disk.list_height_delta, adjustment);
+            assert_eq!(Preferences::parse(&disk.encode()), disk);
+        }
     }
 
     #[test]

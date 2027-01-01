@@ -4,7 +4,7 @@ mod cards;
 mod editor;
 mod toolbar;
 
-use super::{App, Dashboard, Dialog, Instrument, glyph::Glyph, style::*};
+use super::{App, Dashboard, Dialog, Instrument, glyph::Glyph, split::Density, style::*};
 pub(super) use editor::{Editor, Finish};
 use egui::*;
 
@@ -384,7 +384,7 @@ impl App {
         top: f32,
         bottom: f32,
         gap: f32,
-    ) -> f32 {
+    ) -> (f32, Density) {
         let swarm = self.swarm_dashboard();
         let (layout, editor) = self.active_layout();
         let tiles = *layout;
@@ -398,11 +398,35 @@ impl App {
             if let Some(finish) = finish {
                 self.finish_layout(finish);
             }
-            return height;
+            return (height, Density::new(area.height() - height - gap));
         }
-        let height = tiles.height(top, bottom, gap);
+        let normal = tiles.height(top, bottom, gap);
+        let density = Density::new(area.height() - normal - gap);
+        let count = tiles.iter().filter(|t| t.visible).count();
+        let (height, top) = if !swarm && count > 0 {
+            // A short tile already has a compact header and chart at 130 pt.
+            const MIN_ROW: f32 = 130.;
+            let two_rows = count > 3;
+            let min = if two_rows {
+                2. * MIN_ROW + gap
+            } else {
+                MIN_ROW
+            };
+            let height = self.list_split(ui, area, gap, normal, min, density);
+            let top = if two_rows {
+                let rows = height - gap;
+                (rows * top / (top + bottom))
+                    .round()
+                    .clamp(MIN_ROW, rows - MIN_ROW)
+            } else {
+                height
+            };
+            (height, top)
+        } else {
+            (normal, top)
+        };
         let r = area.with_max_y(area.top() + height);
-        if !tiles.iter().any(|t| t.visible)
+        if count == 0
             && super::detail::action(
                 ui,
                 r.with_max_x(r.left() + 136.),
@@ -429,7 +453,7 @@ impl App {
                 *self.active_layout().1 = Some(editor);
             }
         }
-        height
+        (height, density)
     }
 }
 

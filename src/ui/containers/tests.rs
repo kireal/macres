@@ -198,7 +198,14 @@ fn headless_view_renders_empty_loading_filtered_and_scrolling_states() {
             };
             let mut expanded = false;
             let mut output = ctx.run_ui(input, |ui| {
-                v.show(ui, area, &mut expanded, paused, loading);
+                v.show(
+                    ui,
+                    area,
+                    crate::ui::split::Density::new(area.height()),
+                    &mut expanded,
+                    paused,
+                    loading,
+                );
             });
             output.textures_delta.clear();
             let meshes = ctx.tessellate(output.shapes, output.pixels_per_point);
@@ -234,7 +241,7 @@ fn headless_view_renders_empty_loading_filtered_and_scrolling_states() {
         view.navigate(1);
         view.navigate(999);
         draw(&mut view, false, false);
-        assert!(view.offset > 0.);
+        assert!(view.scroll.top > 0.);
         view.toggle_details();
         draw(&mut view, false, false);
         assert!(view.dismiss_details());
