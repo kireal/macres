@@ -226,8 +226,17 @@ impl Running {
         let size = self.window.inner_size();
         let (width, height) = (size.width as usize, size.height as usize);
         let raster = &self.raster;
-        let mut draw = |fb: &mut raster::Framebuffer<'_>| {
-            raster.paint(fb, pixels_per_point, clear, &clipped_primitives);
+        let tiles = raster.tiles(
+            [width, height],
+            pixels_per_point,
+            clear,
+            &clipped_primitives,
+        );
+        // Most pointer moves change little or nothing.
+        let unchanged = self.surface.shows(&tiles) && !exporting;
+        let mut draw = |fb: &mut raster::Framebuffer<'_>, old: &raster::Tiles| {
+            let damage = tiles.changed_since(old);
+            raster.paint(fb, pixels_per_point, clear, &clipped_primitives, &damage);
             if !screenshots.is_empty() {
                 let image = Arc::new(fb.to_color_image());
                 for callback in screenshots.drain(..) {
@@ -235,22 +244,23 @@ impl Running {
                 }
             }
         };
-        if width > 0 && height > 0 {
+        if width > 0 && height > 0 && !unchanged {
             if window_visible
                 && let Some(mut frame) = self.surface.begin_frame(size.width, size.height)
             {
-                draw(&mut frame.buffer);
+                draw(&mut frame.buffer, &frame.old);
                 self.window.pre_present_notify();
-                frame.present();
+                frame.present(tiles);
             } else if exporting {
                 // Covered windows can still be exported or mirrored.
                 let mut pixels = vec![0; width * height];
-                draw(&mut raster::Framebuffer {
+                let mut fb = raster::Framebuffer {
                     pixels: &mut pixels,
                     width,
                     height,
                     stride: width,
-                });
+                };
+                draw(&mut fb, &raster::Tiles::default());
             }
         }
 

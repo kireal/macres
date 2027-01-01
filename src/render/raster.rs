@@ -6,9 +6,9 @@
 use egui::{
     ClippedPrimitive, Color32, ColorImage, ImageData, Mesh, TextureFilter, TextureId,
     TextureOptions, TextureWrapMode, TexturesDelta,
-    epaint::{Primitive, WHITE_UV},
+    epaint::{Primitive, Vertex, WHITE_UV},
 };
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, ops::Range, sync::Arc};
 
 struct CpuTexture {
     image: Arc<ColorImage>,
@@ -18,10 +18,94 @@ struct CpuTexture {
 #[derive(Default)]
 pub struct Rasterizer {
     textures: HashMap<TextureId, CpuTexture>,
+    /// Part of every hash, so that new texels redraw the whole frame.
+    texture_changes: u64,
+}
+
+/// The side of a tile in pixels.
+const TILE: usize = 64;
+
+/// A hash of everything drawn over each tile of a frame, in order.
+/// Equal hashes mean equal pixels, up to a 64-bit collision.
+#[derive(Default, PartialEq)]
+pub struct Tiles {
+    size: [usize; 2],
+    hashes: Vec<u64>,
+}
+
+impl Tiles {
+    /// The tiles that a buffer holding `old` must draw again.
+    pub fn changed_since(&self, old: &Self) -> Damage {
+        let same_size = self.size == old.size;
+        Damage {
+            columns: self.size[0].div_ceil(TILE),
+            tiles: (self.hashes.iter().enumerate())
+                .map(|(i, hash)| !same_size || old.hashes[i] != *hash)
+                .collect(),
+        }
+    }
+}
+
+/// What the two buffers hold.
+#[derive(Default)]
+pub struct Contents {
+    pub shown: Tiles,
+    back: Tiles,
+}
+
+impl Contents {
+    /// Take the contents of the buffer to draw next. New buffers hold nothing.
+    pub fn begin(&mut self, size: [usize; 2]) -> Tiles {
+        let back = std::mem::take(&mut self.back);
+        if self.shown.size == size {
+            back
+        } else {
+            Tiles::default()
+        }
+    }
+
+    pub fn present(&mut self, tiles: Tiles) {
+        self.back = std::mem::replace(&mut self.shown, tiles);
+    }
+}
+
+pub struct Damage {
+    columns: usize,
+    tiles: Vec<bool>,
+}
+
+impl Damage {
+    /// Visit the damaged parts of `bounds`, one run of tiles at a time.
+    #[inline(always)]
+    fn visit(&self, bounds: ClipRect, mut draw: impl FnMut(ClipRect)) {
+        let (rows, columns) = bounds.tiles();
+        for row in rows {
+            let mut start = columns.start;
+            for col in columns.clone() {
+                if !self.tiles[row * self.columns + col] {
+                    start = col + 1;
+                } else if col + 1 == columns.end || !self.tiles[row * self.columns + col + 1] {
+                    let run = ClipRect {
+                        min_x: (start * TILE) as i32,
+                        min_y: (row * TILE) as i32,
+                        max_x: ((col + 1) * TILE) as i32,
+                        max_y: ((row + 1) * TILE) as i32,
+                    };
+                    draw(bounds.intersect(run));
+                }
+            }
+        }
+    }
+}
+
+#[inline(always)]
+fn mix(hash: u64, value: u64) -> u64 {
+    (hash.rotate_left(5) ^ value).wrapping_mul(0x9E37_79B9_7F4A_7C15)
 }
 
 impl Rasterizer {
     pub fn apply_textures_set(&mut self, delta: &TexturesDelta) {
+        self.texture_changes += u64::from(!delta.set.is_empty());
         for (id, image_deltas) in &delta.set {
             for image_delta in image_deltas {
                 let ImageData::Color(src) = &image_delta.image;
@@ -61,58 +145,123 @@ impl Rasterizer {
         }
     }
 
+    /// Hash a frame so that [`Self::paint`] can redraw only what changed.
+    pub fn tiles(
+        &self,
+        size: [usize; 2],
+        pixels_per_point: f32,
+        clear_color: Color32,
+        primitives: &[ClippedPrimitive],
+    ) -> Tiles {
+        let [columns, rows] = size.map(|n| n.div_ceil(TILE));
+        let mut seed = mix(self.texture_changes, pixels_per_point.to_bits().into());
+        seed = mix(seed, u32::from_le_bytes(clear_color.to_array()).into());
+        let mut hashes = vec![seed; columns * rows];
+        for (mesh, clip) in meshes(primitives, pixels_per_point, size) {
+            let mut seed = match mesh.texture_id {
+                TextureId::Managed(id) => mix(0, id),
+                TextureId::User(id) => mix(1, id),
+            };
+            for edge in [clip.min_x, clip.min_y, clip.max_x, clip.max_y] {
+                seed = mix(seed, edge as u64);
+            }
+            for shape in shapes(mesh) {
+                let mut hash = seed;
+                for v in shape.vertices() {
+                    let pair =
+                        |a: f32, b: f32| u64::from(a.to_bits()) << 32 | u64::from(b.to_bits());
+                    hash = mix(hash, pair(v.pos.x, v.pos.y));
+                    hash = mix(hash, pair(v.uv.x, v.uv.y));
+                    hash = mix(hash, u32::from_le_bytes(v.color.to_array()).into());
+                }
+                let (rows, cols) = shape.bounds(pixels_per_point, clip).tiles();
+                for row in rows {
+                    for col in cols.clone() {
+                        let tile = &mut hashes[row * columns + col];
+                        *tile = mix(*tile, hash);
+                    }
+                }
+            }
+        }
+        Tiles { size, hashes }
+    }
+
+    /// Draw the damaged tiles of a frame, exactly as a full redraw would.
     pub fn paint(
         &self,
         fb: &mut Framebuffer<'_>,
         pixels_per_point: f32,
         clear_color: Color32,
         primitives: &[ClippedPrimitive],
+        damage: &Damage,
     ) {
-        let clear = pack_bgra(clear_color.r(), clear_color.g(), clear_color.b());
-        for y in 0..fb.height {
-            fb.row_mut(y).fill(clear);
-        }
-
-        for ClippedPrimitive {
-            clip_rect,
-            primitive,
-        } in primitives
-        {
-            let Primitive::Mesh(mesh) = primitive else {
-                continue;
-            };
-            if mesh.indices.len() < 3 || mesh.vertices.is_empty() {
-                continue;
-            }
-            let min_x = (clip_rect.min.x * pixels_per_point).round().max(0.0) as i32;
-            let min_y = (clip_rect.min.y * pixels_per_point).round().max(0.0) as i32;
-            let max_x = (clip_rect.max.x * pixels_per_point)
-                .round()
-                .min(fb.width as f32) as i32;
-            let max_y = (clip_rect.max.y * pixels_per_point)
-                .round()
-                .min(fb.height as f32) as i32;
-            if min_x >= max_x || min_y >= max_y {
-                continue;
-            }
-            let clip = ClipRect {
-                min_x,
-                min_y,
-                max_x,
-                max_y,
-            };
+        let size = [fb.width, fb.height];
+        let whole = ClipRect {
+            min_x: 0,
+            min_y: 0,
+            max_x: fb.width as i32,
+            max_y: fb.height as i32,
+        };
+        let clear = Color32::from_rgb(clear_color.r(), clear_color.g(), clear_color.b());
+        damage.visit(whole, |area| rasterize_solid_rect(fb, area, clear));
+        for (mesh, clip) in meshes(primitives, pixels_per_point, size) {
             let tex = self.textures.get(&mesh.texture_id);
-            rasterize_mesh(fb, mesh, clip, pixels_per_point, tex);
+            rasterize_mesh(fb, mesh, clip, pixels_per_point, tex, damage);
         }
     }
 }
 
+/// Meshes with something to draw, and their clip in pixels.
+fn meshes(
+    primitives: &[ClippedPrimitive],
+    ppp: f32,
+    [width, height]: [usize; 2],
+) -> impl Iterator<Item = (&Mesh, ClipRect)> {
+    primitives.iter().filter_map(move |p| {
+        let Primitive::Mesh(mesh) = &p.primitive else {
+            return None;
+        };
+        let clip = ClipRect {
+            min_x: (p.clip_rect.min.x * ppp).round().max(0.0) as i32,
+            min_y: (p.clip_rect.min.y * ppp).round().max(0.0) as i32,
+            max_x: (p.clip_rect.max.x * ppp).round().min(width as f32) as i32,
+            max_y: (p.clip_rect.max.y * ppp).round().min(height as f32) as i32,
+        };
+        (!clip.is_empty()).then_some((mesh, clip))
+    })
+}
+
 #[derive(Clone, Copy)]
-struct ClipRect {
+pub struct ClipRect {
     min_x: i32,
     min_y: i32,
     max_x: i32,
     max_y: i32,
+}
+
+impl ClipRect {
+    fn is_empty(self) -> bool {
+        self.min_x >= self.max_x || self.min_y >= self.max_y
+    }
+
+    fn intersect(self, other: Self) -> Self {
+        Self {
+            min_x: self.min_x.max(other.min_x),
+            min_y: self.min_y.max(other.min_y),
+            max_x: self.max_x.min(other.max_x),
+            max_y: self.max_y.min(other.max_y),
+        }
+    }
+
+    /// The rows and columns of the tiles this touches.
+    #[inline(always)]
+    fn tiles(self) -> (Range<usize>, Range<usize>) {
+        if self.is_empty() {
+            return (0..0, 0..0);
+        }
+        let range = |min, max| min as usize / TILE..(max as usize).div_ceil(TILE);
+        (range(self.min_y, self.max_y), range(self.min_x, self.max_x))
+    }
 }
 
 /// Opaque `BGRA8` pixels. Rows may be padded to `stride` pixels.
@@ -196,145 +345,124 @@ fn is_white_uv(uv: egui::Pos2) -> bool {
     uv.x == WHITE_UV.x && uv.y == WHITE_UV.y
 }
 
+enum Shape<'a> {
+    /// The left top and right bottom corners of an axis-aligned, evenly tinted rectangle.
+    Rect([&'a Vertex; 2]),
+    Triangle([&'a Vertex; 3]),
+}
+
+impl Shape<'_> {
+    fn vertices(&self) -> &[&Vertex] {
+        match self {
+            Self::Rect(v) => v,
+            Self::Triangle(v) => v,
+        }
+    }
+
+    /// The pixels in `clip` whose centers may be inside this shape.
+    fn bounds(&self, ppp: f32, clip: ClipRect) -> ClipRect {
+        let (mut min, mut max) = (egui::Pos2::new(f32::MAX, f32::MAX), egui::Pos2::ZERO);
+        for v in self.vertices() {
+            min = min.min(v.pos);
+            max = max.max(v.pos);
+        }
+        let first = |edge: f32| (edge * ppp - 0.5).ceil() as i32;
+        clip.intersect(ClipRect {
+            min_x: first(min.x),
+            min_y: first(min.y),
+            max_x: first(max.x),
+            max_y: first(max.y),
+        })
+    }
+}
+
+fn shapes(mesh: &Mesh) -> impl Iterator<Item = Shape<'_>> {
+    let mut rest = &mesh.indices[..];
+    std::iter::from_fn(move || {
+        loop {
+            // Consecutive triangle pairs forming an axis-aligned rectangle cover
+            // nearly all backgrounds, borders, bars, text glyphs, icons and images.
+            if let Some(corners) = rest.first_chunk().and_then(|six| rect_corners(mesh, six)) {
+                rest = &rest[6..];
+                return Some(Shape::Rect(corners));
+            }
+            let three: &[u32; 3] = rest.first_chunk()?;
+            rest = &rest[3..];
+            let [a, b, c] = three.map(|i| mesh.vertices.get(i as usize));
+            if let (Some(a), Some(b), Some(c)) = (a, b, c) {
+                return Some(Shape::Triangle([a, b, c]));
+            }
+        }
+    })
+}
+
+#[inline(always)]
+fn rect_corners<'a>(mesh: &'a Mesh, &[a, b, c, d, e, f]: &[u32; 6]) -> Option<[&'a Vertex; 2]> {
+    let [lt, rt, lb, rb] = if d == c && e == b {
+        [a, b, c, f]
+    } else if d == a && e == c {
+        [a, b, f, c]
+    } else {
+        return None;
+    }
+    .map(|i| mesh.vertices.get(i as usize));
+    let (lt, rt, lb, rb) = (lt?, rt?, lb?, rb?);
+    (lt.pos.y == rt.pos.y
+        && lb.pos.y == rb.pos.y
+        && lt.pos.x == lb.pos.x
+        && rt.pos.x == rb.pos.x
+        && lt.pos.x <= rt.pos.x
+        && lt.pos.y <= lb.pos.y
+        && lt.color == rt.color
+        && lt.color == lb.color
+        && lt.color == rb.color
+        && lt.uv.y == rt.uv.y
+        && lb.uv.y == rb.uv.y
+        && lt.uv.x == lb.uv.x
+        && rt.uv.x == rb.uv.x)
+        .then_some([lt, rb])
+}
+
 fn rasterize_mesh(
     fb: &mut Framebuffer<'_>,
     mesh: &Mesh,
     clip: ClipRect,
     ppp: f32,
     tex: Option<&CpuTexture>,
+    damage: &Damage,
 ) {
-    let verts = &mesh.vertices;
-    let indices = &mesh.indices;
     let default_tex = mesh.texture_id == TextureId::default();
-    let mut i = 0;
-
-    while i + 2 < indices.len() {
-        // Detect consecutive triangle pairs forming an axis-aligned rectangle (covers
-        // nearly all rects, backgrounds, borders, bars, text glyphs, icons, and images).
-        if i + 5 < indices.len() {
-            let a = indices[i] as usize;
-            let b = indices[i + 1] as usize;
-            let c = indices[i + 2] as usize;
-            let d = indices[i + 3] as usize;
-            let e = indices[i + 4] as usize;
-            let f = indices[i + 5] as usize;
-
-            let quad = if d == c
-                && e == b
-                && a < verts.len()
-                && b < verts.len()
-                && c < verts.len()
-                && f < verts.len()
-            {
-                Some((&verts[a], &verts[b], &verts[c], &verts[f]))
-            } else if d == a
-                && e == c
-                && a < verts.len()
-                && b < verts.len()
-                && c < verts.len()
-                && f < verts.len()
-            {
-                Some((&verts[a], &verts[b], &verts[f], &verts[c]))
-            } else {
-                None
-            };
-
-            if let Some((v_lt, v_rt, v_lb, v_rb)) = quad
-                && v_lt.pos.y == v_rt.pos.y
-                && v_lb.pos.y == v_rb.pos.y
-                && v_lt.pos.x == v_lb.pos.x
-                && v_rt.pos.x == v_rb.pos.x
-                && v_lt.pos.x <= v_rt.pos.x
-                && v_lt.pos.y <= v_lb.pos.y
-                && v_lt.color == v_rt.color
-                && v_lt.color == v_lb.color
-                && v_lt.color == v_rb.color
-            {
-                let color = v_lt.color;
-                let untextured = default_tex
-                    && is_white_uv(v_lt.uv)
-                    && is_white_uv(v_rt.uv)
-                    && is_white_uv(v_lb.uv)
-                    && is_white_uv(v_rb.uv);
-
-                if untextured {
-                    rasterize_solid_rect(
-                        fb,
-                        v_lt.pos.x * ppp,
-                        v_lt.pos.y * ppp,
-                        v_rt.pos.x * ppp,
-                        v_lb.pos.y * ppp,
-                        color,
-                        clip,
-                    );
-                    i += 6;
-                    continue;
-                } else if v_lt.uv.y == v_rt.uv.y
-                    && v_lb.uv.y == v_rb.uv.y
-                    && v_lt.uv.x == v_lb.uv.x
-                    && v_rt.uv.x == v_rb.uv.x
-                    && let Some(tex) = tex
-                {
-                    rasterize_textured_rect(
-                        fb,
-                        v_lt.pos.x * ppp,
-                        v_lt.pos.y * ppp,
-                        v_rt.pos.x * ppp,
-                        v_lb.pos.y * ppp,
-                        v_lt.uv.x,
-                        v_lt.uv.y,
-                        v_rt.uv.x,
-                        v_lb.uv.y,
-                        color,
-                        tex,
-                        clip,
-                    );
-                    i += 6;
-                    continue;
+    for shape in shapes(mesh) {
+        let untextured =
+            tex.is_none() || (default_tex && shape.vertices().iter().all(|v| is_white_uv(v.uv)));
+        let tex = tex.filter(|_| !untextured);
+        let whole = shape.bounds(ppp, clip);
+        damage.visit(whole, |area| match shape {
+            Shape::Rect([lt, rb]) => {
+                let (x0, y0) = (lt.pos.x * ppp, lt.pos.y * ppp);
+                let (x1, y1) = (rb.pos.x * ppp, rb.pos.y * ppp);
+                match tex {
+                    Some(tex) => rasterize_textured_rect(
+                        fb, x0, y0, x1, y1, lt.uv.x, lt.uv.y, rb.uv.x, rb.uv.y, lt.color, tex,
+                        whole, area,
+                    ),
+                    None => rasterize_solid_rect(fb, area, lt.color),
                 }
             }
-        }
-
-        let i0 = indices[i] as usize;
-        let i1 = indices[i + 1] as usize;
-        let i2 = indices[i + 2] as usize;
-        if i0 < verts.len() && i1 < verts.len() && i2 < verts.len() {
-            rasterize_triangle(
-                fb,
-                &verts[i0],
-                &verts[i1],
-                &verts[i2],
-                ppp,
-                default_tex,
-                tex,
-                clip,
-            );
-        }
-        i += 3;
+            Shape::Triangle([a, b, c]) => {
+                rasterize_triangle(fb, a, b, c, ppp, tex, whole, area);
+            }
+        });
     }
 }
 
-fn rasterize_solid_rect(
-    fb: &mut Framebuffer<'_>,
-    x_min: f32,
-    y_min: f32,
-    x_max: f32,
-    y_max: f32,
-    color: Color32,
-    clip: ClipRect,
-) {
+fn rasterize_solid_rect(fb: &mut Framebuffer<'_>, area: ClipRect, color: Color32) {
     let [sr, sg, sb, sa] = color.to_array();
     if sa == 0 && (sr | sg | sb) == 0 {
         return;
     }
-    let x0 = ((x_min - 0.5).ceil() as i32).max(clip.min_x);
-    let x1 = ((x_max - 0.5).ceil() as i32).min(clip.max_x);
-    let y0 = ((y_min - 0.5).ceil() as i32).max(clip.min_y);
-    let y1 = ((y_max - 0.5).ceil() as i32).min(clip.max_y);
-    if x0 >= x1 || y0 >= y1 {
-        return;
-    }
-    let (ux0, ux1) = (x0 as usize, x1 as usize);
+    let (y0, y1) = (area.min_y, area.max_y);
+    let (ux0, ux1) = (area.min_x as usize, area.max_x as usize);
 
     if sa == 255 {
         let bgra = pack_bgra(sr, sg, sb);
@@ -363,7 +491,8 @@ fn rasterize_textured_rect(
     v_max: f32,
     color: Color32,
     tex: &CpuTexture,
-    clip: ClipRect,
+    whole: ClipRect,
+    area: ClipRect,
 ) {
     let [cr, cg, cb, ca] = color.to_array();
     if ca == 0 && (cr | cg | cb) == 0 {
@@ -372,13 +501,6 @@ fn rasterize_textured_rect(
     let rect_w = x_max - x_min;
     let rect_h = y_max - y_min;
     if rect_w <= 0.0 || rect_h <= 0.0 {
-        return;
-    }
-    let x0 = ((x_min - 0.5).ceil() as i32).max(clip.min_x);
-    let x1 = ((x_max - 0.5).ceil() as i32).min(clip.max_x);
-    let y0 = ((y_min - 0.5).ceil() as i32).max(clip.min_y);
-    let y1 = ((y_max - 0.5).ceil() as i32).min(clip.max_y);
-    if x0 >= x1 || y0 >= y1 {
         return;
     }
 
@@ -392,13 +514,15 @@ fn rasterize_textured_rect(
 
     let du_tex_dx = (u_max - u_min) * tw_f / rect_w;
     let dv_tex_dy = (v_max - v_min) * th_f / rect_h;
-    let u_start = u_min * tw_f + ((x0 as f32 + 0.5) - x_min) * du_tex_dx;
-    let v_start = v_min * th_f + ((y0 as f32 + 0.5) - y_min) * dv_tex_dy;
+    let u_start = u_min * tw_f + ((whole.min_x as f32 + 0.5) - x_min) * du_tex_dx;
+    let v_start = v_min * th_f + ((whole.min_y as f32 + 0.5) - y_min) * dv_tex_dy;
 
-    let span_w = (x1 - x0) as usize;
+    // Sample positions start at `whole`, so they don't depend on `area`.
+    let (skip_x, skip_y) = (area.min_x - whole.min_x, area.min_y - whole.min_y);
+    let (y0, y1) = (area.min_y, area.max_y);
+    let (ux0, ux1) = (area.min_x as usize, area.max_x as usize);
+    let span_w = ux1 - ux0;
     let span_h = (y1 - y0) as usize;
-    let ux0 = x0 as usize;
-    let ux1 = x1 as usize;
     let white = color == Color32::WHITE;
     let tint = |t| if white { t } else { mul_color32(t, color) };
 
@@ -412,8 +536,8 @@ fn rasterize_textured_rect(
         let tx0_f = u_aligned.round();
         let ty0_f = v_aligned.round();
         if (u_aligned - tx0_f).abs() < 0.02 && (v_aligned - ty0_f).abs() < 0.02 {
-            let tx0 = tx0_f as i32;
-            let ty0 = ty0_f as i32;
+            let tx0 = tx0_f as i32 + skip_x;
+            let ty0 = ty0_f as i32 + skip_y;
             if tx0 >= 0
                 && ty0 >= 0
                 && (tx0 as usize + span_w) <= tex_w
@@ -442,10 +566,10 @@ fn rasterize_textured_rect(
         tex.options.minification
     };
     let wrap = tex.options.wrap_mode;
-    let u0_fp = (u_start * 65536.0) as i64;
     let du_fp = (du_tex_dx * 65536.0) as i64;
-    let v0_fp = (v_start * 65536.0) as i64;
+    let u0_fp = (u_start * 65536.0) as i64 + du_fp * i64::from(skip_x);
     let dv_fp = (dv_tex_dy * 65536.0) as i64;
+    let v0_fp = (v_start * 65536.0) as i64 + dv_fp * i64::from(skip_y);
     let tw_i = tex_w as i32;
     let th_i = tex_h as i32;
 
@@ -586,13 +710,13 @@ fn is_top_left(ax: f32, ay: f32, bx: f32, by: f32) -> bool {
 #[allow(clippy::too_many_arguments)]
 fn rasterize_triangle(
     fb: &mut Framebuffer<'_>,
-    v0_in: &egui::epaint::Vertex,
-    v1_in: &egui::epaint::Vertex,
-    v2_in: &egui::epaint::Vertex,
+    v0_in: &Vertex,
+    v1_in: &Vertex,
+    v2_in: &Vertex,
     ppp: f32,
-    default_tex: bool,
     tex: Option<&CpuTexture>,
-    clip: ClipRect,
+    whole: ClipRect,
+    redraw: ClipRect,
 ) {
     let v0 = *v0_in;
     let mut v1 = *v1_in;
@@ -616,13 +740,8 @@ fn rasterize_triangle(
         area = -area;
     }
 
-    let min_x = ((x0.min(x1).min(x2) - 0.5).ceil() as i32).max(clip.min_x);
-    let max_x = ((x0.max(x1).max(x2) - 0.5).ceil() as i32).min(clip.max_x);
-    let min_y = ((y0.min(y1).min(y2) - 0.5).ceil() as i32).max(clip.min_y);
-    let max_y = ((y0.max(y1).max(y2) - 0.5).ceil() as i32).min(clip.max_y);
-    if min_x >= max_x || min_y >= max_y {
-        return;
-    }
+    // Step from the corner of `whole`, so rounding doesn't depend on `redraw`.
+    let (min_x, max_x, min_y) = (whole.min_x, whole.max_x, whole.min_y);
 
     let inv_area = 1.0 / area;
 
@@ -648,9 +767,6 @@ fn rasterize_triangle(
     let mut e1_row = edge_fn(x2, y2, x0, y0, start_px, start_py);
     let mut e2_row = edge_fn(x0, y0, x1, y1, start_px, start_py);
 
-    let untextured =
-        (default_tex && is_white_uv(v0.uv) && is_white_uv(v1.uv) && is_white_uv(v2.uv))
-            || tex.is_none();
     let flat_color = v0.color == v1.color && v0.color == v2.color;
     let span_limit = max_x - min_x;
 
@@ -693,15 +809,18 @@ fn rasterize_triangle(
         while end > start && !inside(end - 1) {
             end -= 1;
         }
-        (start < end).then_some((start, end))
+        (start < end).then_some((min_x + start, min_x + end))
     };
 
-    if untextured && flat_color {
+    if tex.is_none() && flat_color {
         let color = v0.color;
-        for y in min_y..max_y {
-            if let Some((s, e)) = compute_span(e0_row, e1_row, e2_row) {
-                let row = fb.row_mut(y as usize);
-                let span = &mut row[(min_x + s) as usize..(min_x + e) as usize];
+        for y in min_y..redraw.max_y {
+            if y >= redraw.min_y
+                && let Some((s, e)) = compute_span(e0_row, e1_row, e2_row)
+                && let (s, e) = (s.max(redraw.min_x), e.min(redraw.max_x))
+                && s < e
+            {
+                let span = &mut fb.row_mut(y as usize)[s as usize..e as usize];
                 if color.a() == 255 {
                     span.fill(pack_bgra(color.r(), color.g(), color.b()));
                 } else {
@@ -729,7 +848,7 @@ fn rasterize_triangle(
     };
     let dx = mix(step_x0 * inv_area, step_x1 * inv_area, step_x2 * inv_area);
     let dy = mix(step_y0 * inv_area, step_y1 * inv_area, step_y2 * inv_area);
-    let texture = tex.filter(|_| !untextured).map(|tex| {
+    let texture = tex.map(|tex| {
         let [w, h] = tex.image.resolution().map(|n| n as f32);
         let step = (dx[4].abs().max(dy[4].abs()) * w).max(dx[5].abs().max(dy[5].abs()) * h);
         let filter = if step < 1.0 {
@@ -740,16 +859,25 @@ fn rasterize_triangle(
         (tex, filter == TextureFilter::Nearest)
     });
 
-    for y in min_y..max_y {
-        if let Some((s, e)) = compute_span(e0_row, e1_row, e2_row) {
-            let sf = s as f32;
+    for y in min_y..redraw.max_y {
+        if y >= redraw.min_y
+            && let Some((s, e)) = compute_span(e0_row, e1_row, e2_row)
+            && s < redraw.max_x
+            && e > redraw.min_x
+        {
+            let sf = (s - min_x) as f32;
             let mut at = mix(
                 (e0_row + sf * step_x0) * inv_area,
                 (e1_row + sf * step_x1) * inv_area,
                 (e2_row + sf * step_x2) * inv_area,
             );
-            let row = fb.row_mut(y as usize);
-            for dst in &mut row[(min_x + s) as usize..(min_x + e) as usize] {
+            for _ in s..redraw.min_x {
+                for k in 0..6 {
+                    at[k] += dx[k];
+                }
+            }
+            let (s, e) = (s.max(redraw.min_x), e.min(redraw.max_x));
+            for dst in &mut fb.row_mut(y as usize)[s as usize..e as usize] {
                 let channel = |k: usize| (at[k] + 0.5).clamp(0.0, 255.0) as u8;
                 let mut color = Color32::from_rgba_premultiplied(
                     channel(0),
@@ -775,7 +903,7 @@ fn rasterize_triangle(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui::{Pos2, Rect, epaint::Vertex, pos2};
+    use egui::{Pos2, Rect, pos2};
 
     // Pad every row, as an IOSurface does, and leave the padding alone.
     fn paint(
@@ -792,7 +920,10 @@ mod tests {
             height,
             stride,
         };
-        rast.paint(&mut fb, 1.0, clear, primitives);
+        let damage = rast
+            .tiles([width, height], 1.0, clear, primitives)
+            .changed_since(&Tiles::default());
+        rast.paint(&mut fb, 1.0, clear, primitives, &damage);
         let image = fb.to_color_image();
         assert!(pixels.chunks(stride).all(|row| row[width..] == [7; 3]));
         image
@@ -924,5 +1055,111 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Two buffers updated in turn must always look like a full redraw.
+    #[test]
+    fn partial_redraws_match_full_redraws() {
+        let ctx = egui::Context::default();
+        let icon = |red| {
+            let texel = |i: u8| Color32::from_rgb(red, i * 20, 255 - i * 30);
+            ColorImage::new([4, 2], (0..8).map(texel).collect())
+        };
+        let mut texture = ctx.load_texture("icon", icon(200), TextureOptions::LINEAR);
+        let mut rast = Rasterizer::default();
+        let mut contents = Contents::default();
+        let mut buffers = [vec![], vec![]];
+        let (mut skipped, mut partial) = (0, 0);
+        for frame in 0..90 {
+            // Resize there and back, so that a stale buffer would have the right size.
+            let size = if frame == 65 { [400, 300] } else { [640, 480] };
+            let ppp = if frame > 75 { 1.5 } else { 2.0 };
+            let clear = Color32::from_gray(if frame > 80 { 40 } else { 20 });
+            let mut events = vec![];
+            match frame {
+                // Rest on the button until its tooltip opens, then cross the chart.
+                5..30 => events.push(egui::Event::PointerMoved(pos2(30., 20.))),
+                30..70 if frame % 4 != 0 => {
+                    events.push(egui::Event::PointerMoved(pos2(frame as f32 * 3.3, 130.)));
+                }
+                70 => events.push(egui::Event::PointerGone),
+                _ => {}
+            }
+            if frame == 50 {
+                texture.set(icon(90), TextureOptions::LINEAR);
+            }
+            if frame == 74 {
+                contents = Contents::default();
+                buffers = [vec![], vec![]];
+            }
+            let mut input = egui::RawInput {
+                time: Some(f64::from(frame) * 0.1),
+                screen_rect: Some(Rect::from_min_size(
+                    Pos2::ZERO,
+                    egui::vec2(size[0] as f32, size[1] as f32) / ppp,
+                )),
+                events,
+                ..Default::default()
+            };
+            let viewport = input.viewports.entry(egui::ViewportId::ROOT);
+            viewport.or_default().native_pixels_per_point = Some(ppp);
+            let mut out = ctx.run_ui(input, |ui| {
+                let _ = ui.button("Hover").on_hover_text("A tooltip over the chart");
+                ui.label(format!("Sample {}", frame / 20));
+                ui.painter().image(
+                    texture.id(),
+                    Rect::from_min_max(pos2(9.3, 150.), pos2(280., 171.)),
+                    Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                    Color32::WHITE,
+                );
+                let wave = |x: f32| pos2(x, 130. + 40. * (x * 0.07 + (frame / 20) as f32).sin());
+                let line = (0..100).map(|i| wave(i as f32 * 3.1)).collect();
+                let stroke = egui::Stroke::new(1.3, Color32::from_rgb(90, 180, 250));
+                ui.painter().line(line, stroke);
+                let mut fade = Mesh::default();
+                fade.colored_vertex(pos2(3.3, 90.7), Color32::RED);
+                fade.colored_vertex(pos2(290.1, 101.3), Color32::TRANSPARENT);
+                fade.colored_vertex(pos2(41.9, 140.2), Color32::BLUE);
+                fade.add_triangle(0, 1, 2);
+                ui.painter().add(fade);
+                if let Some(p) = ui.input(|i| i.pointer.hover_pos()).filter(|p| p.y > 90.) {
+                    ui.painter().vline(p.x, 90.0..=170., stroke);
+                    ui.painter().circle_filled(wave(p.x), 3., Color32::WHITE);
+                }
+            });
+            let primitives = ctx.tessellate(std::mem::take(&mut out.shapes), ppp);
+            rast.apply_textures_set(&out.textures_delta);
+            out.textures_delta.clear();
+
+            let draw = |pixels: &mut [u32], damage: &Damage| {
+                let mut fb = Framebuffer {
+                    pixels,
+                    width: size[0],
+                    height: size[1],
+                    stride: size[0],
+                };
+                rast.paint(&mut fb, ppp, clear, &primitives, damage);
+            };
+            let tiles = rast.tiles(size, ppp, clear, &primitives);
+            let mut expected = vec![0; size[0] * size[1]];
+            draw(&mut expected, &tiles.changed_since(&Tiles::default()));
+            if contents.shown == tiles {
+                skipped += 1;
+            } else {
+                if buffers[0].len() != expected.len() {
+                    buffers = [vec![7; expected.len()], vec![7; expected.len()]];
+                }
+                let damage = tiles.changed_since(&contents.begin(size));
+                partial += usize::from(damage.tiles.contains(&false));
+                buffers.swap(0, 1);
+                draw(&mut buffers[1], &damage);
+                contents.present(tiles);
+            }
+            assert!(buffers[1] == expected, "frame {frame} differs");
+        }
+        assert!(
+            skipped > 20 && partial > 20,
+            "{skipped} skipped, {partial} partial"
+        );
     }
 }

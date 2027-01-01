@@ -1,5 +1,5 @@
 //! Double-buffered IOSurfaces shown by a CoreAnimation layer, see `native/surface.m`.
-use super::raster::Framebuffer;
+use super::raster::{Contents, Framebuffer, Tiles};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{ffi::c_void, ptr::NonNull};
 use winit::window::Window;
@@ -22,11 +22,14 @@ unsafe extern "C" {
 
 pub struct Surface {
     raw: NonNull<c_void>,
+    contents: Contents,
 }
 
 pub struct LockedFrame<'a> {
     surface: &'a mut Surface,
     pub buffer: Framebuffer<'a>,
+    /// What `buffer` still holds from an earlier frame.
+    pub old: Tiles,
     presented: bool,
 }
 
@@ -41,7 +44,10 @@ impl Surface {
         // SAFETY: `ns_view` is a valid AppKit NSView owned by `window` on the main thread.
         let raw = unsafe { mr_surface_create(appkit.ns_view.as_ptr()) };
         let raw = NonNull::new(raw).ok_or_else(|| "failed to create CALayer surface".to_owned())?;
-        Ok(Self { raw })
+        Ok(Self {
+            raw,
+            contents: Contents::default(),
+        })
     }
 
     /// Returns `true` when the next back `IOSurface` is no longer in use by WindowServer
@@ -67,7 +73,9 @@ impl Surface {
                 &raw mut stride_bytes,
             )
         };
+        let old = self.contents.begin([width as usize, height as usize]);
         if !ok || ptr.is_null() || stride_bytes % 4 != 0 {
+            self.contents = Contents::default();
             return None;
         }
         let stride_px = (stride_bytes / 4) as usize;
@@ -83,20 +91,28 @@ impl Surface {
                 height: height as usize,
                 stride: stride_px,
             },
+            old,
             presented: false,
         })
     }
 
+    /// Whether the window already shows exactly this frame.
+    pub fn shows(&self, tiles: &Tiles) -> bool {
+        self.contents.shown == *tiles
+    }
+
     /// Release both IOSurfaces and clear `layer.contents` (0 B IOSurface while hidden).
     pub fn release(&mut self) {
+        self.contents = Contents::default();
         // SAFETY: `self.raw` is valid on the main thread.
         unsafe { mr_surface_release(self.raw.as_ptr()) };
     }
 }
 
 impl LockedFrame<'_> {
-    pub fn present(mut self) {
+    pub fn present(mut self, tiles: Tiles) {
         self.presented = true;
+        self.surface.contents.present(tiles);
         // SAFETY: `self.surface.raw` is currently locked by this frame.
         unsafe { mr_surface_end_frame(self.surface.raw.as_ptr(), true) };
     }

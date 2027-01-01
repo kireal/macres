@@ -62,7 +62,7 @@ For growth, the middle third must account for 20–80% of the rise and the recen
 
 ## Drawing charts
 
-The rolling [history](../src/history.rs) can show an hour at a half-second cadence. It keeps boundary samples for transitions. The [curve renderer](../src/ui/chart.rs) preserves local highs and lows in time order within each display pixel. It joins measured endpoints across missed updates. Hover inspection and statistics use the original samples. The CPU rasterizer draws the resulting geometry. The process list lays out only visible rows.
+The rolling [history](../src/history.rs) can show an hour at a half-second cadence. It keeps boundary samples for transitions. The [curve renderer](../src/ui/chart.rs) preserves local highs and lows in time order within each display pixel. It joins measured endpoints across missed updates. Hover inspection and statistics use the original samples. The CPU rasterizer draws the resulting geometry. It skips a frame that matches the one on screen and otherwise redraws only the areas that changed. The process list lays out only visible rows.
 
 The [Winamp renderer](../src/ui/analyzer.rs) divides the same time axis into equal columns. CPU, GPU and transfer rates cover the measured interval ending at each timestamp. For memory, temperature and power, adjacent readings meet halfway between their timestamps. A missing poll or a long pause breaks the run. Each column uses the time-weighted mean. Winamp adds a peak tick to the LED segments. Peak inspection uses the same time boundaries as drawing. Network and disk mirror their two directions on a shared scale. Multiple series on the same side of the axis keep their curves.
 
