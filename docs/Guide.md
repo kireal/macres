@@ -66,9 +66,11 @@ For the portable ZIP, use `shasum -a 256 MacRes-apple-silicon.zip`. Compare the 
 
 ## Arrange tiles on This Mac
 
+Drag a vertical divider left or right to resize the two charts beside it. Each chart stays at least 230 points wide. Click the divider and use `←` or `→` for 16-point steps. Press `Esc` to cancel a drag. Double-click the divider or press `Return` to restore that row’s S/M/L sizes.
+
 Drag the divider above **Processes** up to see more rows or down for taller graphs. Both resize as you drag. MacRes leaves room for at least three process rows and keeps each graph row at least 130 points tall. Press `Esc` to cancel a drag or double-click the divider to reset it.
 
-Click the divider or press `Tab` to focus it. Use `↑` or `↓` to adjust it by one row and `Return` to reset. Press `F` to toggle the full list without changing the split. MacRes remembers the split when you close the window or quit.
+Click the divider or press `Tab` to focus it. Use `↑` or `↓` to adjust it by one row and `Return` to reset. Press `F` to toggle the full list without changing the split. MacRes saves chart proportions and list height when you close the window or quit.
 
 Click **Layout** beside uptime, press `⌘L` or choose **View → Edit Layout**. You can also right-click a tile to resize or hide it.
 

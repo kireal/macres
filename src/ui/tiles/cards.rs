@@ -72,7 +72,7 @@ impl Grid {
         let mut best = draft;
         let mut distance = f32::INFINITY;
         for size in Size::ALL {
-            draft.layout[index].size = size;
+            draft.layout[index].set_size(size);
             let cells = self.cells(draft.layout);
             let (_, r) = cells.iter().find(|(i, _)| *i == index).unwrap();
             let d = self.grip(draft.layout, index, *r).center().distance_sq(pos);
@@ -270,7 +270,7 @@ impl Draft {
         for (n, size) in Size::ALL.into_iter().enumerate() {
             let cell = rect(x + 32. + n as f32 * 27., y - 12., 26., 24.);
             if choice(ui, cell, id, size.label(), tile.size == size) {
-                next.layout[i].size = size;
+                next.layout[i].set_size(size);
                 next.selected = i;
             }
         }

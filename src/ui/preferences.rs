@@ -167,6 +167,7 @@ impl Preferences {
     }
     fn parse(text: &str) -> Self {
         let mut p = Self::default();
+        let mut widths = [0u16; super::Instrument::ALL.len()];
         for line in text.lines() {
             let Some((key, val)) = line.split_once('=') else {
                 continue;
@@ -175,6 +176,7 @@ impl Preferences {
             match key.trim() {
                 "sidebar" => p.sidebar = val.parse().unwrap_or(p.sidebar),
                 "tiles" => p.tiles = Tiles::parse(val).unwrap_or(p.tiles),
+                "tile_widths" => widths = serde_json::from_str(val).unwrap_or_default(),
                 "list_height_delta" => p.list_height_delta = val.parse().unwrap_or_default(),
                 "swarm_tiles" => p.swarm_tiles = Tiles::parse_swarm(val).unwrap_or(p.swarm_tiles),
                 // A damaged or temporarily absent pack must not erase the
@@ -235,6 +237,9 @@ impl Preferences {
                 _ => (),
             }
         }
+        for (tile, width) in p.tiles.iter_mut().zip(widths) {
+            tile.width = width;
+        }
         p
     }
     pub fn load() -> Self {
@@ -254,6 +259,8 @@ impl Preferences {
         Ok(Self::parse(&String::from_utf8_lossy(&bytes)))
     }
     fn encode(&self) -> String {
+        // Keep the old layout line readable by builds without live dividers.
+        let widths: Vec<_> = self.tiles.iter().map(|t| t.width).collect();
         format!(
             "theme={}{}\nsidebar={}\ntiles={}\ninterval_ms={}\nhistory_s={}\nrecording={}\nbackground_swarm={}\nlocal_containers={}\nviewer_port={}\nviewer_host={}\nmotion={}\nbyte_reactions={}\nadvisor={}\nbyte={}\nlookback_s={}\ngroup={}\npin={}\nsort={}\ndescending={}\n",
             if matches!(self.theme, ThemeKey::Local(_)) {
@@ -282,9 +289,10 @@ impl Preferences {
             self.sort.column.label(),
             self.sort.desc
         ) + &format!(
-            "swarm_tiles={}\nlist_height_delta={}\n",
+            "swarm_tiles={}\nlist_height_delta={}\ntile_widths={}\n",
             self.swarm_tiles.encode(),
-            self.list_height_delta
+            self.list_height_delta,
+            serde_json::to_string(&widths).unwrap()
         )
     }
     fn save_to(&self, path: &Path) -> io::Result<()> {
@@ -549,7 +557,11 @@ mod tests {
     #[test]
     fn layout_merges_independently_of_theme_and_cli_settings() {
         let initial = Preferences::default();
-        let layout = Preferences::parse("tiles=-gpu:S,cpu:L,disk:M,network:L,power:M,memory:S");
+        let layout = Preferences::parse(
+            "tile_widths=[0,420,360,446,0,0]\ntiles=-gpu:S,cpu:L,disk:M,network:L,power:M,memory:S",
+        );
+        assert_eq!(layout.tiles[1].width, 420);
+        assert_eq!(Preferences::parse("tile_widths=[1,2]").tiles, initial.tiles);
         assert_ne!(layout.tiles, initial.tiles);
         let mut changed = initial.clone();
         changed.apply_settings(&crate::control::settings::Request {

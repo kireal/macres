@@ -1,5 +1,5 @@
-//! The space between This Mac's graphs and the list is a draggable divider.
-use super::{App, Pane, style::*};
+//! Live dividers between charts and above the list on This Mac.
+use super::{App, Instrument, Pane, style::*};
 use egui::*;
 
 /// Choose the density from the unadjusted layout. Otherwise making the
@@ -25,8 +25,137 @@ impl Density {
     }
 }
 
-pub(super) fn id() -> Id {
-    Id::unique("dashboard-list-divider")
+#[derive(Clone, Copy)]
+pub(super) enum Divider {
+    List,
+    Charts(usize),
+}
+
+pub(super) enum Change {
+    Reset,
+    Move { delta: f32, commit: bool },
+}
+
+impl Divider {
+    pub fn id(self) -> Id {
+        match self {
+            Self::List => Id::unique("dashboard-list-divider"),
+            Self::Charts(i) => Id::unique(("dashboard-chart-divider", i)),
+        }
+    }
+
+    // egui resolves input before layout. Read it first so the hit target and
+    // the painted divider move together, including on the release frame.
+    pub fn change(self, ui: &Ui, step: f32) -> Option<Change> {
+        let id = self.id();
+        let handle = ui.ctx().read_response(id)?;
+        let (axis, less, more) = match self {
+            Self::List => (1, Key::ArrowUp, Key::ArrowDown),
+            Self::Charts(_) => (0, Key::ArrowLeft, Key::ArrowRight),
+        };
+        let key = |k| {
+            handle.has_focus()
+                && !handle.dragged()
+                && ui.input_mut(|i| i.consume_key(Modifiers::NONE, k))
+        };
+        if handle.double_clicked() || key(Key::Enter) {
+            return Some(Change::Reset);
+        }
+        let step = if key(less) {
+            -step
+        } else if key(more) {
+            step
+        } else {
+            0.
+        };
+        if step != 0. {
+            ui.memory_mut(|m| m.move_focus(FocusDirection::None));
+            return Some(Change::Move {
+                delta: step,
+                commit: true,
+            });
+        }
+        if handle.drag_started_by(PointerButton::Primary)
+            && let Some(origin) = ui.input(|i| i.pointer.press_origin())
+        {
+            ui.data_mut(|d| d.insert_temp(id, origin[axis]));
+        }
+        // Refer to the original press even after dragging past either limit.
+        let commit = handle.drag_stopped_by(PointerButton::Primary);
+        if commit || handle.dragged_by(PointerButton::Primary) {
+            let pos = ui.ctx().pointer_interact_pos()?;
+            let start = ui.data_mut(|d| {
+                if commit {
+                    d.remove_temp::<f32>(id)
+                } else {
+                    d.get_temp::<f32>(id)
+                }
+            })?;
+            return Some(Change::Move {
+                delta: (pos[axis] - start).round(),
+                commit,
+            });
+        }
+        None
+    }
+
+    pub fn draw(self, ui: &Ui, strip: Rect, enabled: bool) {
+        let (cursor, tip, size) = match self {
+            Self::List => (
+                CursorIcon::ResizeVertical,
+                "Drag to resize the list or click and use ↑ ↓. Double-click to reset.",
+                vec2(56., 4.),
+            ),
+            Self::Charts(_) => (
+                CursorIcon::ResizeHorizontal,
+                "Drag to resize charts or click and use ← →. Double-click to reset this row.",
+                vec2(3., 34.),
+            ),
+        };
+        let hot = enabled && {
+            let handle = ui
+                .interact(strip, self.id(), Sense::click_and_drag())
+                .on_hover_and_drag_cursor(cursor)
+                .on_hover_text(tip);
+            if handle.clicked_by(PointerButton::Primary) {
+                handle.request_focus();
+            }
+            handle.hovered() || handle.dragged() || handle.has_focus()
+        };
+        let pal = palette(ui.ctx());
+        if hot {
+            let line = match self {
+                Self::List => rect(strip.left(), strip.center().y, strip.width(), 1.),
+                Self::Charts(_) => rect(strip.center().x, strip.top(), 1., strip.height()),
+            };
+            fill(ui.painter(), line, blend(pal.base, pal.accent, 0.6));
+        }
+        ui.painter().rect_filled(
+            Rect::from_center_size(strip.center(), size),
+            2.,
+            if hot { pal.accent } else { pal.muted },
+        );
+    }
+}
+
+pub(super) fn cancel(ctx: &Context) -> bool {
+    if !ctx.input(|i| i.key_pressed(Key::Escape)) {
+        return false;
+    }
+    let mut dividers =
+        std::iter::once(Divider::List).chain((0..Instrument::ALL.len()).map(Divider::Charts));
+    let stopped = ctx.drag_stopped_id();
+    if let Some(id) = dividers.find_map(|d| {
+        let id = d.id();
+        stopped
+            .map_or_else(|| ctx.memory(|m| m.had_focus_last_frame(id)), |s| s == id)
+            .then_some(id)
+    }) && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+    {
+        ctx.data_mut(|d| d.remove::<f32>(id));
+        return true;
+    }
+    false
 }
 
 /// Keep the same first row as the height of each row changes.
@@ -89,76 +218,22 @@ impl App {
         let mut height = initial;
         let enabled =
             self.dialog.is_none() && self.capture.is_none() && !Popup::is_any_open(ui.ctx());
-        // egui resolves input before layout. Handle it first so the next hit
-        // target and the painted divider move together, even on release.
-        if enabled && let Some(handle) = ui.ctx().read_response(id()) {
-            let released = handle.drag_stopped_by(PointerButton::Primary);
-            if handle.drag_started_by(PointerButton::Primary)
-                && let Some(origin) = ui.input(|i| i.pointer.press_origin())
-            {
-                ui.data_mut(|d| d.insert_temp(id(), origin.y));
-            }
-            // Preview from the original press. Escape or a lost drag restores
-            // the old size, including when the pointer passed either limit.
-            if (handle.dragged_by(PointerButton::Primary) || released)
-                && let Some(pos) = ui.ctx().pointer_interact_pos()
-                && let Some(start) = ui.data(|d| d.get_temp::<f32>(id()))
-            {
-                height = (height + (pos.y - start).round()).clamp(min, max);
-            }
-            let key = |k| {
-                handle.has_focus()
-                    && !handle.dragged()
-                    && ui.input_mut(|i| i.consume_key(Modifiers::NONE, k))
-            };
-            let step = if key(Key::ArrowUp) {
-                -density.row
-            } else if key(Key::ArrowDown) {
-                density.row
-            } else {
-                0.
-            };
-            if handle.double_clicked() || key(Key::Enter) {
-                height = normal;
-                self.list_height_delta = 0;
-            } else if released || step != 0. {
-                if step != 0. {
-                    // The arrow moved the divider. Keep focus here for the next step.
-                    ui.memory_mut(|m| m.move_focus(FocusDirection::None));
+        if enabled && let Some(change) = Divider::List.change(ui, density.row) {
+            match change {
+                Change::Reset => {
+                    height = normal;
+                    self.list_height_delta = 0;
                 }
-                height = (height + step).clamp(min, max);
-                if height != initial {
-                    self.list_height_delta = (normal - height).round() as i16;
+                Change::Move { delta, commit } => {
+                    height = (initial + delta).clamp(min, max);
+                    if commit && height != initial {
+                        self.list_height_delta = (normal - height).round() as i16;
+                    }
                 }
             }
         }
         let strip = rect(area.left(), area.top() + height, area.width(), gap);
-        let hot = enabled && {
-            let handle = ui
-                .interact(strip, id(), Sense::click_and_drag())
-                .on_hover_and_drag_cursor(CursorIcon::ResizeVertical)
-                .on_hover_text(
-                    "Drag to resize the list or click and use ↑ ↓. Double-click to reset.",
-                );
-            if handle.clicked_by(PointerButton::Primary) {
-                handle.request_focus();
-            }
-            handle.hovered() || handle.dragged() || handle.has_focus()
-        };
-        let pal = palette(ui.ctx());
-        let y = strip.center().y;
-        if hot {
-            hline(
-                ui.painter(),
-                area.left(),
-                y,
-                area.width(),
-                blend(pal.base, pal.accent, 0.6),
-            );
-        }
-        let grip = rect(area.center().x - 28., y - 2., 56., 4.);
-        ui.painter()
-            .rect_filled(grip, 2., if hot { pal.accent } else { pal.muted });
+        Divider::List.draw(ui, strip, enabled);
         height
     }
 }

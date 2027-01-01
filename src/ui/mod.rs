@@ -611,11 +611,7 @@ impl App {
     }
 
     fn keyboard(&mut self, ctx: &egui::Context) {
-        if (ctx.drag_stopped_id() == Some(split::id())
-            || ctx.memory(|m| m.had_focus_last_frame(split::id())))
-            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
-        {
-            ctx.data_mut(|d| d.remove::<f32>(split::id()));
+        if split::cancel(ctx) {
             return;
         }
         if Self::shortcuts_blocked(ctx) {

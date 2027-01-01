@@ -88,6 +88,112 @@ fn divider(ctx: &Context) -> Option<Rect> {
         .find(|r| r.width() > 880. && matches!(r.height(), 9. | 12.))
 }
 
+fn chart_dividers(ctx: &Context) -> Vec<Rect> {
+    let bottom = divider(ctx).unwrap().top();
+    ctx.interactive_rects_last_pass()
+        .into_iter()
+        .filter(|r| r.bottom() <= bottom && r.height() >= 130. && matches!(r.width(), 9. | 12.))
+        .collect()
+}
+
+#[test]
+fn dragging_a_chart_divider_only_changes_its_two_neighbors() {
+    let size = vec2(1280., 840.);
+    for index in 0..4 {
+        let (ctx, mut app) = fixture();
+        render(&ctx, &mut app, size, vec![]);
+        let before = chart_dividers(&ctx);
+        assert_eq!(before.len(), 4);
+        let list = divider(&ctx);
+        let start = before[index].center();
+        let press = |x, down| pointer(start + vec2(x, 0.), PointerButton::Primary, down);
+        render(&ctx, &mut app, size, press(0., true));
+        let left_limit = if index % 2 == 0 { -306. } else { -115. };
+        for (travel, change) in [(-800., left_limit), (800., 115.), (-41., -41.)] {
+            let out = render(
+                &ctx,
+                &mut app,
+                size,
+                vec![Event::PointerMoved(start + vec2(travel, 0.))],
+            );
+            assert_eq!(
+                out.platform_output.cursor_icon,
+                CursorIcon::ResizeHorizontal
+            );
+            let mut expected = before.clone();
+            expected[index] = expected[index].translate(vec2(change, 0.));
+            assert_eq!(chart_dividers(&ctx), expected);
+            assert_eq!(divider(&ctx), list);
+            assert_eq!(app.tiles, Tiles::default());
+        }
+        render(&ctx, &mut app, size, press(56., false));
+        render(&ctx, &mut app, size, vec![]);
+        let moved = chart_dividers(&ctx)[index].center();
+        assert_eq!(moved, start + vec2(56., 0.));
+        assert_ne!(app.tiles, Tiles::default());
+        assert!(app.dialog.is_none());
+        for _ in 0..2 {
+            click_at(&ctx, &mut app, size, moved);
+        }
+        assert_eq!(app.tiles, Tiles::default());
+    }
+}
+
+#[test]
+fn two_column_layout_keeps_widths_on_escape_and_supports_keyboard_reset() {
+    let (ctx, mut app) = fixture();
+    let size = vec2(1280., 840.);
+    app.tiles[1].visible = false;
+    app.tiles[4].visible = false;
+    app.table.search("Worker".into());
+    let original = app.tiles;
+    render(&ctx, &mut app, size, vec![]);
+    let grip = || chart_dividers(&ctx)[0].center();
+    let start = grip();
+    click_at(&ctx, &mut app, size, start);
+    render(&ctx, &mut app, size, vec![key(Key::ArrowLeft)]);
+    assert_eq!(grip(), start - vec2(16., 0.));
+    let saved = app.tiles;
+    render(
+        &ctx,
+        &mut app,
+        size,
+        pointer(grip(), PointerButton::Primary, true),
+    );
+    let moved = start + vec2(80., 0.);
+    render(&ctx, &mut app, size, vec![Event::PointerMoved(moved)]);
+    assert_eq!(grip(), moved);
+    render(&ctx, &mut app, size, vec![key(Key::Escape)]);
+    render(
+        &ctx,
+        &mut app,
+        size,
+        pointer(moved, PointerButton::Primary, false),
+    );
+    assert_eq!(app.tiles, saved);
+    assert_eq!(app.table.filter, "Worker");
+    click_at(&ctx, &mut app, size, grip());
+    render(&ctx, &mut app, size, vec![key(Key::Enter)]);
+    assert_eq!(app.tiles, original);
+    assert_eq!(grip(), start);
+}
+
+#[test]
+fn saved_proportions_survive_a_narrow_window_and_yield_to_presets() {
+    let mut tiles = Tiles::default();
+    for (tile, width) in tiles.iter_mut().zip([800, 230, 230]) {
+        tile.width = width;
+    }
+    let row = &[0, 1, 2];
+    assert_eq!(tiles.row_widths(row, 900.), [440., 230., 230.]);
+    assert_eq!(tiles.row_widths(row, 2520.), [1600., 460., 460.]);
+    tiles[1].set_size(Size::Medium);
+    assert_eq!(
+        tiles.row_widths(row, 1260.),
+        Tiles::default().row_widths(row, 1260.)
+    );
+}
+
 #[test]
 fn list_divider_resizes_both_rows_live_and_commits_the_release_position() {
     let (ctx, mut app) = fixture();
@@ -255,7 +361,7 @@ fn keyboard_split_keeps_tab_controls_aligned_and_stays_out_of_other_layouts() {
     };
     let start = draw(&mut app, vec![]).unwrap();
     click_at(&ctx, &mut app, size, divider(&ctx).unwrap().center());
-    assert!(ctx.memory(|m| m.has_focus(split::id())));
+    assert!(ctx.memory(|m| m.has_focus(split::Divider::List.id())));
     for _ in 0..2 {
         draw(&mut app, vec![key(Key::ArrowUp)]);
     }

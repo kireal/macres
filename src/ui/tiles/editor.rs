@@ -42,7 +42,7 @@ impl Draft {
         if tile.visible
             && let Some(&size) = n.checked_add_signed(step).and_then(|n| Size::ALL.get(n))
         {
-            tile.size = size;
+            tile.set_size(size);
         }
     }
 }
@@ -163,7 +163,7 @@ impl Tiles {
             ui.separator();
             for (size, label) in Size::ALL.into_iter().zip(["Small", "Medium", "Large"]) {
                 if ui.selectable_label(self[i].size == size, label).clicked() {
-                    next.layout[i].size = size;
+                    next.layout[i].set_size(size);
                     open = true;
                 }
             }

@@ -4,9 +4,16 @@ mod cards;
 mod editor;
 mod toolbar;
 
-use super::{App, Dashboard, Dialog, Instrument, glyph::Glyph, split::Density, style::*};
+use super::{
+    App, Dashboard, Dialog, Instrument,
+    glyph::Glyph,
+    split::{Change, Density, Divider},
+    style::*,
+};
 pub(super) use editor::{Editor, Finish};
 use egui::*;
+
+const MIN_CHART_WIDTH: f32 = 230.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Size {
@@ -40,6 +47,15 @@ pub(super) struct Tile {
     kind: Kind,
     size: Size,
     visible: bool,
+    // Width at the last completed drag. Zero selects the S/M/L preset.
+    pub(super) width: u16,
+}
+
+impl Tile {
+    fn set_size(&mut self, size: Size) {
+        self.size = size;
+        self.width = 0;
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -113,6 +129,7 @@ impl Default for Tiles {
                 _ => Size::Medium,
             },
             visible: true,
+            width: 0,
         }))
     }
 }
@@ -131,6 +148,7 @@ impl Tiles {
             kind,
             size: Size::Medium,
             visible: kind != Kind::Processes,
+            width: 0,
         }))
     }
 
@@ -186,6 +204,7 @@ impl Tiles {
                 kind,
                 size: Size::ALL.into_iter().find(|s| s.label() == size)?,
                 visible: hidden.is_none(),
+                width: 0,
             };
         }
         entries.next().is_none().then_some(result)
@@ -260,9 +279,19 @@ impl Tiles {
         }
     }
 
+    fn cells(mut self, area: Rect, top: f32, gap: f32) -> Vec<(usize, Rect)> {
+        self.layout(area, top, gap, None)
+    }
+
     // The process card spans both rows. Share the remaining width between
     // graphs, keeping the same two-by-two arrangement when the card is hidden.
-    fn cells(&self, area: Rect, top: f32, gap: f32) -> Vec<(usize, Rect)> {
+    fn layout(
+        &mut self,
+        area: Rect,
+        top: f32,
+        gap: f32,
+        dividers: Option<&Ui>,
+    ) -> Vec<(usize, Rect)> {
         let mut shown: Vec<_> = self
             .iter()
             .enumerate()
@@ -323,14 +352,48 @@ impl Tiles {
                 charts.with_min_y(charts.top() + upper + gap)
             };
             let width = charts.width() - (row.len() - 1) as f32 * gap;
+            let widths = self.resize_row(row, width, dividers);
             let mut x = charts.left();
-            for (&i, w) in row.iter().zip(self.row_widths(row, width)) {
+            for (col, (&i, w)) in row.iter().zip(widths).enumerate() {
                 cells.push((i, rect(x, band.top(), w, band.height())));
+                if let Some(ui) = dividers
+                    && col + 1 < row.len()
+                {
+                    Divider::Charts(i).draw(ui, rect(x + w, band.top(), gap, band.height()), true);
+                }
                 x += w + gap;
             }
         }
         cells.sort_unstable_by_key(|&(i, _)| i);
         cells
+    }
+
+    fn resize_row(&mut self, row: &[usize], width: f32, ui: Option<&Ui>) -> [f32; 3] {
+        let mut widths = self.row_widths(row, width);
+        let Some(ui) = ui else { return widths };
+        for (col, pair) in row.windows(2).enumerate() {
+            let Some(change) = Divider::Charts(pair[0]).change(ui, 16.) else {
+                continue;
+            };
+            let Change::Move { delta, commit } = change else {
+                for &i in row {
+                    self[i].width = 0;
+                }
+                return self.row_widths(row, width);
+            };
+            let left = (widths[col] - MIN_CHART_WIDTH).max(0.);
+            let right = (widths[col + 1] - MIN_CHART_WIDTH).max(0.);
+            let delta = delta.clamp(-left, right);
+            widths[col] += delta;
+            widths[col + 1] -= delta;
+            if commit && delta != 0. {
+                for (&i, w) in row.iter().zip(widths) {
+                    self[i].width = w.round() as u16;
+                }
+            }
+            break;
+        }
+        widths
     }
 
     // Share width by weight. Reserve narrow tiles first, then redivide
@@ -342,25 +405,42 @@ impl Tiles {
         {
             // Even alongside a large process card, each step must still move
             // the divider. Leave 230 points for each graph's editor controls.
-            let travel = (available / 2. - 230.).min(available * 0.2);
+            let travel = (available / 2. - MIN_CHART_WIDTH).min(available * 0.2);
             let bias = (self[*a].size.weight() - self[*b].size.weight()) / 8.;
             let left = (available / 2. + travel * bias).round();
             return [left, available - left, 0.];
         }
-        let mut total: f32 = row.iter().map(|&i| self[i].size.weight()).sum();
+        // A drag saves all widths in that row as proportions. Selecting a
+        // preset on any one of its tiles returns the row to preset sizing.
+        let custom = row.iter().all(|&i| self[i].width > 0);
+        let weight = |i: usize| {
+            if custom {
+                f32::from(self[i].width)
+            } else {
+                self[i].size.weight()
+            }
+        };
+        let mut total: f32 = row.iter().map(|&i| weight(i)).sum();
         let mut widths = [0.; 3];
-        for (size, min) in [(Size::Small, 230.), (Size::Medium, 250.)] {
-            for (col, &i) in row.iter().enumerate() {
-                if self[i].size == size && available * size.weight() < min * total {
-                    widths[col] = min;
-                    available -= min;
-                    total -= size.weight();
-                }
+        let mut order = [0, 1, 2];
+        let order = &mut order[..row.len()];
+        order.sort_unstable_by_key(|&col| weight(row[col]) as u16);
+        for &col in order.iter() {
+            let i = row[col];
+            let min = if !custom && self[i].size == Size::Medium {
+                250.
+            } else {
+                MIN_CHART_WIDTH
+            };
+            if available * weight(i) < min * total {
+                widths[col] = min;
+                available -= min;
+                total -= weight(i);
             }
         }
         for (col, &i) in row.iter().enumerate() {
             if widths[col] == 0. {
-                let weight = self[i].size.weight();
+                let weight = weight(i);
                 widths[col] = (available * weight / total).round();
                 available -= widths[col];
                 total -= weight;
@@ -436,7 +516,15 @@ impl App {
         {
             self.edit_layout();
         }
-        for (kind, panel) in tiles.panels(r, top, gap) {
+        let interactive = !swarm
+            && self.dialog.is_none()
+            && self.capture.is_none()
+            && !Popup::is_any_open(ui.ctx());
+        let (tiles, _) = self.active_layout();
+        let cells = tiles.layout(r, top, gap, interactive.then_some(ui));
+        let tiles = *tiles;
+        for (i, panel) in cells {
+            let kind = tiles[i].kind;
             match kind {
                 Kind::Processes => self.swarm_processes(ui, panel),
                 Kind::Chart(chart) if swarm => {
