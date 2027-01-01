@@ -162,6 +162,16 @@ bool mr_path(int pid, uint64_t start, char *buf, uint32_t size) {
     return start && proc_pidpath(pid, buf, size) > 0 && started(pid) == start;
 }
 
+// Returns 0 or an errno. The start time keeps a reused PID safe. Quitting an app
+// this way lets it ask to save documents; other processes get SIGTERM.
+int mr_end(int pid, uint64_t start, bool force) {
+    @autoreleasepool {
+        if (pid <= 1 || !start || started(pid) != start) return ESRCH;
+        if (!force && [[NSRunningApplication runningApplicationWithProcessIdentifier:pid] terminate]) return 0;
+        return kill(pid, force ? SIGKILL : SIGTERM) ? errno : 0;
+    }
+}
+
 typedef struct {
     uint64_t start, cpu_ns, memory, read, write;
     uint32_t pid, parent, threads;

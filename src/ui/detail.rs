@@ -50,6 +50,63 @@ fn licenses(ui: &mut Ui, r: Rect) {
     );
 }
 
+/// The process whose window asks for confirmation, and the result once asked.
+pub(super) struct Ending {
+    process: (u32, u64),
+    asked: Option<std::io::Result<()>>,
+}
+
+impl Ending {
+    /// Draws the question over the window's buttons. False closes it.
+    fn show(
+        &mut self,
+        ui: &Ui,
+        r: Rect,
+        name: &str,
+        end: impl Fn(u32, u64, bool) -> std::io::Result<()>,
+    ) -> bool {
+        let pal = palette(ui.ctx());
+        let (pid, start) = self.process;
+        let (message, color) = match &self.asked {
+            None => (format!("End {name}? Unsaved work may be lost."), pal.danger),
+            Some(Ok(())) => (format!("Waiting for {name} to end."), pal.text),
+            Some(Err(err)) => (
+                match err.raw_os_error() {
+                    Some(libc::EPERM) => "macOS does not let you end this process.".into(),
+                    Some(libc::ESRCH) => "This process has already ended.".into(),
+                    _ => format!("Could not end {name}."),
+                },
+                pal.danger,
+            ),
+        };
+        let mut right = r.right();
+        let mut button = |width: f32, label, glyph| {
+            let slot = rect(right - width, r.top(), width, r.height());
+            right = slot.left() - 9.0;
+            action(ui, slot, label, glyph)
+        };
+        let close = if self.asked.is_none() {
+            "Cancel"
+        } else {
+            "Back"
+        };
+        let keep = !button(96.0, close, Glyph::Close);
+        let force = !matches!(self.asked, Some(Err(_))) && button(118.0, "Force end", Glyph::Bolt);
+        if force || self.asked.is_none() && button(76.0, "End", Glyph::Check) {
+            self.asked = Some(end(pid, start, force));
+        }
+        fit(
+            ui.painter(),
+            rect(r.left(), r.top() + 5.0, right - r.left() - 4.0, 24.0),
+            &message,
+            sans(13.5),
+            color,
+            false,
+        );
+        keep
+    }
+}
+
 impl App {
     fn settings_height(&self) -> f32 {
         let reactions = if self.monitor.advising() { 44. } else { 0. };
@@ -68,6 +125,9 @@ impl App {
 
     pub(super) fn dialogs(&mut self, ctx: &egui::Context, now: Instant) {
         let pal = palette(ctx);
+        if !matches!(self.dialog, Some(Dialog::Process(_))) {
+            self.ending = None;
+        }
         let Some(dialog) = self.dialog.clone() else {
             return;
         };
@@ -997,6 +1057,31 @@ impl App {
             );
         }
         hline(p, x, r.bottom() - 50.0, r.width(), pal.line);
+        let foot = r.with_min_y(r.bottom() - 35.0).with_max_y(r.bottom() - 1.0);
+        // Ending a group could stop unrelated work, and MacRes has its own Quit.
+        if row.count == 1 && row.pid != std::process::id() {
+            let process = (row.pid, row.started);
+            if self.ending.as_ref().is_some_and(|e| e.process != process) {
+                self.ending = None;
+            }
+            if let Some(ending) = &mut self.ending {
+                if !ending.show(ui, foot, &row.name, crate::telemetry::end_process) {
+                    self.ending = None;
+                }
+                return;
+            }
+            if action(
+                ui,
+                foot.with_max_x(foot.left() + 126.0),
+                "End process",
+                Glyph::Close,
+            ) {
+                self.ending = Some(Ending {
+                    process,
+                    asked: None,
+                });
+            }
+        }
         let b = rect(r.right() - 154.0, r.bottom() - 35.0, 154.0, 34.0);
         let search = if grouped {
             action(ui, b, "Show processes", Glyph::List)

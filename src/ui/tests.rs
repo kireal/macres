@@ -7,6 +7,7 @@ use crate::telemetry::{
 };
 
 mod dashboard_controls;
+mod end_process;
 pub(super) mod guide_navigation;
 
 /// Walk every built-in design and the installable Aurora example.
