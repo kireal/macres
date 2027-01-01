@@ -1685,14 +1685,12 @@ impl App {
         } else {
             None
         };
-        let density = if self.table.expanded {
-            split::Density::new(body.height())
+        let (body, density, resizable) = if self.table.expanded {
+            (body, split::Density::new(body.height()), false)
         } else {
             let top_h = (r.height() * 0.268).clamp(190.0, 322.0).round();
             let bottom_h = (r.height() * 0.173).clamp(130.0, 224.0).round();
-            let (height, density) = self.show_tiles(ui, body, top_h, bottom_h, gap);
-            body.set_top(body.top() + height + gap);
-            density
+            self.show_tiles(ui, body, top_h, bottom_h, gap)
         };
         match self.table.pane {
             Pane::Containers => {
@@ -1733,6 +1731,9 @@ impl App {
                     swarm::Action::None => (),
                 }
             }
+        }
+        if resizable {
+            split::Divider::List.draw(ui, body);
         }
         if let Some(side) = dock
             && self.draw_byte(ui, side)

@@ -1,7 +1,7 @@
 use super::{editor::Draft, *};
 use crate::{
     history::Metric,
-    ui::{chart, format as fmt},
+    ui::{chart, format as fmt, split},
 };
 
 /// Keep the same vertical budget as the full six-tile dashboard. Take
@@ -126,6 +126,7 @@ impl Editor {
         }
         let mut view = self.draft;
         let mut dragging = None;
+        let mut active_grip = None;
         // Always hit-test the original positions, even while showing the
         // prospective result. Otherwise a wider neighbor can move the
         // destination away from the pointer on every other frame.
@@ -156,6 +157,9 @@ impl Editor {
                 )
                 .on_hover_cursor(cursor)
                 .on_hover_text("Drag to resize");
+            if split::grip_visible(&grip) {
+                active_grip = Some(kind);
+            }
             for (response, resize) in [(&drag, false), (&grip, true)] {
                 let held = response.dragged_by(PointerButton::Primary);
                 if !(held || response.drag_stopped_by(PointerButton::Primary)) {
@@ -201,23 +205,19 @@ impl Editor {
             let tile = view.layout[i];
             let moving = dragging == Some(tile.kind);
             tile.preview(ui, dashboard, r, view, moving);
-            let grip = grid.grip(view.layout, i, r);
-            let grip_size = if grip.width() > grip.height() {
-                vec2(32., 3.)
-            } else {
-                vec2(3., 26.)
-            };
-            let pal = palette(ui.ctx());
-            let ink = if moving || ui.rect_contains_pointer(grip) {
-                pal.accent
-            } else {
-                pal.muted
-            };
-            fill(
-                ui.painter(),
-                Rect::from_center_size(grip.center(), grip_size),
-                ink,
-            );
+            if active_grip == Some(tile.kind) {
+                let grip = grid.grip(view.layout, i, r);
+                let size = if grip.width() > grip.height() {
+                    vec2(32., 3.)
+                } else {
+                    vec2(3., 26.)
+                };
+                fill(
+                    ui.painter(),
+                    Rect::from_center_size(grip.center(), size),
+                    palette(ui.ctx()).accent,
+                );
+            }
             view.controls(ui, i, r, &mut next);
         }
         if dragging.is_none() {

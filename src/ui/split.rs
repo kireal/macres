@@ -99,48 +99,66 @@ impl Divider {
         None
     }
 
-    pub fn draw(self, ui: &Ui, strip: Rect, enabled: bool) {
-        let (cursor, tip, size) = match self {
+    pub fn draw(self, ui: &Ui, panel: Rect) {
+        // Keep a generous target on either side of the thin panel border.
+        let (strip, cursor, tip, size) = match self {
             Self::List => (
+                Rect::from_center_size(panel.center_top(), vec2(panel.width(), 12.)),
                 CursorIcon::ResizeVertical,
                 "Drag to resize the list or click and use ↑ ↓. Double-click to reset.",
                 vec2(56., 4.),
             ),
             Self::Charts(_) => (
+                Rect::from_center_size(panel.right_center(), vec2(12., panel.height())),
                 CursorIcon::ResizeHorizontal,
                 "Drag to resize charts or click and use ← →. Double-click to reset this row.",
                 vec2(3., 34.),
             ),
         };
-        let hot = enabled && {
-            let handle = ui
-                .interact(strip, self.id(), Sense::click_and_drag())
-                .on_hover_and_drag_cursor(cursor)
-                .on_hover_text(tip);
-            if handle.clicked_by(PointerButton::Primary) {
-                handle.request_focus();
-            }
-            handle.hovered() || handle.dragged() || handle.has_focus()
-        };
-        let pal = palette(ui.ctx());
-        if hot {
-            let line = match self {
-                Self::List => rect(strip.left(), strip.center().y, strip.width(), 1.),
-                Self::Charts(_) => rect(
-                    strip.center().x - 1.,
-                    strip.top() + 14.,
-                    1.,
-                    strip.height() - 28.,
-                ),
-            };
-            fill(ui.painter(), line, blend(pal.base, pal.accent, 0.6));
+        let handle = ui
+            .interact(strip, self.id(), Sense::click_and_drag())
+            .on_hover_and_drag_cursor(cursor)
+            .on_hover_text(tip);
+        if handle.clicked_by(PointerButton::Primary) {
+            handle.request_focus();
         }
-        ui.painter().rect_filled(
-            Rect::from_center_size(strip.center(), size),
-            2.,
-            if hot { pal.accent } else { pal.muted },
-        );
+        if !grip_visible(&handle) {
+            return;
+        }
+        let pal = palette(ui.ctx());
+        let line = match self {
+            Self::List => rect(panel.left() + 14., panel.top(), panel.width() - 28., 1.),
+            Self::Charts(_) => rect(
+                panel.right() - 1.,
+                panel.top() + 14.,
+                1.,
+                panel.height() - 28.,
+            ),
+        };
+        fill(ui.painter(), line, blend(pal.base, pal.accent, 0.6));
+        ui.painter()
+            .rect_filled(Rect::from_center_size(strip.center(), size), 2., pal.accent);
     }
+}
+
+pub(super) fn grip_visible(handle: &Response) -> bool {
+    // egui keeps the last interaction position for one frame after pointer exit.
+    if handle.dragged() || handle.hover_pos().is_some() {
+        return true;
+    }
+    if !handle.has_focus() {
+        return false;
+    }
+    // Keyboard steps move the border away from a stationary pointer.
+    if handle.ctx.input(|i| {
+        i.events
+            .iter()
+            .any(|e| matches!(e, Event::PointerMoved(_) | Event::PointerGone))
+    }) {
+        handle.surrender_focus();
+        return false;
+    }
+    true
 }
 
 pub(super) fn cancel(ctx: &Context) -> bool {
@@ -202,21 +220,20 @@ impl App {
     pub(super) fn list_split(
         &mut self,
         ui: &Ui,
-        area: Rect,
-        gap: f32,
+        available: f32,
         normal: f32,
         min: f32,
         density: Density,
-    ) -> f32 {
+    ) -> (f32, bool) {
         let list_min = if self.table.pane == Pane::Swarm {
             // This Mac and two remote hosts in the compact host list.
             4. + 42. + 27. + 3. * 38.
         } else {
             Density::TRIM + density.bar + 3. * density.row
         };
-        let max = area.height() - gap - list_min;
+        let max = available - list_min;
         if max <= min {
-            return normal;
+            return (normal, false);
         }
         // Keep the saved adjustment when a smaller window temporarily limits it.
         let initial = (normal - f32::from(self.list_height_delta)).clamp(min, max);
@@ -237,8 +254,6 @@ impl App {
                 }
             }
         }
-        let strip = rect(area.left(), area.top() + height, area.width(), gap);
-        Divider::List.draw(ui, strip, enabled);
-        height
+        (height, enabled)
     }
 }

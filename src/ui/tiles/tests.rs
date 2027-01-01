@@ -85,14 +85,14 @@ fn pointer(pos: Pos2, button: PointerButton, pressed: bool) -> Vec<Event> {
 fn divider(ctx: &Context) -> Option<Rect> {
     ctx.interactive_rects_last_pass()
         .into_iter()
-        .find(|r| r.width() > 880. && matches!(r.height(), 9. | 12.))
+        .find(|r| r.width() > 880. && r.height() == 12.)
 }
 
 fn chart_dividers(ctx: &Context) -> Vec<Rect> {
-    let bottom = divider(ctx).unwrap().top();
+    let bottom = divider(ctx).unwrap().center().y;
     ctx.interactive_rects_last_pass()
         .into_iter()
-        .filter(|r| r.bottom() <= bottom && r.height() >= 130. && matches!(r.width(), 9. | 12.))
+        .filter(|r| r.bottom() <= bottom && r.height() >= 130. && r.width() == 12.)
         .collect()
 }
 
@@ -431,6 +431,47 @@ fn layout_changes_only_reset_rows_that_changed() {
 }
 
 #[test]
+fn only_the_active_resize_edge_shows_a_grip() {
+    let (ctx, mut app) = fixture();
+    let size = vec2(1280., 840.);
+    let idle = render(&ctx, &mut app, size, vec![]);
+    let chart = chart_dividers(&ctx)[0].center();
+    let list = divider(&ctx).unwrap().center();
+    let grips = |frame: &FullOutput| {
+        frame
+            .shapes
+            .iter()
+            .filter_map(|item| match &item.shape {
+                Shape::Rect(r) if [vec2(3., 34.), vec2(56., 4.)].contains(&r.rect.size()) => {
+                    Some(r.rect.center())
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(grips(&idle).is_empty());
+    for (edge, offset, cursor) in [
+        (chart, vec2(-5., 40.), CursorIcon::ResizeHorizontal),
+        (list, vec2(80., 5.), CursorIcon::ResizeVertical),
+    ] {
+        let pos = edge + offset;
+        let hover = render(&ctx, &mut app, size, vec![Event::PointerMoved(pos)]);
+        assert_eq!(hover.platform_output.cursor_icon, cursor);
+        assert_eq!(grips(&hover), [edge]);
+        let exit = render(&ctx, &mut app, size, vec![Event::PointerGone]);
+        assert!(grips(&exit).is_empty());
+        click_at(&ctx, &mut app, size, pos);
+        let away = render(
+            &ctx,
+            &mut app,
+            size,
+            vec![Event::PointerMoved(pos2(160., 160.))],
+        );
+        assert!(grips(&away).is_empty());
+    }
+}
+
+#[test]
 fn list_divider_resizes_both_rows_live_and_commits_the_release_position() {
     let (ctx, mut app) = fixture();
     let size = vec2(1280., 840.);
@@ -440,7 +481,7 @@ fn list_divider_resizes_both_rows_live_and_commits_the_release_position() {
     let start = initial.left_center() + vec2(72., 3.);
     let press = |pos, down| pointer(pos, PointerButton::Primary, down);
     render(&ctx, &mut app, size, press(start, true));
-    for (travel, change) in [(-500., -118.), (500., 134.), (52., 52.), (-43., -43.)] {
+    for (travel, change) in [(-500., -118.), (500., 142.), (52., 52.), (-43., -43.)] {
         let p = start + vec2(0., travel);
         let out = render(&ctx, &mut app, size, vec![Event::PointerMoved(p)]);
         assert_eq!(out.platform_output.cursor_icon, CursorIcon::ResizeVertical);
@@ -454,8 +495,8 @@ fn list_divider_resizes_both_rows_live_and_commits_the_release_position() {
         let [cpu, power] = left[..] else {
             panic!("Unexpected chart targets {left:?}")
         };
-        assert_eq!(power.bottom(), initial.top() + change);
-        assert_eq!(grip().top(), power.bottom());
+        assert_eq!(grip().center().y, initial.center().y + change);
+        assert_eq!(grip().center().y - power.bottom(), CHART_GAP);
         assert_eq!(power.top() - cpu.bottom(), CHART_GAP);
         assert!(cpu.height() >= 130. && power.height() >= 130.);
         assert_eq!(app.list_height_delta, 0);
@@ -522,11 +563,11 @@ fn resizing_a_scrolled_list_keeps_the_first_process_in_view() {
     render(&ctx, &mut app, size, vec![]);
     let mut first = None;
     for (delta, count) in [
-        (-134, 3),
+        (-142, 3),
         (-81, 5),
-        (-33, 6),
-        (0, 7),
-        (16, 8),
+        (-33, 7),
+        (0, 8),
+        (34, 9),
         (76, 10),
         (110, 11),
     ] {
@@ -540,7 +581,7 @@ fn resizing_a_scrolled_list_keeps_the_first_process_in_view() {
     }
     // At the end of the list, expanding should reveal earlier processes immediately.
     app.table.navigate(1000);
-    app.list_height_delta = -134;
+    app.list_height_delta = -142;
     render(&ctx, &mut app, size, vec![]);
     app.list_height_delta = 110;
     let frame = render(&ctx, &mut app, size, vec![]);
@@ -584,7 +625,10 @@ fn canceling_a_resize_keeps_the_filter_and_the_saved_height() {
     assert_eq!(divider(&ctx).unwrap().center(), start);
     // At this window size the saved adjustment is temporarily clamped.
     render(&ctx, &mut app, vec2(1760., 930.), vec![]);
-    assert_eq!(divider(&ctx).unwrap().top(), 92. + 422. - 120.);
+    assert_eq!(
+        divider(&ctx).unwrap().center().y,
+        92. + 422. - 120. + CHART_GAP
+    );
 }
 
 #[test]
@@ -593,7 +637,7 @@ fn keyboard_split_keeps_tab_controls_aligned_and_stays_out_of_other_layouts() {
     let size = vec2(1280., 840.);
     let draw = |app: &mut App, keys| {
         render(&ctx, app, size, keys);
-        divider(&ctx).map(|r| r.top())
+        divider(&ctx).map(|r| r.center().y)
     };
     let start = draw(&mut app, vec![]).unwrap();
     click_at(&ctx, &mut app, size, divider(&ctx).unwrap().center());
@@ -624,7 +668,7 @@ fn keyboard_split_keeps_tab_controls_aligned_and_stays_out_of_other_layouts() {
     assert_eq!(draw(&mut app, vec![]), None);
     app.tiles[0].visible = true;
     let single = app.tiles.height(225., 145., 12.);
-    assert_eq!(draw(&mut app, vec![]), Some((92. + single - 31.).round()));
+    assert_eq!(draw(&mut app, vec![]), Some(92. + single - 31. + CHART_GAP));
 }
 
 #[test]

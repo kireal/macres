@@ -70,9 +70,9 @@ Drag a chart onto another chart to move it there. The other charts shift as you 
 
 Click the **grid button** beside the refresh rate to restore the original chart sizes. CPU and Power get more space. Your order, hidden charts and Processes divider stay in place.
 
-Drag the handle on a chart’s right edge to resize it and its neighbor. Each chart stays at least 230 points wide. Click the handle and use `←` or `→` for 16-point steps. Press `Esc` to cancel a drag. Double-click the handle or press `Return` to restore that row’s S/M/L sizes.
+Move the pointer near a chart’s right edge to reveal the resize handle. Drag to resize the chart and its neighbor. Each chart stays at least 230 points wide. Click the handle and use `←` or `→` for 16-point steps. Press `Esc` to cancel a drag. Double-click the handle or press `Return` to restore that row’s S/M/L sizes.
 
-Drag the divider above **Processes** up to see more rows or down for taller graphs. Both resize as you drag. MacRes leaves room for at least three process rows and keeps each graph row at least 130 points tall. Press `Esc` to cancel a drag or double-click the divider to reset it.
+Move the pointer to the top edge of **Processes** to reveal the divider. Drag up to see more rows or down for taller graphs. MacRes leaves room for at least three process rows and keeps each graph row at least 130 points tall. Press `Esc` to cancel a drag or double-click the divider to reset it.
 
 Click the divider or press `Tab` to focus it. Use `↑` or `↓` to adjust it by one row and `Return` to reset. Press `F` to toggle the full list without changing the split. MacRes saves chart proportions and list height when you close the window or quit.
 

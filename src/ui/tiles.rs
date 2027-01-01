@@ -607,7 +607,7 @@ impl App {
         top: f32,
         bottom: f32,
         gap: f32,
-    ) -> (f32, Density) {
+    ) -> (Rect, Density, bool) {
         let swarm = self.swarm_dashboard();
         let (layout, editor) = self.active_layout();
         let tiles = *layout;
@@ -621,12 +621,16 @@ impl App {
             if let Some(finish) = finish {
                 self.finish_layout(finish);
             }
-            return (height, Density::new(area.height() - height - gap));
+            let list = area.with_min_y(area.top() + height + gap);
+            return (list, Density::new(list.height()), false);
         }
         let normal = tiles.height(top, bottom, gap);
-        let density = Density::new(area.height() - normal - gap);
         let count = tiles.iter().filter(|t| t.visible).count();
-        let (height, top) = if !swarm && count > 0 {
+        let split = !swarm && count > 0;
+        let gap = if split { CHART_GAP } else { gap };
+        let available = area.height() - gap;
+        let density = Density::new(available - normal);
+        let (height, top, resizable) = if split {
             // A short tile already has a compact header and chart at 130 pt.
             const MIN_ROW: f32 = 130.;
             let two_rows = count > 3;
@@ -635,7 +639,7 @@ impl App {
             } else {
                 MIN_ROW
             };
-            let height = self.list_split(ui, area, gap, normal, min, density);
+            let (height, resizable) = self.list_split(ui, available, normal, min, density);
             let top = if two_rows {
                 let rows = height - CHART_GAP;
                 (rows * top / (top + bottom))
@@ -644,9 +648,9 @@ impl App {
             } else {
                 height
             };
-            (height, top)
+            (height, top, resizable)
         } else {
-            (normal, top)
+            (normal, top, false)
         };
         let r = area.with_max_y(area.top() + height);
         if count == 0
@@ -660,7 +664,7 @@ impl App {
             self.edit_layout();
         }
         self.show_charts(ui, r, top, swarm);
-        (height, density)
+        (area.with_min_y(r.bottom() + gap), density, resizable)
     }
 
     fn show_charts(&mut self, ui: &mut Ui, r: Rect, top: f32, swarm: bool) {
@@ -715,9 +719,7 @@ impl App {
         if interactive && !swarm {
             for row in cells.chunks(columns(cells.len())) {
                 for &(i, panel) in &row[..row.len() - 1] {
-                    let edge =
-                        Rect::from_center_size(panel.right_center(), vec2(12., panel.height()));
-                    Divider::Charts(i).draw(ui, edge, true);
+                    Divider::Charts(i).draw(ui, panel);
                 }
             }
         }
