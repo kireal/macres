@@ -11,6 +11,7 @@ use egui::{
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
 struct CpuTexture {
+    revision: u64,
     image: Arc<ColorImage>,
     options: TextureOptions,
 }
@@ -18,8 +19,8 @@ struct CpuTexture {
 #[derive(Default)]
 pub struct Rasterizer {
     textures: HashMap<TextureId, CpuTexture>,
-    /// Part of every hash, so that new texels redraw the whole frame.
-    texture_changes: u64,
+    /// Shared counter so reusing a freed texture ID also invalidates its tiles.
+    texture_revision: u64,
 }
 
 /// The side of a tile in pixels.
@@ -105,13 +106,14 @@ fn mix(hash: u64, value: u64) -> u64 {
 
 impl Rasterizer {
     pub fn apply_textures_set(&mut self, delta: &TexturesDelta) {
-        self.texture_changes += u64::from(!delta.set.is_empty());
+        self.texture_revision += u64::from(!delta.set.is_empty());
         for (id, image_deltas) in &delta.set {
             for image_delta in image_deltas {
                 let ImageData::Color(src) = &image_delta.image;
                 if let Some([px, py]) = image_delta.pos {
                     if let Some(existing) = self.textures.get_mut(id) {
                         existing.options = image_delta.options;
+                        existing.revision = self.texture_revision;
                         let dst = Arc::make_mut(&mut existing.image);
                         let [dst_w, dst_h] = dst.resolution();
                         let [src_w, src_h] = src.resolution();
@@ -130,6 +132,7 @@ impl Rasterizer {
                     self.textures.insert(
                         *id,
                         CpuTexture {
+                            revision: self.texture_revision,
                             image: Arc::clone(src),
                             options: image_delta.options,
                         },
@@ -154,7 +157,7 @@ impl Rasterizer {
         primitives: &[ClippedPrimitive],
     ) -> Tiles {
         let [columns, rows] = size.map(|n| n.div_ceil(TILE));
-        let mut seed = mix(self.texture_changes, pixels_per_point.to_bits().into());
+        let mut seed = mix(0, pixels_per_point.to_bits().into());
         seed = mix(seed, u32::from_le_bytes(clear_color.to_array()).into());
         let mut hashes = vec![seed; columns * rows];
         for (mesh, clip) in meshes(primitives, pixels_per_point, size) {
@@ -165,8 +168,17 @@ impl Rasterizer {
             for edge in [clip.min_x, clip.min_y, clip.max_x, clip.max_y] {
                 seed = mix(seed, edge as u64);
             }
+            let revision = self
+                .textures
+                .get(&mesh.texture_id)
+                .map_or(0, |t| t.revision);
+            let with_texture = mix(seed, revision);
             for shape in shapes(mesh) {
-                let mut hash = seed;
+                let mut hash = if shape.uses_texture(mesh.texture_id) {
+                    with_texture
+                } else {
+                    seed
+                };
                 for v in shape.vertices() {
                     let pair =
                         |a: f32, b: f32| u64::from(a.to_bits()) << 32 | u64::from(b.to_bits());
@@ -340,11 +352,6 @@ fn mul_color32(a: Color32, b: Color32) -> Color32 {
     )
 }
 
-#[inline(always)]
-fn is_white_uv(uv: egui::Pos2) -> bool {
-    uv.x == WHITE_UV.x && uv.y == WHITE_UV.y
-}
-
 enum Shape<'a> {
     /// The left top and right bottom corners of an axis-aligned, evenly tinted rectangle.
     Rect([&'a Vertex; 2]),
@@ -357,6 +364,11 @@ impl Shape<'_> {
             Self::Rect(v) => v,
             Self::Triangle(v) => v,
         }
+    }
+
+    // Solid fills share the font atlas but never sample its changing glyphs.
+    fn uses_texture(&self, id: TextureId) -> bool {
+        id != TextureId::default() || self.vertices().iter().any(|v| v.uv != WHITE_UV)
     }
 
     /// The pixels in `clip` whose centers may be inside this shape.
@@ -431,11 +443,8 @@ fn rasterize_mesh(
     tex: Option<&CpuTexture>,
     damage: &Damage,
 ) {
-    let default_tex = mesh.texture_id == TextureId::default();
     for shape in shapes(mesh) {
-        let untextured =
-            tex.is_none() || (default_tex && shape.vertices().iter().all(|v| is_white_uv(v.uv)));
-        let tex = tex.filter(|_| !untextured);
+        let tex = tex.filter(|_| shape.uses_texture(mesh.texture_id));
         let whole = shape.bounds(ppp, clip);
         damage.visit(whole, |area| match shape {
             Shape::Rect([lt, rb]) => {
@@ -526,37 +535,33 @@ fn rasterize_textured_rect(
     let white = color == Color32::WHITE;
     let tint = |t| if white { t } else { mul_color32(t, color) };
 
-    // Glyphs and unscaled icons map texels to pixels one to one.
-    if (du_tex_dx - 1.0).abs() < 1e-3
-        && (dv_tex_dy - 1.0).abs() < 1e-3
-        && tex.options.wrap_mode == TextureWrapMode::ClampToEdge
+    // Decide once for the whole clipped quad. A dirty tile of a slightly
+    // scaled image must sample exactly as it would in a full redraw.
+    let aligned = |start: f32, step: f32, len: i32, limit: usize| {
+        let origin = start - 0.5;
+        let first = origin.round();
+        ((origin - first).abs() < 0.02
+            && (step - 1.).abs() * (len as f32) < 0.02
+            && first >= 0.
+            && first + len as f32 <= limit as f32)
+            .then_some(first as usize)
+    };
+    if tex.options.wrap_mode == TextureWrapMode::ClampToEdge
+        && let Some(x) = aligned(u_start, du_tex_dx, whole.max_x - whole.min_x, tex_w)
+        && let Some(y) = aligned(v_start, dv_tex_dy, whole.max_y - whole.min_y, tex_h)
     {
-        let u_aligned = u_start - 0.5;
-        let v_aligned = v_start - 0.5;
-        let tx0_f = u_aligned.round();
-        let ty0_f = v_aligned.round();
-        if (u_aligned - tx0_f).abs() < 0.02 && (v_aligned - ty0_f).abs() < 0.02 {
-            let tx0 = tx0_f as i32 + skip_x;
-            let ty0 = ty0_f as i32 + skip_y;
-            if tx0 >= 0
-                && ty0 >= 0
-                && (tx0 as usize + span_w) <= tex_w
-                && (ty0 as usize + span_h) <= tex_h
-            {
-                let utx0 = tx0 as usize;
-                let uty0 = ty0 as usize;
-                for row in 0..span_h {
-                    let src = &tex_pixels[(uty0 + row) * tex_w + utx0..][..span_w];
-                    let dst = &mut fb.row_mut(y0 as usize + row)[ux0..ux1];
-                    for (dst, &t) in dst.iter_mut().zip(src) {
-                        if t != Color32::TRANSPARENT {
-                            *dst = blend_color32(*dst, tint(t));
-                        }
-                    }
+        let tx = x + skip_x as usize;
+        let ty = y + skip_y as usize;
+        for row in 0..span_h {
+            let src = &tex_pixels[(ty + row) * tex_w + tx..][..span_w];
+            let dst = &mut fb.row_mut(y0 as usize + row)[ux0..ux1];
+            for (dst, &t) in dst.iter_mut().zip(src) {
+                if t != Color32::TRANSPARENT {
+                    *dst = blend_color32(*dst, tint(t));
                 }
-                return;
             }
         }
+        return;
     }
 
     // Otherwise step through the texture in 16.16 fixed point.
@@ -931,7 +936,7 @@ mod tests {
 
     #[test]
     fn solid_and_translucent_rects_match_premultiplied_srgb() {
-        let mut rast = Rasterizer::default();
+        let rast = Rasterizer::default();
         let mut mesh = Mesh::default();
         mesh.add_colored_rect(
             Rect::from_min_max(pos2(2.0, 2.0), pos2(6.0, 6.0)),
@@ -947,21 +952,44 @@ mod tests {
         // Inside rect: r = 100 + 0, b = 0 + round(200 * 127 / 255) = 100
         assert_eq!(img[(3, 3)], Color32::from_rgb(100, 0, 100));
         assert_eq!(img[(6, 6)], Color32::from_rgb(0, 0, 200));
-        // Ensure apply_textures_set / free roundtrip
+    }
+
+    #[test]
+    fn atlas_changes_only_invalidate_tiles_that_sample_it() {
+        use egui::epaint::ImageDelta;
+        let mut rast = Rasterizer::default();
+        let mut mesh = Mesh::default();
+        let id = mesh.texture_id;
+        let area = |x| Rect::from_min_size(pos2(x, 0.), egui::vec2(TILE as f32, 1.));
+        mesh.add_colored_rect(area(0.), Color32::RED);
+        mesh.add_rect_with_uv(
+            area(TILE as f32),
+            Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+            Color32::WHITE,
+        );
+        let primitives = [ClippedPrimitive {
+            clip_rect: Rect::EVERYTHING,
+            primitive: Primitive::Mesh(mesh),
+        }];
+        let tiles = |r: &Rasterizer| r.tiles([2 * TILE, 1], 1., Color32::BLACK, &primitives);
         let mut delta = TexturesDelta::default();
-        delta
-            .set
-            .entry(TextureId::Managed(1))
-            .or_default()
-            .push(egui::epaint::ImageDelta::full(
-                ColorImage::filled([2, 2], Color32::WHITE),
-                TextureOptions::NEAREST,
-            ));
+        delta.set.entry(id).or_default().push(ImageDelta::full(
+            ColorImage::filled([2, 1], Color32::WHITE),
+            TextureOptions::NEAREST,
+        ));
         rast.apply_textures_set(&delta);
-        assert!(rast.textures.contains_key(&TextureId::Managed(1)));
-        delta.free.insert(TextureId::Managed(1));
+        let before = tiles(&rast);
+        delta.clear();
+        delta.set.entry(id).or_default().push(ImageDelta::partial(
+            [1, 0],
+            ColorImage::filled([1, 1], Color32::BLACK),
+            TextureOptions::NEAREST,
+        ));
+        rast.apply_textures_set(&delta);
+        assert_eq!(tiles(&rast).changed_since(&before).tiles, [false, true]);
+        delta.free.insert(id);
         rast.apply_textures_free(&delta);
-        assert!(!rast.textures.contains_key(&TextureId::Managed(1)));
+        assert!(!rast.textures.contains_key(&id));
         delta.clear();
     }
 
@@ -1034,6 +1062,7 @@ mod tests {
                 rast.textures.insert(
                     id,
                     CpuTexture {
+                        revision: 1,
                         image: Arc::new(ColorImage::new([8, 8], texels.clone())),
                         options: TextureOptions {
                             wrap_mode: wrap,
@@ -1065,6 +1094,13 @@ mod tests {
             let texel = |i: u8| Color32::from_rgb(red, i * 20, 255 - i * 30);
             ColorImage::new([4, 2], (0..8).map(texel).collect())
         };
+        // At 2x, stretch 1024 texels across 1025 pixels. A moving crosshair
+        // repaints just part of this strip and must use the same sampler.
+        let stripes = ctx.load_texture(
+            "stripes",
+            ColorImage::new([1024, 1], [Color32::BLACK, Color32::WHITE].repeat(512)),
+            TextureOptions::LINEAR,
+        );
         let mut texture = ctx.load_texture("icon", icon(200), TextureOptions::LINEAR);
         let mut rast = Rasterizer::default();
         let mut contents = Contents::default();
@@ -1072,7 +1108,7 @@ mod tests {
         let (mut skipped, mut partial) = (0, 0);
         for frame in 0..90 {
             // Resize there and back, so that a stale buffer would have the right size.
-            let size = if frame == 65 { [400, 300] } else { [640, 480] };
+            let size = if frame == 65 { [400, 300] } else { [1025, 480] };
             let ppp = if frame > 75 { 1.5 } else { 2.0 };
             let clear = Color32::from_gray(if frame > 80 { 40 } else { 20 });
             let mut events = vec![];
@@ -1109,6 +1145,12 @@ mod tests {
                 ui.painter().image(
                     texture.id(),
                     Rect::from_min_max(pos2(9.3, 150.), pos2(280., 171.)),
+                    Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                    Color32::WHITE,
+                );
+                ui.painter().image(
+                    stripes.id(),
+                    Rect::from_min_max(pos2(0., 110.), pos2(512.5, 110.5)),
                     Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
                     Color32::WHITE,
                 );
