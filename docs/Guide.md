@@ -103,6 +103,8 @@ When sampling pauses, the graph holds its position until a fresh reading arrives
 
 In Winamp Classic, the lit segments in each dashboard column show the time-weighted average. A bright tick marks the highest reading. Point at the tick to inspect a short burst. Detail panels keep curves when several readings overlap.
 
+The number at the top right of the CPU, GPU and Memory tiles is the latest reading. Details such as the clock and temperature sit beside the title. Small tiles leave some out. Point at the title to see them all.
+
 - **CPU** shows a strip of core meters when there’s room. Hover for the load on one core. In the detail view, hover over a core for its active clock when available. E, P and S indicate efficiency, performance and super cores. When the Mac reports temperature, the panel adds a gold graph in degrees Celsius. The two graphs share the sample column. One missed reading leaves the current temperature blank. A second hides the temperature graph.
 - **GPU** shows graphics activity, clocks and memory. GPU memory comes from the same unified RAM as app memory. The panel separates GPU device load from time spent in active frequency states.
 - **Memory** shows pressure, wired and compressed memory, and swap.

@@ -3,6 +3,13 @@ use super::style::{blend, field, mono, palette, rgb};
 use crate::history::{MAX_INTERVAL, Series};
 use egui::{Align2, Color32, Mesh, Painter, Pos2, Rect, emath::GuiRounding, pos2, vec2};
 
+/// The width of [`digits`] with its frame and unit.
+pub(super) fn digits_width(value: &str, size: f32) -> f32 {
+    let dots = value.matches('.').count();
+    let numerals = value.len() - dots;
+    size * 0.05 * (9.5 + 7.5 * numerals as f32 + 2.75 * dots as f32)
+}
+
 /// A small seven-segment display for the three primary percentages. Snap
 /// the segments together at fractional zoom and keep the unit as real text.
 pub(super) fn digits(p: &Painter, at: Pos2, value: &str, size: f32, ink: Color32) -> f32 {

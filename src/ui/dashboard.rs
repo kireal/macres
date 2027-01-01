@@ -163,11 +163,7 @@ impl Dashboard<'_> {
         let small = bottom && r.width() < 300.;
         let top = r.top() + if r.height() < 145. { 20. } else { 25. };
         let header = if pal.id == Skin::Studio {
-            let mark = if bottom && hovered {
-                Glyph::Expand
-            } else {
-                glyph
-            };
+            let mark = if hovered { Glyph::Expand } else { glyph };
             mark.paint(&p, pos2(x + 9., top), 18., accent);
             left(
                 &p,
@@ -178,15 +174,11 @@ impl Dashboard<'_> {
                 pal.muted,
             )
         } else {
-            let mark = if bottom && hovered {
-                Glyph::Expand
-            } else {
-                glyph
-            };
+            let mark = if hovered { Glyph::Expand } else { glyph };
             mark.paint(
                 &p,
                 pos2(x + 11., top),
-                if bottom && hovered { 15. } else { 24. },
+                if hovered { 15. } else { 24. },
                 accent,
             );
             left(
@@ -231,19 +223,20 @@ impl Dashboard<'_> {
             }
             return clicked;
         }
+        let h = &self.data.host;
+        let (metric, value) = match kind {
+            Instrument::Cpu => (Metric::Cpu, h.cpu_valid.then_some(h.cpu_pct)),
+            Instrument::Gpu => (
+                Metric::Gpu,
+                self.data.gpu.as_ref().and_then(|g| g.usage_pct),
+            ),
+            Instrument::Memory => (Metric::Memory, percent(h.memory.used, h.memory.total)),
+            _ => unreachable!(),
+        };
+        let facts = self.facts(kind, &pal);
         // A percentage tile can move into the shorter row. Give its
         // reading the subtitle slot so the history still has room.
         if r.height() < 180. {
-            let h = &self.data.host;
-            let (metric, value) = match kind {
-                Instrument::Cpu => (Metric::Cpu, h.cpu_valid.then_some(h.cpu_pct)),
-                Instrument::Gpu => (
-                    Metric::Gpu,
-                    self.data.gpu.as_ref().and_then(|g| g.usage_pct),
-                ),
-                Instrument::Memory => (Metric::Memory, percent(h.memory.used, h.memory.total)),
-                _ => unreachable!(),
-            };
             let text = fmt::percent(value);
             let font = mono(15.);
             let color = if pal.id == Skin::Studio {
@@ -265,28 +258,94 @@ impl Dashboard<'_> {
                 false,
                 body.height() >= 88.,
             );
-            return response.clicked();
+        } else {
+            // Put the current percentage above the newest end of the chart.
+            // Facts start at the title and give way from the left, so
+            // the reading stays whole in a narrow tile.
+            let start = header.right() + 14.;
+            let widest = reading_width(&p, Some(100.), "%", 36.);
+            let size = 36. * ((inner.right() - start) / widest).min(1.);
+            let number = inner.right() - reading_width(&p, value, "%", size);
+            reading(&p, number, top, value, "%", accent, size);
+            let room = inner.right() - widest - 10. - start;
+            let width = |fact: &Fact| {
+                let measure = |s: &String| {
+                    p.layout_no_wrap(s.clone(), fact.font.clone(), fact.color)
+                        .size()
+                        .x
+                };
+                measure(&fact.text).max(measure(&fact.widest))
+            };
+            let widths: Vec<_> = facts.iter().map(width).collect();
+            let first = (0..facts.len())
+                .find(|&i| widths[i..].iter().map(|w| w + 16.).sum::<f32>() <= room)
+                .unwrap_or(facts.len());
+            let mut x = start;
+            for (fact, w) in facts.iter().zip(&widths).skip(first) {
+                left(&p, x, top + 1., &fact.text, fact.font.clone(), fact.color);
+                x += w + 16.;
+            }
+            match kind {
+                Instrument::Cpu => self.cpu(ui, body),
+                Instrument::Gpu => self.gpu(ui, body),
+                _ => self.memory(ui, body),
+            }
         }
-        let name = self.subtitle(kind);
-        let end = inner.right() - if hovered { 20.0 } else { 0.0 };
-        let font = sans(if r.width() < 330. { 12. } else { 13.5 });
-        let subtitle = rect(
-            header.right() + 9.,
-            top - 13.,
-            end - header.right() - 9.,
-            26.,
-        );
-        fit(&p, subtitle, &name, font, pal.muted, true);
-        if hovered {
-            Glyph::Expand.paint(&p, pos2(inner.right() - 6.0, top), 11.0, accent);
+        let clicked = response.clicked();
+        if hovered && !facts.is_empty() && ui.rect_contains_pointer(r.with_max_y(body.top())) {
+            let facts: Vec<_> = facts.into_iter().map(|fact| fact.text).collect();
+            response.on_hover_text(facts.join("   ·   "));
         }
-        match kind {
-            Instrument::Cpu => self.cpu(ui, body),
-            Instrument::Gpu => self.gpu(ui, body),
-            Instrument::Memory => self.memory(ui, body),
-            _ => unreachable!(),
-        }
-        response.clicked()
+        clicked
+    }
+
+    /// Details for a percentage tile's title line, least important first.
+    fn facts(&self, kind: Instrument, pal: &Palette) -> Vec<Fact> {
+        let h = &self.data.host;
+        let fact = |text: String, widest: &str, color| Fact {
+            text,
+            widest: widest.into(),
+            font: mono(13.),
+            color,
+        };
+        let name = |text| Fact {
+            text,
+            widest: String::new(),
+            font: sans(13.5),
+            color: pal.muted,
+        };
+        let mut facts = vec![name(self.subtitle(kind))];
+        let (clock, temp, heat) = match kind {
+            Instrument::Cpu => {
+                if !h.topology.is_empty() {
+                    facts.push(name(h.topology.clone()));
+                } else if !h.cores.is_empty() {
+                    facts.push(name(format!("{} cores", h.cores.len())));
+                }
+                let clock = Some(h.freq_mhz).filter(|&mhz| mhz > 0);
+                (clock, self.data.power.cpu_temp_c, pal.warning)
+            }
+            Instrument::Gpu => {
+                let gpu = self.data.gpu.as_ref();
+                (
+                    gpu.and_then(|g| g.clock_mhz),
+                    gpu.and_then(|g| g.temp_c),
+                    pal.text,
+                )
+            }
+            _ => {
+                if h.memory.total > 0 {
+                    let used = |bytes| format!("{} used", fmt::gb(bytes));
+                    facts.push(fact(used(h.memory.used), &used(h.memory.total), pal.text));
+                }
+                (None, None, pal.text)
+            }
+        };
+        // Reserve the widest value so later facts hold still as digits change.
+        facts.extend(clock.map(|mhz| fact(fmt::clock(mhz), &fmt::clock(9990), pal.text)));
+        facts.extend(temp.map(|t| fact(fmt::temp(Some(t)), &fmt::temp(Some(100.)), heat)));
+        facts.retain(|fact| !fact.text.is_empty());
+        facts
     }
 
     fn cpu(&self, ui: &Ui, r: Rect) {
@@ -294,70 +353,13 @@ impl Dashboard<'_> {
         let data = &self.data.host;
         let p = ui.painter();
         let compact = r.height() < 160.;
-        let mid = r.top() + if compact { 17. } else { 23. };
-        let end = reading(
-            p,
-            r.left(),
-            mid,
-            data.cpu_valid.then_some(data.cpu_pct),
-            "%",
-            pal.accent,
-            if compact { 36. } else { 46. },
-        );
-        // Keep the identity and clock in place when 9.9% becomes 100.0%
-        // or the temperature gains a digit.
-        let mut edge = r.right();
-        if let Some(temp) = self.data.power.cpu_temp_c {
-            right(
-                p,
-                edge,
-                mid + 1.,
-                fmt::temp(Some(temp)),
-                mono(13.),
-                pal.warning,
-            );
-            edge -= 55.;
-        }
-        if data.freq_mhz > 0 && edge - end >= 82. {
-            right(
-                p,
-                edge,
-                mid + 1.,
-                fmt::clock(data.freq_mhz),
-                mono(13.),
-                pal.text,
-            );
-            edge -= 82.;
-        }
         let count = data.cores.len();
-        if count > 0 {
-            let max_reading = if compact { 90. } else { 115. };
-            let label = if data.topology.is_empty() {
-                format!("{count} cores")
-            } else if edge - r.left() - max_reading > 175. {
-                format!("{count} cores  /  {}", data.topology)
-            } else {
-                data.topology.clone()
-            };
-            // On a resized tile, prefer a complete core count to half a topology.
-            let room = edge - end - 8.;
-            let font = sans(13.5);
-            for text in [label, format!("{count} cores")] {
-                let galley = p.layout_no_wrap(text, font.clone(), pal.text);
-                if galley.size().x <= room {
-                    let at = pos2(edge - galley.size().x, mid + 1. - galley.size().y / 2.);
-                    p.galley(at, galley, pal.text);
-                    break;
-                }
-            }
-        }
         // Match the two neighbouring plots. The strip below is a snapshot
         // of the individual cores, separate from the CPU history.
         let trace = self.trace("CPU", Metric::Cpu, pal.accent);
         let stats = trace.stats();
-        let graph_top = mid + if compact { 20. } else { 26. };
         let footer = r.bottom() - if compact { 23. } else { 32. };
-        let plot = r.with_min_y(graph_top).with_max_y(footer - 16.);
+        let plot = r.with_min_y(r.top() + 3.).with_max_y(footer - 16.);
         graph(ui, plot, &[trace], false, !compact);
 
         let y = footer - 3.;
@@ -430,35 +432,7 @@ impl Dashboard<'_> {
         };
         let compact = r.height() < 160.0;
         let x = r.left();
-        let y = r.top() + if compact { 17.0 } else { 23.0 };
-        let end = reading(
-            p,
-            x,
-            y,
-            g.usage_pct,
-            "%",
-            pal.secondary,
-            if compact { 36.0 } else { 46.0 },
-        );
-        let mut extra = Vec::new();
-        if let Some(t) = g.temp_c {
-            extra.push(fmt::temp(Some(t)));
-        }
-        if let Some(m) = g.clock_mhz {
-            extra.push(fmt::clock(m));
-        }
-        if r.right() - end < 130.0 {
-            extra.truncate(1);
-        }
-        fit(
-            p,
-            rect(end + 4.0, y - 10.0, r.right() - end - 4.0, 24.0),
-            &extra.join("  ·  "),
-            mono(13.0),
-            pal.text,
-            true,
-        );
-        let start = y + if compact { 20.0 } else { 26.0 };
+        let start = r.top() + 3.0;
         let y_mem = r.bottom() - if compact { 23.0 } else { 32.0 };
         graph(
             ui,
@@ -494,33 +468,8 @@ impl Dashboard<'_> {
         let p = ui.painter();
         let x = r.left();
         let compact = r.height() < 160.0;
-        let y = r.top() + if compact { 17.0 } else { 23.0 };
         let pct = percent(m.used, m.total);
-        let end = reading(
-            p,
-            x,
-            y,
-            pct,
-            "%",
-            pal.memory,
-            if compact { 36.0 } else { 46.0 },
-        );
-        let t = if m.total == 0 {
-            fmt::DASH.into()
-        } else if r.right() - end > 112.0 {
-            format!("{} used", fmt::gb(m.used))
-        } else {
-            fmt::gb(m.used)
-        };
-        fit(
-            p,
-            rect(end + 2.0, y - 9.0, r.right() - end - 2.0, 22.0),
-            &t,
-            mono(13.0),
-            pal.text,
-            true,
-        );
-        let start = y + if compact { 20.0 } else { 26.0 };
+        let start = r.top() + 3.0;
         let gauge_h = if compact { 8.0 } else { 13.0 };
         let line_y = r.bottom() - if compact { 23.0 } else { 32.0 };
         let graph_end = line_y - 16.0;
@@ -735,6 +684,39 @@ impl Dashboard<'_> {
     }
 }
 
+/// One detail beside a tile's title. `widest` reserves room for its value.
+struct Fact {
+    text: String,
+    widest: String,
+    font: FontId,
+    color: Color32,
+}
+
+fn amount(n: f32) -> String {
+    if n > 999.95 {
+        format!("{n:.0}")
+    } else {
+        format!("{n:.1}")
+    }
+}
+
+/// The width that [`reading`] covers at the same size.
+fn reading_width(p: &Painter, value: Option<f32>, suffix: &str, size: f32) -> f32 {
+    let pal = palette(p.ctx());
+    let width = |text: &str, font| {
+        p.layout_no_wrap(text.into(), font, Color32::PLACEHOLDER)
+            .size()
+            .x
+    };
+    let Some(n) = value else {
+        return width(fmt::DASH, sans(size * 0.65));
+    };
+    if pal.id == Skin::Winamp && suffix == "%" {
+        return super::analyzer::digits_width(&amount(n), size);
+    }
+    width(&amount(n), pal.display(size)) + 3. + width(suffix, pal.display(size * 0.65))
+}
+
 pub fn reading(
     p: &Painter,
     x: f32,
@@ -748,11 +730,7 @@ pub fn reading(
     let Some(n) = value else {
         return left(p, x, y, fmt::DASH, sans(size * 0.65), pal.muted).right();
     };
-    let value = if n > 999.95 {
-        format!("{n:.0}")
-    } else {
-        format!("{n:.1}")
-    };
+    let value = amount(n);
     if pal.id == Skin::Winamp && suffix == "%" && n.is_finite() && n.is_sign_positive() {
         return super::analyzer::digits(p, pos2(x, y), &value, size, accent);
     }
