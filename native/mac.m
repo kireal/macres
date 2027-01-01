@@ -310,6 +310,12 @@ _Static_assert(sizeof(MRProcess) == 72, "MRProcess ABI changed");
 
 static MRMenuTarget *commands;
 static NSMenuItem *askGuide;
+static NSMenuItem *appPatterns;
+
+void mr_advisor(bool enabled) {
+    askGuide.hidden = !enabled;
+    appPatterns.hidden = !enabled;
+}
 
 void mr_guide_name(const char *name) {
     @autoreleasepool {
@@ -351,7 +357,8 @@ void mr_menu(void (*dispatch)(uint32_t)) {
         [view addItem:action(@"Containers", @"8", 13)];
         [view addItem:action(@"Swarm", @"k", 15)];
         [view addItem:action(@"Swarm Report…", @"r", 16)];
-        [view addItem:action(@"App Patterns", @"9", 14)];
+        appPatterns = action(@"App Patterns", @"9", 14);
+        [view addItem:appPatterns];
         askGuide = action(@"Ask Byte…", @"b", 9);
         [view addItem:askGuide];
         [view addItem:NSMenuItem.separatorItem];

@@ -37,7 +37,26 @@ cd "$tmp"
 app=MacRes.app
 bin="$app/Contents/MacOS/MacRes"
 codesign --verify --strict --deep --verbose=2 "$app"
+codesign --display --verbose=3 "$app" 2>&1 | grep 'flags=.*runtime'
 plutil -lint "$app/Contents/Info.plist"
+helper="$app/Contents/Helpers/MacResUpdater.app/Contents"
+if plutil -extract SUFeedURL raw "$app/Contents/Info.plist" >/dev/null 2>&1; then
+  test -x "$helper/MacOS/MacResUpdater"
+  test -x "$helper/Frameworks/Sparkle.framework/Sparkle"
+  test -s "$app/Contents/Resources/Sparkle-LICENSE"
+  otool -L "$helper/MacOS/MacResUpdater" | grep '@rpath/Sparkle.framework/'
+  for key in SUFeedURL SUPublicEDKey SURequireSignedFeed SURequireFeedBundleIdentifier \
+      SUVerifyUpdateBeforeExtraction SURelaunchHostBundle; do
+    test "$(plutil -extract "$key" raw "$app/Contents/Info.plist")" = \
+         "$(plutil -extract "$key" raw "$project_root/native/Updates.plist")"
+  done
+else
+  test ! -e "$helper"
+  if plutil -extract SUPublicEDKey raw "$app/Contents/Info.plist" >/dev/null 2>&1; then
+    echo "Unexpected update key without a feed" >&2
+    exit 1
+  fi
+fi
 icon="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$app/Contents/Info.plist")"
 iconutil -c iconset "$app/Contents/Resources/$icon" -o MacRes.iconset
 for size in 16 32 128 256 512; do

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>SUFeedURL</key><string>https://github.com/kireal/macres/releases/latest/download/appcast.xml</string>
+    <key>SUPublicEDKey</key><string>hnU0Gdwe5n6nPS6bKz+TlYaJ9u45SSrvFjOhZMcXtck=</string>
+    <key>SURequireSignedFeed</key><true/>
+    <key>SURequireFeedBundleIdentifier</key><true/>
+    <key>SUVerifyUpdateBeforeExtraction</key><true/>
+    <key>SURelaunchHostBundle</key><true/>
+    <key>SUSignedFeedFailureExpirationInterval</key><integer>0</integer>
+    <key>SUAllowsPackageUpdates</key><false/>
+    <key>SUEnableSystemProfiling</key><false/>
+    <key>SUEnableAutomaticChecks</key><true/>
+    <key>SUAutomaticallyUpdate</key><false/>
+</dict>
+</plist>

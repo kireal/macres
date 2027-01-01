@@ -53,6 +53,28 @@ fn one_hour_is_bounded_and_uses_the_correct_time_horizon() {
 }
 
 #[test]
+fn catching_up_after_a_hidden_hour_keeps_one_ring_and_the_boundary_sample() {
+    let mut ui = Journal::default();
+    let mut inbox = Journal::default();
+    let start = Instant::now();
+    let sample = fixture();
+    for i in 0..=14_401 {
+        let journal = if i <= 7_200 { &mut ui } else { &mut inbox };
+        journal.push(start + Duration::from_millis(i * 500), &sample, i != 0);
+    }
+    let capacity = ui.records.capacity();
+    ui.append(inbox, true);
+    assert_eq!(ui.records.capacity(), capacity);
+    assert_eq!(ui.records.len(), 7_201);
+    assert_eq!(ui.report(3600).covered, 3600.);
+    assert!(
+        ui.records
+            .iter()
+            .all(|row| row.actors.iter().all(Option::is_none))
+    );
+}
+
+#[test]
 fn baseline_sleep_and_pause_are_not_activity_or_energy() {
     let mut journal = Journal::default();
     let start = Instant::now();

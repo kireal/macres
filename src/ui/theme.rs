@@ -12,10 +12,10 @@ use std::sync::Arc;
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Skin {
-    #[default]
     Night,
     Expanse,
     Winamp,
+    #[default]
     MacOS,
     Studio,
 }

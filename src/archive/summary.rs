@@ -68,40 +68,49 @@ impl Usage {
 #[derive(Default)]
 pub(super) struct History {
     total: Usage,
-    buckets: BTreeMap<i64, (i64, Usage)>,
+    buckets: Option<BTreeMap<i64, (i64, Usage)>>,
 }
 impl History {
-    pub fn add(&mut self, rows: &[Value], report: bool) {
-        if rows.is_empty() {
-            return;
+    // Only JSON reports include a time series for the whole Swarm.
+    pub fn report(json: bool) -> Self {
+        Self {
+            buckets: json.then(BTreeMap::new),
+            ..Self::default()
         }
-        for row in rows {
-            if report {
-                let start = row["start_ms"].as_i64().unwrap_or_default();
-                let b = self.buckets.entry(start).or_default();
-                b.0 = row["end_ms"].as_i64().unwrap_or_default();
-                b.1.add(row);
-                b.1.hosts += 1;
-            }
-            self.total.add(row);
-        }
-        self.total.hosts += 1;
     }
-    pub fn finish(self, out: &mut Value, report: bool) {
-        out["swarm"] = self.total.value();
-        if report {
-            out["swarm_buckets"] = Value::Array(
-                self.buckets
-                    .into_iter()
-                    .map(|(start, (end, b))| {
-                        let mut entry = b.value();
-                        entry["start_ms"] = json!(start);
-                        entry["end_ms"] = json!(end);
-                        entry
-                    })
-                    .collect(),
-            );
+
+    pub fn add(&mut self, rows: &[Value]) {
+        for (i, row) in rows.iter().enumerate() {
+            self.add_bucket(row, i == 0);
         }
+    }
+
+    pub fn add_bucket(&mut self, row: &Value, first: bool) {
+        self.total.add(row);
+        self.total.hosts += usize::from(first);
+        if let Some(buckets) = &mut self.buckets {
+            let start = row["start_ms"].as_i64().unwrap_or_default();
+            let (end, usage) = buckets.entry(start).or_default();
+            *end = row["end_ms"].as_i64().unwrap_or_default();
+            usage.add(row);
+            usage.hosts += 1;
+        }
+    }
+
+    pub fn total(&self) -> Value {
+        self.total.value()
+    }
+
+    pub fn buckets(self) -> impl Iterator<Item = Value> {
+        self.buckets
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(start, (end, b))| {
+                let mut entry = b.value();
+                entry["start_ms"] = json!(start);
+                entry["end_ms"] = json!(end);
+                entry
+            })
     }
 }
 

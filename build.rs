@@ -11,6 +11,7 @@ fn main() {
     }
     cc::Build::new()
         .file("native/mac.m")
+        .file("native/updates.m")
         .flag("-fobjc-arc")
         .compile("macres");
     cc::Build::new().file("native/docker.c").compile("docker");

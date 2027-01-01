@@ -15,37 +15,35 @@ fn images(frame: &FullOutput) -> impl Iterator<Item = &Mesh> {
 
 /// Inspect the square inset itself. A matching portrait on the dashboard
 /// behind a report should not be able to satisfy this check.
+pub(in crate::ui) fn avatar(frame: &FullOutput, edge: f32) -> Option<(TextureId, Rect, Rect)> {
+    frame.shapes.iter().find_map(|item| {
+        let Shape::Rect(shape) = &item.shape else {
+            return None;
+        };
+        let brush = shape.brush.as_ref()?;
+        (shape.rect.size() == Vec2::splat(edge) && item.clip_rect.contains_rect(shape.rect))
+            .then_some((brush.fill_texture_id, shape.rect, brush.uv))
+    })
+}
+
 pub(in crate::ui) fn check_avatar(
     ctx: &Context,
     frame: &FullOutput,
     skin: Skin,
     edge: f32,
 ) -> (TextureId, Rect) {
-    let (rect, brush) = frame
-        .shapes
-        .iter()
-        .find_map(|item| {
-            let Shape::Rect(shape) = &item.shape else {
-                return None;
-            };
-            let brush = shape.brush.as_ref()?;
-            (shape.rect.size() == Vec2::splat(edge) && item.clip_rect.contains_rect(shape.rect))
-                .then_some((shape.rect, brush))
-        })
-        .expect("visible guide avatar");
-    let id = brush.fill_texture_id;
+    let (id, rect, uv) = avatar(frame, edge).expect("visible guide avatar");
     let active = palette(ctx);
     assert_eq!(active.id, skin);
     if let Some(art) = &active.portrait {
         assert_eq!(id, art.texture(ctx), "expected the active pack's portrait");
-        assert_eq!(brush.uv, art.uv(1., 0));
+        assert_eq!(uv, art.uv(1., 0));
         return (id, rect);
     }
     assert_eq!(
         ctx.tex_manager().read().meta(id).unwrap().name,
         skin.guide().name()
     );
-    let uv = brush.uv;
     assert_eq!(uv.top(), 0., "insets should show the idle pose");
     assert_eq!(uv.bottom(), 0.2);
     assert!((uv.center().x - 0.5).abs() < 0.001, "centered portrait");
@@ -84,11 +82,17 @@ fn local_picker_pages_reload_edits_and_keep_the_active_pack_on_error() {
     select(&mut app, "Sky 6");
     assert_eq!(app.theme.key.key(), "sky-6");
     let path = dir.join("sky-6/theme.json");
+    fs::write(
+        dir.join("sky-6/guide.png"),
+        theme::pack::preset(Skin::MacOS).file("mica.png").unwrap(),
+    )
+    .unwrap();
     let updated = serde_json::json!({"schema_version":1, "id":"sky-6", "name":"Sky 6",
-        "base":"studio", "guide":{"name":"Pip"}});
+        "base":"studio", "guide":{"name":"Pip", "portrait":"guide.png", "frames":5}});
     fs::write(&path, updated.to_string()).unwrap();
     select(&mut app, "Sky 6");
     assert_eq!(app.theme.guide.name(), "Pip");
+    assert_eq!(app.theme.portrait.as_ref().unwrap().frames, 5);
     fs::write(&path, b"{").unwrap();
     select(&mut app, "Sky 6");
     assert!(app.theme_error.is_some());
@@ -121,7 +125,7 @@ fn local_picker_pages_reload_edits_and_keep_the_active_pack_on_error() {
 #[test]
 fn long_guide_name_fits_the_toolbar_and_leaves_room_for_the_process_note() {
     use crate::patterns::{Finding, Kind, Reports};
-    let (ctx, mut app) = fixture();
+    let (ctx, mut app) = advisor_fixture();
     let process = &app.table.rows[0];
     let (pid, started) = (process.pid, process.started);
     let mut reports = Reports::default();
@@ -156,6 +160,9 @@ fn long_guide_name_fits_the_toolbar_and_leaves_room_for_the_process_note() {
         .find(|(s, r)| *s == "Moonbeam" && (r.center().y - text.center().y).abs() < 1.)
         .unwrap();
     assert!(text.left() >= name.right() + 8.);
+    app.set_advisor(&ctx, false);
+    let frame = render(&ctx, &mut app, size, vec![]);
+    assert!(!labels(&frame).any(|(s, _)| s == note || s == "Moonbeam"));
 }
 
 #[test]
@@ -174,7 +181,7 @@ fn studio_packs_keep_their_mark_and_header_on_the_toolbar_rail_and_sidebar() {
     app.theme = std::sync::Arc::new(theme::pack::Source::open(&dir).unwrap().design);
     fs::remove_dir_all(dir).unwrap();
     app.theme.install(&ctx);
-    app.byte.enabled = false;
+    app.byte.panel_open = false;
     let mark = app.theme.mark.as_ref().unwrap().texture(&ctx);
     let header = app.theme.banner.as_ref().unwrap().texture(&ctx);
     for size in [vec2(960., 630.), vec2(1024., 720.), vec2(1370., 840.)] {
@@ -200,7 +207,7 @@ fn studio_packs_keep_their_mark_and_header_on_the_toolbar_rail_and_sidebar() {
 #[test]
 fn custom_guide_and_banner_replace_the_ones_on_the_open_dashboard() {
     let (ctx, mut app) = launch_fixture(true, "byte");
-    app.byte.enabled = true;
+    app.byte.panel_open = true;
     app.private = true;
     let size = vec2(1760., 930.);
     render(&ctx, &mut app, size, vec![]);
@@ -235,7 +242,7 @@ fn check_guide(ctx: &Context, frame: &FullOutput, skin: Skin) -> TextureId {
 #[test]
 fn settings_repaints_the_open_guide_and_the_agent_board_uses_its_texture() {
     let (ctx, mut app) = launch_fixture(true, "settings");
-    app.byte.enabled = true;
+    app.set_advisor(&ctx, true);
     let size = vec2(1760., 930.);
     app.private = true;
     app.schedule.paused = true;
@@ -283,11 +290,16 @@ fn settings_repaints_the_open_guide_and_the_agent_board_uses_its_texture() {
         assert!(labels(&frame).any(|(s, _)| s == "NO RECENT JOBS"));
         assert_eq!(check_avatar(&ctx, &frame, skin, 48.).0, id);
     }
+    app.set_advisor(&ctx, false);
+    let frame = render(&ctx, &mut app, size, vec![]);
+    assert!(avatar(&frame, 48.).is_none());
+    assert!(labels(&frame).any(|(s, _)| s == "NO RECENT JOBS"));
 }
 
 #[test]
 fn guide_stays_in_sync_across_instruments_and_swarm_tabs() {
     let (ctx, mut app) = launch_fixture(true, "byte");
+    app.swarm_tiles.show_processes();
     app.private = true;
     populate(&mut app, 12);
     let size = vec2(1760., 930.);
@@ -375,7 +387,7 @@ fn guide_stays_in_sync_across_instruments_and_swarm_tabs() {
 
 #[test]
 fn clicking_the_guide_button_opens_the_selected_portrait_in_compact_windows() {
-    let (ctx, mut app) = fixture();
+    let (ctx, mut app) = advisor_fixture();
     let size = vec2(960., 630.);
     for skin in Skin::ALL {
         app.theme = skin.design();
@@ -502,7 +514,7 @@ fn studio_settings_routes_keep_the_active_guide() {
 
 #[test]
 fn studio_sidebar_toggles_without_switching_views_or_the_guide() {
-    let (ctx, mut app) = fixture();
+    let (ctx, mut app) = advisor_fixture();
     let root = ViewportId::ROOT.root_ui_id();
     let toggle = || ctx.read_response(root.with("toggle-sidebar"));
     let settings = || ctx.read_response(root.with(("studio-link", Glyph::Settings)));
@@ -519,7 +531,7 @@ fn studio_sidebar_toggles_without_switching_views_or_the_guide() {
     };
     let wide = vec2(1370., 840.);
     render(&ctx, &mut app, wide, ctrl_b());
-    assert!(toggle().is_none() && app.sidebar && !app.byte.enabled);
+    assert!(toggle().is_none() && app.sidebar && !app.byte.panel_open);
     app.theme = Skin::Studio.design();
     app.theme.install(&ctx);
     app.set_dashboard(true);
@@ -536,22 +548,22 @@ fn studio_sidebar_toggles_without_switching_views_or_the_guide() {
         click_at(&ctx, &mut app, size, toggle().unwrap().rect.center());
         render(&ctx, &mut app, size, vec![]);
         assert!(settings().is_some() && app.sidebar);
-        assert!(app.swarm.combined() && !app.byte.enabled && app.dialog.is_none());
+        assert!(app.swarm.combined() && !app.byte.panel_open && app.dialog.is_none());
     }
     click_at(&ctx, &mut app, wide, toggle().unwrap().rect.center());
     assert!(!app.sidebar);
     render(&ctx, &mut app, wide, ctrl_b());
     assert!(app.sidebar);
     render(&ctx, &mut app, wide, vec![key(Key::B)]);
-    assert!(app.sidebar && app.byte.enabled);
+    assert!(app.sidebar && app.byte.panel_open);
     ctx.memory_mut(|m| m.request_focus(byte::input_id()));
     render(&ctx, &mut app, wide, ctrl_b());
-    assert!(app.sidebar && app.byte.enabled);
+    assert!(app.sidebar && app.byte.panel_open);
 }
 
 #[test]
 fn studio_guide_settings_and_layout_remain_reachable_as_the_sidebar_collapses() {
-    let (ctx, mut app) = fixture();
+    let (ctx, mut app) = advisor_fixture();
     let root = ViewportId::ROOT.root_ui_id();
     app.theme = Skin::Studio.design();
     app.theme.install(&ctx);

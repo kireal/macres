@@ -36,12 +36,12 @@ with tempfile.TemporaryDirectory(prefix="MacRes themes ", dir="/tmp") as tmp:
 
     catalog = run("list")
     choices = {t["key"]: t["guide"] for t in catalog["themes"]}
-    assert catalog["default"] == "night"
+    assert catalog["default"] == "macos"
     assert choices == dict(night="Byte", expanse="Vega", winamp="Riff", macos="Mica", studio="Quill")
     status = run("status")
-    assert not status["running"] and status["theme"] == status["saved_theme"] == "night"
+    assert not status["running"] and status["theme"] == status["saved_theme"] == "macos"
     preview = run("set", "Quill", "--dry-run")
-    assert preview["theme"] == "studio" and preview["saved_theme"] == "night"
+    assert preview["theme"] == "studio" and preview["saved_theme"] == "macos"
     assert preview["dry_run"] and preview["would_change"] and not preview["changed"]
     for unavailable in ("missing", "terminal", "Dash"):
         assert run("set", unavailable, code=1)["exit_code"] == 1
@@ -61,7 +61,7 @@ with tempfile.TemporaryDirectory(prefix="MacRes themes ", dir="/tmp") as tmp:
     layout = "tiles=network:L,-cpu:M,gpu:S,memory:M,disk:L,-power:S"
     settings.write_text(f"theme=terminal\n{layout}\ninterval_ms=5000\nrecording=off\nbyte=false\n")
     legacy = settings.read_bytes()
-    assert run("status")["saved_theme"] == "night"
+    assert run("status")["saved_theme"] == "macos"
     assert run("set", "Quill", "--dry-run")["theme"] == "studio"
     assert settings.read_bytes() == legacy
     for key, guide in choices.items():
@@ -103,7 +103,8 @@ with tempfile.TemporaryDirectory(prefix="MacRes themes ", dir="/tmp") as tmp:
     assert not library.exists() and settings.read_bytes() == saved
     run("new", "studio", code=1)
     run("new", "help", code=1)
-    assert run("new", "draft", "--out", "help")["key"] == "draft"
+    draft = run("new", "draft", "--out", "help")
+    assert draft["key"] == "draft" and draft["base"] == "macos"
     assert (home / "help/theme.json").is_file()
     run("new", "unsafe/id", code=1)
     run("install", str(project / "themes/studio"), code=2)
@@ -145,7 +146,7 @@ with tempfile.TemporaryDirectory(prefix="MacRes themes ", dir="/tmp") as tmp:
     run("set", "harbor", "--dry-run", code=1)
     assert any(issue["key"] == "harbor" for issue in run("list")["issues"])
     unavailable = run("status")
-    assert unavailable["fallback"] and unavailable["theme"] == "night"
+    assert unavailable["fallback"] and unavailable["theme"] == "macos"
     assert unavailable["saved_theme"] == "harbor" and settings.read_bytes() == saved
     manifest.unlink()
     manifest.symlink_to(portable)

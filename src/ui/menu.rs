@@ -13,11 +13,12 @@ thread_local! {
     static INBOX:RefCell<Inbox>=RefCell::default();
 }
 extern "C" fn dispatch(command: u32) {
-    let ctx = INBOX.with_borrow_mut(|inbox| {
-        inbox.commands.push(command);
-        inbox.context.clone()
-    });
-    if let Some(ctx) = ctx {
+    INBOX.with_borrow_mut(|inbox| inbox.commands.push(command));
+    wake();
+}
+
+pub(super) extern "C" fn wake() {
+    if let Some(ctx) = INBOX.with_borrow(|inbox| inbox.context.clone()) {
         ctx.request_repaint();
     }
 }
@@ -45,6 +46,16 @@ pub(super) fn guide(name: &str) {
     unsafe { mr_guide_name(name.as_ptr()) }
 }
 
+pub(super) fn advisor(enabled: bool) {
+    if INBOX.with_borrow(|inbox| inbox.context.is_some()) {
+        unsafe extern "C" {
+            fn mr_advisor(enabled: bool);
+        }
+        // SAFETY: the menu and its items belong to the AppKit main thread.
+        unsafe { mr_advisor(enabled) }
+    }
+}
+
 /// Closing the window leaves recording, SSH and the viewer running.
 pub(super) fn hide() {
     unsafe extern "C" {
@@ -58,6 +69,9 @@ impl App {
     pub(super) fn menu(&mut self, ctx: &Context) {
         let commands = INBOX.with_borrow_mut(|inbox| std::mem::take(&mut inbox.commands));
         for tag in commands {
+            if matches!(tag, 9 | 14) && !self.monitor.advising() {
+                continue;
+            }
             if tag == 11 {
                 self.toggle_pause();
                 continue;
@@ -94,7 +108,7 @@ impl App {
                 17 => self.edit_layout(),
                 9 | 14 => {
                     if ctx.content_rect().width() >= 1300. && !self.table.expanded {
-                        self.byte.enabled = true;
+                        self.byte.panel_open = true;
                     } else {
                         self.dialog = Some(Dialog::Guide)
                     }
@@ -145,7 +159,7 @@ mod tests {
 
     #[test]
     fn menu_opens_the_correct_list_and_patterns_on_both_layouts() {
-        let (ctx, mut app) = super::super::tests::fixture();
+        let (ctx, mut app) = super::super::tests::advisor_fixture();
         let frame = |app: &mut App, width| {
             let _ = super::super::tests::render(&ctx, app, vec2(width, 800.), vec![]);
         };
@@ -177,7 +191,7 @@ mod tests {
         dispatch(0);
         dispatch(14);
         frame(&mut app, 1440.);
-        assert!(app.byte.enabled && app.dialog.is_none());
+        assert!(app.byte.panel_open && app.dialog.is_none());
         frame(&mut app, 1100.);
         dispatch(14);
         frame(&mut app, 1100.);
@@ -197,6 +211,12 @@ mod tests {
         frame(&mut app);
         assert!(app.schedule.paused);
         assert_eq!(app.dialog, Some(Dialog::Instrument(Instrument::Gpu)));
+        // Even an already queued native command cannot opt in.
+        dispatch(9);
+        dispatch(14);
+        frame(&mut app);
+        assert_eq!(app.dialog, Some(Dialog::Instrument(Instrument::Gpu)));
+        app.set_advisor(&ctx, true);
         dispatch(9);
         frame(&mut app);
         assert_eq!(app.dialog, Some(Dialog::Guide));

@@ -162,7 +162,7 @@ fn local_process_modes_keep_the_same_targets_through_counts_filters_and_drills()
         (vec2(1760., 930.), false, true),
     ] {
         let (ctx, mut app) = family();
-        app.byte.enabled = byte;
+        app.set_advisor(&ctx, byte);
         app.table.expanded = full;
         let render_bar = |out: &FullOutput| {
             let y = labels(out)

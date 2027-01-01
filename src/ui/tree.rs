@@ -112,7 +112,7 @@ pub(super) struct Panel {
     selected: Option<Source>,
     machines: Vec<Machine>,
     filter: Filter,
-    frozen: bool,
+    pub(super) frozen: bool,
     reset_scroll: bool,
     offset: f32,
     restore: Option<f32>,

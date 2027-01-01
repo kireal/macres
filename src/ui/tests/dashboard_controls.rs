@@ -3,7 +3,7 @@ use super::*;
 
 #[test]
 fn compact_guide_escape_clears_the_question_before_closing() {
-    let (ctx, mut app) = fixture();
+    let (ctx, mut app) = advisor_fixture();
     let size = vec2(960., 630.);
     app.private = true;
     for design in designs() {
@@ -77,7 +77,7 @@ fn local_tree_opens_with_whole_rows_and_keeps_the_process_sort() {
     use crate::process::Column;
     let (ctx, mut app) = fixture();
     app.private = true;
-    app.byte.enabled = true;
+    app.set_advisor(&ctx, true);
     for design in designs() {
         app.theme = design.clone();
         design.install(&ctx);

@@ -10,11 +10,7 @@ MacRes runs on Apple silicon Macs with macOS 13 or later. It uses Metal to draw 
 
 For a portable copy, expand the **[Apple silicon ZIP](https://github.com/kireal/macres/releases/latest/download/MacRes-apple-silicon.zip)** in Finder and open the app in a writable folder. Both packages contain the same app.
 
-### Upgrading to 0.5
-
-Quit MacRes before replacing the app. Version 0.5 reads your existing 0.4 SQLite archive and keeps your preferences. Open **Swarm → Report** (⌘R) for saved activity or **Swarm → Agents** for job declarations. The board starts empty. Open **Settings → History** to change recording, opt into sampled process names or keep remote hosts connected in the background. Browser sharing starts off.
-
-Swarm, the CLI and the browser viewer need 0.4.0 or later. Check the app version with Finder’s **Get Info**. For a manual installation, follow the [CLI setup instructions](CLI.md#get-started). If you have more than one copy, use `command -v macres` and `macres --version` to check which command runs.
+For an existing installation, see [Software updates](#software-updates). Check the app version with Finder’s **Get Info**. For a manual installation, follow the [CLI setup instructions](CLI.md#get-started). If you have more than one copy, use `command -v macres` and `macres --version` to check which command runs.
 
 ### Homebrew
 
@@ -38,6 +34,24 @@ brew upgrade --cask kireal/tap/macres
 
 To remove it, run `brew uninstall --cask kireal/tap/macres`. The cask unlinks the `macres` CLI. Your preferences, saved hosts and recorded history stay in your Library. To remove sessions from the MacRes archive, use **Settings → History → Clear history** before uninstalling. This does not erase exports or backups or guarantee physical erasure from disk.
 
+## Software updates
+
+**MacRes → Check for Updates…** is available in releases starting with 0.6.3. If you have 0.6.2 or earlier, quit the old copy and install the newer one in its place or [upgrade with Homebrew](#homebrew). Your preferences and recorded history stay in place. Keep the app in a writable folder, outside the disk image.
+
+In the first MacRes window, open **Settings → Software updates** and choose how to update.
+
+| Mode | What happens |
+| --- | --- |
+| **Manual** | Check only when you choose **Check for Updates…** or **Check Now…**. Choose this if you use [Homebrew](#homebrew) to upgrade. |
+| **Notify** (default) | Check on first launch and about once a day while running. Review the offer before downloading. |
+| **Automatic** | Download a verified update in the background. Install it when the last copy quits or after MacRes stays hidden for 30 seconds with no work that needs to stay open. |
+
+An arrow on the Dock icon means an update is available or ready. Choose **Show Update…** to see the offer or **Restart to Update** to install a staged update now. Finish any edits and quit other instances of the same app first. **⌘W** hides MacRes and **⌘Q** quits it.
+
+Automatic restarts wait while another copy is running, sampling is paused, the browser viewer is enabled, Swarm is monitoring saved hosts, history is being cleared, or you have an open dialog, layout edit, unsent Advisor question or unsaved settings. MacRes reopens hidden after a quiet restart. Recorded history stays on disk. As with any quit, the live charts and Advisor conversation start over.
+
+Checks contact GitHub Releases. GitHub receives network request details such as your IP address and app version. System profiling is off. MacRes sends no readings, process names, questions or saved hosts with update checks. Sparkle verifies the signed feed and ZIP against the update key in the app. If a check fails, retry from the MacRes menu or [check a manual download](#check-your-download). The CLI, snapshot exports and ordinary source builds never run the updater.
+
 ## Check your download
 
 Releases are ad hoc signed and have no Apple notarization. macOS may show a warning. See [Apple’s instructions for apps from unidentified developers](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac). Open the app only if you trust its source.
@@ -48,7 +62,7 @@ Download [SHA256SUMS.txt](https://github.com/kireal/macres/releases/latest/downl
 shasum -a 256 MacRes-apple-silicon.dmg
 ```
 
-For the portable ZIP, use `shasum -a 256 MacRes-apple-silicon.zip`. Compare the full result with the line for that file. If they differ, discard the file and check the release version. When all three packages and the checksum file are together, `shasum -a 256 -c SHA256SUMS.txt` verifies them all.
+For the portable ZIP, use `shasum -a 256 MacRes-apple-silicon.zip`. Compare the full result with the line for that file. If they differ, discard the file and check the release version. To verify everything with `shasum -a 256 -c SHA256SUMS.txt`, download all listed files into one folder, including `appcast.xml` when present.
 
 ## Arrange tiles on This Mac
 
@@ -73,9 +87,9 @@ The `1`–`6` shortcuts still open CPU, GPU, Memory, Power, Network and Disk I/O
 
 Select **Swarm** at the top of the window or in the Studio sidebar. Click **Layout** beside the host count or press `⌘L`. The editor uses the [same controls as This Mac](#arrange-tiles-on-this-mac). Each dashboard keeps its own layout and unfinished edits.
 
-- To give the graphs more room, click **×** on **Processes**, then **Done**. Restore it under **Add back**. You can also right-click the card and choose **Hide Processes**.
+- Swarm starts with four charts above the host list. To show **Processes**, choose it under **Add back** and click **Done**. To hide it again, click **×** in Layout or right-click the card and choose **Hide Processes**.
 - Drag **Processes** to the left or right edge. It spans both rows so the list, Usage and Tasks have room. Use **S**, **M** or **L** to change its width.
-- Choose **Charts only** for all four graphs, **Hosts only** for the machine list, or **Reset** for the original layout.
+- Under **Presets**, choose **Reset** for the four charts, **All tiles** for the charts and Processes, or **Hosts only** for the machine list.
 
 When the card is hidden, `T` opens process trees and `G` opens Tasks in a separate panel. Closing the panel keeps the card hidden.
 
@@ -109,7 +123,7 @@ Click a chart and choose **Top processes** to close it and rank this Mac’s pro
 
 ### Inspect a burst
 
-On a mostly quiet CPU, GPU, network or disk graph, MacRes marks one exceptional reading. Hover over the square or its label. Byte shows how far it rose above the quiet level. A local observation can include a busy process sampled at that moment. A transfer can show the estimated bytes in the interval. On a remote or combined chart, Byte sticks to that chart’s measurements. Move away to return to your conversation.
+On a mostly quiet CPU, GPU, network or disk graph, MacRes marks one exceptional reading. Hover over the square or its label. With [Advisor](#ask-byte) on, Byte shows how far it rose above the quiet level. A local observation can include a busy process sampled at that moment. A transfer can show the estimated bytes in the interval. On a remote or combined chart, Byte sticks to that chart’s measurements. Move away to return to your conversation.
 
 ![Four labeled peaks with Byte explaining the CPU reading](Bursts.png)
 
@@ -141,7 +155,7 @@ Press `W` to cycle the estimated power column. CPU percentages use total machine
 
 ### See what uses CPU and memory
 
-Choose **Usage** in **Processes** or on your personal **Swarm** dashboard. Switch between **This Mac** and **Swarm** to compare the same view at both scales.
+On **This Mac**, choose **Usage** in **Processes**. In **Swarm**, first [add the Processes card](#arrange-tiles-in-swarm), then choose **Usage**. Switch between the dashboards to compare the same view at both scales.
 
 The Swarm card keeps **Usage** and **Tasks** side by side. Choose **Usage** to see which apps and agents are busy, or **Tasks** to see what they are doing. **More** opens the choices for **Process trees** and **Top processes**. The expand icon stays at the far right.
 
@@ -193,13 +207,15 @@ Keep the view open and try `Container CPU`, `OrbStack RAM` or `Docker disk write
 
 ## Swarm
 
-Select **Swarm** at the top of the window to see combined CPU, memory, disk I/O and network activity. The five busiest processes show their host, PID, share of Swarm CPU and memory. Select a process to inspect its host. Select **This Mac** to return to the local dashboard.
+Select **Swarm** at the top of the window to see combined CPU, memory, disk I/O and network activity above the host list. Select **This Mac** to return to the local dashboard.
 
-Byte switches to the combined readings with the dashboard. Choose **Hosts** to check coverage or **Changes** to compare recent activity. Select a reading below Byte to see spare CPU capacity, available memory, transfer rates or the top sampled process. Amber counts flag incomplete coverage. Byte waits for comparable readings before describing changes. Switching back restores the conversation for This Mac.
+To see the five busiest processes, [add the Processes card](#arrange-tiles-in-swarm). Each row shows the host, PID, share of Swarm CPU and memory. Select a process to inspect its host.
+
+With **Advisor** on, your guide switches to the combined readings with the dashboard. Choose **Hosts** to check coverage or **Changes** to compare recent activity. Select a reading below the guide to see spare CPU capacity, available memory, transfer rates or the top sampled process. Amber counts flag incomplete coverage. The guide waits for comparable readings before describing changes. Switching back restores the conversation for This Mac.
 
 ![Combined readings and five top processes above the host list](SwarmOverview.png)
 
-*The Swarm screenshots use simulated machines and readings.*
+*This example shows the optional Processes card. The Swarm screenshots use simulated machines and readings.*
 
 To compare machines while keeping the local charts, press `⌘K` or `M` from Processes. The **Swarm** button beside **Containers** opens the same list. The first row always shows This Mac. Use `⌘F` to filter remote rows, click a heading to sort or press `F` for a larger list. The list shows the processor under each name once the sampler identifies it. Hover for status and freshness.
 
@@ -207,7 +223,7 @@ To compare machines while keeping the local charts, press `⌘K` or `M` from Pro
 
 ### Tasks across machines
 
-Choose **Tasks** next to **Usage** on the Swarm dashboard, or press `G` from the process ranking. The busiest tasks appear first. Each row names the work, the agent and the machines involved. The totals at the bottom cover the listed tasks. Click **CPU cores** or **RAM** to change the order.
+Press `G` on the Swarm dashboard to open **Tasks**. If you’ve [added the Processes card](#arrange-tiles-in-swarm), you can also choose **Tasks** next to **Usage**. The busiest tasks appear first. Each row names the work, the agent and the machines involved. The totals at the bottom cover the listed tasks. Click **CPU cores** or **RAM** to change the order.
 
 ![A synthetic Swarm dashboard showing three tasks with their CPU and RAM totals](SwarmTasks.png)
 
@@ -309,11 +325,13 @@ Destinations and labels are in `~/Library/Application Support/MacRes/swarm.json`
 
 ## Ask Byte
 
-The dashboard starts with the guide hidden. Press `B` or click the guide’s name to show it. Press `⌘B` to open the question field directly. MacRes keeps your saved panel preference when you upgrade or change themes.
+**Advisor is off by default**, including on upgrades from versions that only saved panel visibility. Open **Settings** with `⌘,` and turn on **Advisor** to start local analysis and App Patterns. On a wide dashboard the guide opens alongside the charts. In a compact window, press `B` to open it.
 
-Byte is the default guide. The [other themes](Themes.md) pair Expanse with Vega, Winamp Classic with Riff, macOS with Mica and Studio with Quill. The examples below work with every guide. The overview button reads **Recap**, **Briefing**, **Replay**, **Summary** or **Overview** depending on the guide.
+Press `B` or click the guide’s name to show or hide the panel. Analysis continues while the panel is hidden. Turning **Advisor** off in Settings stops its analysis and clears its journal, app patterns and questions. Charts, recording, saved History and Swarm reports keep working. Switching themes preserves both settings.
 
-Press `⌘B` to ask a question. Try “What happened in the last 30 minutes?”, “Who was writing to disk?”, “RAM change”, “Energy 1h” or “GPU temperature”. Click **Recap**, **I/O bursts**, **Top apps**, a highlighted event or a summary reading for more detail. Type `help` for examples.
+Mica is the guide for macOS, the default theme. The [other themes](Themes.md) pair Night Pixel with Byte, Expanse with Vega, Winamp Classic with Riff and Studio with Quill. The examples below work with every guide. The overview button reads **Recap**, **Briefing**, **Replay**, **Summary** or **Overview** depending on the guide.
+
+Press `⌘B` to ask a question. Try “What happened in the last 30 minutes?”, “Who was writing to disk?”, “RAM change”, “Energy 1h” or “GPU temperature”. Click **Summary** (**Recap** in Night Pixel), **I/O bursts**, **Top apps**, a highlighted event or a summary reading for more detail. Type `help` for examples.
 
 Click the arrow beside a highlight or pattern to open that process. If several processes share the name, or it has closed, Processes opens filtered to it. Byte can’t look up a clock time or day such as “at 3pm” or “this morning”. Ask about a recent interval or press `⌘R` for older activity.
 
@@ -321,7 +339,7 @@ In **Usage**, **Tasks** or **Tree**, try **Task CPU** or **Task RAM**. Click a m
 
 In the combined **Swarm** dashboard, try **Last hour**, **CPU jumps**, **Fit 4 agents** or type `CPU for Python now`, `Who started Python?`, `Who started Python on Studio?`, `disk peak` or `efficiency 7d`. Byte uses live CPU leaders for current process questions, the local agent board for declarations and the SQLite archive for history. [See how Byte interprets the evidence](SwarmAnalytics.md#ask-byte).
 
-On **This Mac**, Byte uses the selected **15 minutes**, **30 minutes** or **1 hour** of local activity. The coverage line shows the observed duration. History begins when you open MacRes. Averages, traffic and energy use elapsed time and exclude pauses and long gaps. **Top apps** counts how long a process led the CPU or GPU readings. That can differ from its total CPU time. A process leading during a spike is a useful place to investigate.
+On **This Mac**, Byte uses the selected **15 minutes**, **30 minutes** or **1 hour** of local activity. The coverage line shows the observed duration. Local coverage begins when you enable Advisor or open MacRes with it enabled. Averages, traffic and energy use elapsed time and exclude pauses and long gaps. **Top apps** counts how long a process led the CPU or GPU readings. That can differ from its total CPU time. A process leading during a spike is a useful place to investigate.
 
 Byte uses local rules without an account or network service. Byte’s journal and questions stay in memory and disappear on exit. The [SQLite archive](CLI.md) persists separately from that journal. A disk leader’s total counts only the intervals it led. An asterisk marks incomplete coverage.
 
@@ -329,7 +347,7 @@ Click the portrait during automatic observations or ask “Who are you?” for a
 
 ### App patterns
 
-Press `⌘9` or open **App Patterns** in Byte. Choose **15 min**, **30 min** or **1 hour**. Click a row to see what changed for that process and its PID. Click the tab again to cycle through findings. **Highlights** returns to the whole Mac. Individual process details also show a pattern when one is available.
+With **Advisor** on, press `⌘9` or open **App Patterns** in Byte. Choose **15 min**, **30 min** or **1 hour**. Click a row to see what changed for that process and its PID. Click the tab again to cycle through findings. **Highlights** returns to the whole Mac. Individual process details also show a pattern when one is available.
 
 | Ask Byte | What Byte looks for |
 | --- | --- |
@@ -355,12 +373,12 @@ Byte checks about every ten seconds. Some findings can appear after 15–30 seco
 | C / Command-8 | Toggle Containers / open Containers |
 | M / Command-K | Toggle Swarm / open Swarm |
 | Command-R | Open the Swarm report |
-| Command-9 | Open App Patterns |
-| B / Command-B | Toggle the current guide / ask a question |
+| Command-9 | Open App Patterns when Advisor is on |
+| B / Command-B | Show or hide the guide / ask a question when Advisor is on |
 | Control-B | Hide or show the sidebar in Studio and themes based on it |
 | F / G | Toggle full list / group by application in Processes |
 | T | Open Tree from the Mac process views, return to Process from Tree, or toggle trees on the Swarm dashboard |
-| G in Swarm | Open Tasks from the CPU ranking or toggle launcher grouping in a tree |
+| G in Swarm | Open Tasks in the Processes card or a separate panel, or toggle launcher grouping in a tree |
 | S / R | Cycle sort key / reverse order in the process, container or host list |
 | W | Cycle estimated CPU, GPU and combined watts in Process |
 | Up, Down, Return | Select a process, container or host and inspect it |
@@ -372,9 +390,13 @@ Byte checks about every ten seconds. Some findings can appear after 15–30 seco
 
 ## Settings
 
-In **MacRes 0.6.2** or later, press `⌘,` or `F1` and choose a portrait under **Theme** to change the dashboard and its companion. Night Pixel is the default. You can [compare all five designs](Themes.md), [create your own pack](Themes.md#extend-the-collection) or [use the local theme skill](Themes.md#install-the-local-theme-skill). When local packs are available, choose **Local** above the portraits. Select a theme again to reload edits. Switching themes preserves your tile layout, graph range, filter, pause state and conversation.
+In **MacRes 0.6.2** or later, press `⌘,` or `F1` and choose a portrait under **Theme** to change the dashboard and its companion. macOS is the default. You can [compare all five designs](Themes.md), [create your own pack](Themes.md#extend-the-collection) or [use the local theme skill](Themes.md#install-the-local-theme-skill). When local packs are available, choose **Local** above the portraits. Select a theme again to reload edits. Switching themes preserves your tile layout, graph range, filter, pause state and conversation.
 
-Choose a sample interval of 0.5, 1, 2 or 5 seconds for all hosts. **Smooth updates** animates charts and meters. **On** slides charts briefly as each reading arrives. **Glide** scrolls them at a steady pace between readings and uses more CPU. **Byte reactions** takes the current guide’s name and controls the portrait separately. Both follow the Mac’s Reduce Motion preference when set to **System**. Turn smooth updates off and leave reactions on to keep the guide responsive between readings, even at five-second intervals. MacRes keeps sampling in the background while the computer is awake. Pause to stop sampling, the network helper and any Swarm connections. On resume, a fresh pair of samples supplies the first rates.
+Choose a sample interval of 0.5, 1, 2 or 5 seconds for all hosts. In **Settings → Smooth updates**, **Glide** scrolls charts between readings and is the default for new profiles. **On** uses a short slide and less CPU. **System** uses the short slide when macOS allows motion. Both **Glide** and **System** respect Reduce Motion. **Off** shows each new reading immediately.
+
+When **Advisor** is on, the **reactions** setting takes the guide’s name. It controls the portrait independently of the charts and follows Reduce Motion when set to **System**.
+
+MacRes keeps sampling in the background while the computer is awake. Pause to stop sampling, the network helper and any Swarm connections. On resume, a fresh pair of samples supplies the first rates.
 
 From 0.6.1, closing the window hides MacRes. Sampling, recording and viewer sharing continue. Click its Dock icon to return, or press `⌘Q` to quit. In earlier versions, closing the window quits.
 
@@ -382,7 +404,7 @@ MacRes saves preferences when you close the window or quit, in `~/Library/Applic
 
 ## View on a phone or computer
 
-Open **Settings → Viewer** and choose **Enable**, then **Copy link**. Close Settings to share the dashboard. The browser opens in **Explore**. Choose This Mac or Swarm, inspect a host, expand a chart and slide along it to ask Byte about a reading. Browser navigation stays on that device. **Mirror** shows the rendered Mac window, including visible names, searches and Byte messages. App settings and machine controls stay on the Mac.
+Open **Settings → Viewer** and choose **Enable**, then **Copy link**. Close Settings to share the dashboard. The browser opens in **Explore**. Choose This Mac or Swarm, inspect a host, expand a chart and slide along it to inspect a reading. With Advisor on, the guide adds context. Browser navigation stays on that device. **Mirror** shows the rendered Mac window, including visible names, searches and Byte messages. App settings and machine controls stay on the Mac.
 
 The viewer binds to this Mac only, starts off every launch and issues a fresh private link each time it starts. To read it on another device, use a private connection. See [Viewer](Viewer.md) for SSH, Tailscale Serve, a private HTTPS proxy and local CLI controls.
 
@@ -401,7 +423,8 @@ app=/Applications/MacRes.app/Contents/MacOS/MacRes
 Adjust the path if you installed the app in your own Applications folder. For a local build, set `app=dist/MacRes.app/Contents/MacOS/MacRes`.
 
 - `--view` accepts `dashboard`, `byte`, `patterns`, `processes`, `groups`, `tree`, `tasks`, `usage`, `containers`, `swarm`, `swarm-overview`, `swarm-tree`, `swarm-groups`, `swarm-tasks`, `swarm-usage`, `swarm-byte`, `swarm-settings`, `history`, `report`, `agents`, `fleets`, `fleet-tree`, `fleet-launchers`, `fleet-tasks`, `cpu`, `gpu`, `memory`, `power`, `network`, `disk`, `settings` and `licenses`.
-- `--theme` accepts `night`, `expanse`, `winamp`, `macos`, `studio` and installed local IDs from `macres theme list`. It previews the theme for this launch. To save one, use Settings in a normal session or [`macres theme set`](CLI.md#choose-a-theme). Snapshots ignore saved preferences and default to Night Pixel.
+- `--theme` accepts `night`, `expanse`, `winamp`, `macos`, `studio` and installed local IDs from `macres theme list`. It previews the theme for this launch. To save one, use Settings in a normal session or [`macres theme set`](CLI.md#choose-a-theme). Snapshots ignore saved preferences and default to macOS.
+- `--view byte`, `--view patterns` and `--view swarm-byte` explicitly enable Advisor for that launch only. Your saved Advisor setting stays unchanged.
 - `--view groups` opens the dashboard with application grouping on for this launch.
 - `--size WIDTHxHEIGHT` uses logical points. PNGs use the display’s backing resolution.
 - `--still` starts with chart motion and guide reactions off. `--counters-only` skips optional Apple silicon sensors for that session.

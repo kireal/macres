@@ -333,7 +333,8 @@ impl View {
                 })
                 .inner;
         }
-        let source = peer.map_or(history, |p| p.source(ui.ctx(), window));
+        let source = peer.map_or(history, Peer::source);
+        let glide = source.glide(ui.ctx(), window, now, r.width() / 2.);
         let mut area = r.with_min_y(y + 45.);
         if peer.is_some() || containers {
             let table = area.with_min_y(area.bottom() - (area.height() * 0.31).clamp(146., 182.));
@@ -362,13 +363,11 @@ impl View {
         let height = (area.height() - 12.) / 2.;
         let trace = |name, metric, color| {
             let history = source.history;
-            Trace::new(history, window, name, metric, color, source.glide).scope(
-                if peer.is_some() {
-                    chart::marker::Scope::Remote
-                } else {
-                    chart::marker::Scope::Local
-                },
-            )
+            Trace::new(history, window, name, metric, color, glide).scope(if peer.is_some() {
+                chart::marker::Scope::Remote
+            } else {
+                chart::marker::Scope::Local
+            })
         };
         let cell = |col: f32, row: f32| {
             rect(

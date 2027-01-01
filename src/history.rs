@@ -35,21 +35,24 @@ pub enum Metric {
     Read,
     Write,
 }
+// One ring per monitored machine, with up to 7,203 rows each. The private
+// representation stores gaps as NaN. Only value() exposes readings to plots,
+// statistics and the viewer, and always converts gaps back to None.
 struct Record {
     at: Instant,
-    cpu: Option<f32>,
-    cpu_temp: Option<f32>,
+    observed: bool,
+    cpu: f32,
+    cpu_temp: f32,
     temp_source: Option<&'static str>,
     system_source: Option<&'static str>,
-    memory: Option<f32>,
-    pressure: Option<f32>,
-    gpu: Option<f32>,
-    vram: Option<f32>,
-    power: (Rail, Option<f32>),
-    cpu_w: Option<f32>,
-    gpu_w: Option<f32>,
-    network_valid: bool,
-    disk_valid: bool,
+    memory: f32,
+    pressure: f32,
+    gpu: f32,
+    vram: f32,
+    rail: Rail,
+    watts: f32,
+    cpu_w: f32,
+    gpu_w: f32,
     down: f32,
     up: f32,
     read: f32,
@@ -73,45 +76,48 @@ impl Record {
         let h = &data.host;
         let m = &h.memory;
         let gpu = data.gpu.as_ref();
+        let (rail, watts) = data.power_reading();
+        let store = |v: Option<f32>| v.unwrap_or(f32::NAN);
         Self {
             at,
-            cpu: h.cpu_valid.then_some(h.cpu_pct),
-            cpu_temp: data.power.cpu_temp_c,
+            observed: h.cpu_valid || m.total > 0 || watts.is_some(),
+            cpu: store(h.cpu_valid.then_some(h.cpu_pct)),
+            cpu_temp: store(data.power.cpu_temp_c),
             temp_source: data.power.temp_source,
             system_source: data.power.total_source,
-            network_valid: h.network.valid,
-            disk_valid: h.disk.valid,
-            memory: percent(m.used, m.total),
-            pressure: m.pressure_pct.map(f32::from),
-            gpu: gpu.and_then(|g| g.usage_pct),
-            vram: gpu.and_then(|g| percent(g.vram_used?, g.vram_total)),
-            power: data.power_reading(),
-            cpu_w: data.power.cpu_watts,
-            gpu_w: data.gpu_watts(),
-            down: h.network.down_bps as f32,
-            up: h.network.up_bps as f32,
-            read: h.disk.read_bps as f32,
-            write: h.disk.write_bps as f32,
+            memory: store(percent(m.used, m.total)),
+            pressure: store(m.pressure_pct.map(f32::from)),
+            gpu: store(gpu.and_then(|g| g.usage_pct)),
+            vram: store(gpu.and_then(|g| percent(g.vram_used?, g.vram_total))),
+            rail,
+            watts: store(watts),
+            cpu_w: store(data.power.cpu_watts),
+            gpu_w: store(data.gpu_watts()),
+            down: store(h.network.valid.then_some(h.network.down_bps as f32)),
+            up: store(h.network.valid.then_some(h.network.up_bps as f32)),
+            read: store(h.disk.valid.then_some(h.disk.read_bps as f32)),
+            write: store(h.disk.valid.then_some(h.disk.write_bps as f32)),
         }
     }
 
     fn value(&self, metric: Metric) -> Option<f32> {
-        match metric {
+        let value = match metric {
             Metric::Cpu => self.cpu,
             Metric::CpuTemp => self.cpu_temp,
             Metric::Memory => self.memory,
             Metric::Pressure => self.pressure,
             Metric::Gpu => self.gpu,
             Metric::Vram => self.vram,
-            Metric::Power(rail) => self.power.1.filter(|_| self.power.0 == rail),
+            Metric::Power(rail) if self.rail == rail => self.watts,
+            Metric::Power(_) => return None,
             Metric::CpuPower => self.cpu_w,
             Metric::GpuPower => self.gpu_w,
-            Metric::Download => self.network_valid.then_some(self.down),
-            Metric::Upload => self.network_valid.then_some(self.up),
-            Metric::Read => self.disk_valid.then_some(self.read),
-            Metric::Write => self.disk_valid.then_some(self.write),
-        }
-        .filter(|v| v.is_finite() && *v >= 0.0)
+            Metric::Download => self.down,
+            Metric::Upload => self.up,
+            Metric::Read => self.read,
+            Metric::Write => self.write,
+        };
+        (value.is_finite() && value >= 0.).then_some(value)
     }
 }
 
@@ -346,7 +352,7 @@ impl History {
             .records
             .iter()
             .take(2)
-            .find(|r| r.memory.is_some() || r.cpu.is_some() || r.power.1.is_some())
+            .find(|r| r.observed)
             .unwrap_or_else(|| self.records.front().unwrap());
         // After trimming, retain the full span of the previous frame. Using
         // just the oldest surviving sample can briefly shrink a full plot.
@@ -418,6 +424,42 @@ impl History {
 mod tests {
     use super::*;
     use crate::telemetry::gpu::Gpu;
+
+    #[test]
+    fn compact_readings_keep_measured_zeroes_separate_from_gaps() {
+        let mut data = Sample::default();
+        data.host.cpu_pct = 45.;
+        data.host.disk.read_bps = 123;
+        data.power.cpu_temp_c = Some(f32::INFINITY);
+        data.power.cpu_watts = Some(-1.);
+        let now = Instant::now();
+        let missing = Record::from_sample(now, &data);
+        for metric in [
+            Metric::Cpu,
+            Metric::Read,
+            Metric::Download,
+            Metric::CpuTemp,
+            Metric::CpuPower,
+            Metric::Memory,
+        ] {
+            assert_eq!(missing.value(metric), None);
+        }
+        data.host.cpu_valid = true;
+        data.host.cpu_pct = 0.;
+        data.host.disk.valid = true;
+        data.host.network.valid = true;
+        data.power.cpu_watts = Some(0.);
+        let valid = Record::from_sample(now, &data);
+        for metric in [
+            Metric::Cpu,
+            Metric::Write,
+            Metric::Download,
+            Metric::Power(Rail::Package),
+        ] {
+            assert_eq!(valid.value(metric), Some(0.));
+        }
+        assert_eq!(valid.value(Metric::Power(Rail::System)), None);
+    }
 
     #[test]
     fn half_second_history_covers_both_long_windows_and_every_metric() {

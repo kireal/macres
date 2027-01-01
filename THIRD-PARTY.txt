@@ -7,7 +7,11 @@ Copyright (c) 2024-2026 Carsen Klock. [001]
 
 SQLite is bundled through libsqlite3-sys. Public domain, https://sqlite.org/copyright.html
 
+Update-enabled packages include Sparkle. Its notices and licenses are in
+MacRes.app/Contents/Resources/Sparkle-LICENSE.
+
 APPLICATION FONTS
+Geist-Figures.ttf  OFL-1.1  [002]
 Geist-Medium.ttf  OFL-1.1  [002]
 Jersey10-Regular.ttf  OFL-1.1  [003]
 JetBrainsMono-Medium.ttf  OFL-1.1  [004]

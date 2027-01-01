@@ -69,6 +69,18 @@ fn image(color: Color32) -> Arc<ColorImage> {
     Arc::new(ColorImage::filled([9, 7], color))
 }
 
+impl Server {
+    /// Exercise the real watching state with a loopback client and synthetic pixels.
+    pub(crate) fn watched_fixture(ctx: &Context) -> Self {
+        let mut server = Self::start(0, ctx.clone(), None).unwrap();
+        assert!(refresh(&mut server, true).is_none());
+        let (client, callback) = pending(&mut server);
+        callback.complete(image(Color32::WHITE));
+        assert!(client.join().unwrap().starts_with(b"HTTP/1.1 200 OK"));
+        server
+    }
+}
+
 #[test]
 fn one_public_hostname_and_no_wildcards_urls_or_ports() {
     for name in ["viewer.example.com", "metrics-2.lab.private", "v.test"] {

@@ -4,7 +4,7 @@ use super::*;
 use crate::{
     history::MAX_INTERVAL,
     process::tree::Totals as Cost,
-    ui::{chart, glide::Mode},
+    ui::{Motion, chart, glide},
 };
 use std::{
     collections::{HashMap, VecDeque},
@@ -95,23 +95,20 @@ impl History {
         self.frames.push_back(Arc::new(f));
     }
 
-    /// How far the right edge trails the newest frame while charts glide.
-    /// Frames arrive unevenly, so move at a steady pace one longest recent
-    /// interval behind instead of playing each interval at its own speed.
-    fn trail(&self, now: Instant) -> Option<Duration> {
-        let newest = self.frames.back()?.at;
-        let recent = self
-            .frames
-            .iter()
-            .rev()
-            .zip(self.frames.iter().rev().skip(1));
-        let interval = recent
-            .take(8)
-            .map(|(b, a)| b.at.duration_since(a.at))
-            .filter(|step| step.as_secs_f32() <= MAX_INTERVAL)
-            .max()?;
-        let delay = interval + Duration::from_millis(60);
-        Some(delay.saturating_sub(now.saturating_duration_since(newest)))
+    fn shift(&self, ctx: &Context, now: Instant, seconds_per_point: f32) -> f32 {
+        let mut last = self.frames.iter().rev();
+        let (Some(frame), Some(previous)) = (last.next(), last.next()) else {
+            return 0.;
+        };
+        let step = frame.at.duration_since(previous.at);
+        if step.as_secs_f32() > MAX_INTERVAL {
+            return 0.;
+        }
+        // A 500 ms poll may replace the same one-second bucket.
+        // Keep its original start or the curve would scroll backwards.
+        let elapsed = now.saturating_duration_since(frame.start);
+        let progress = glide::fraction(ctx, elapsed, step, seconds_per_point);
+        step.as_secs_f32() * (1. - progress)
     }
 
     // Leave the list header and at least two rows usable at small sizes.
@@ -167,24 +164,13 @@ impl History {
         } else {
             samples.push((0., latest));
         }
-        let span = samples[0].0.max(1.);
-        // Ages count from the newest frame, which may not have scrolled in.
-        let trail = match Mode::get(ui.ctx()) {
-            Mode::Glide if samples.len() > 1 => self.trail(Instant::now()),
-            _ => None,
-        };
-        let shift = trail.unwrap_or_default().as_secs_f32();
-        let seconds = if trail.is_some() {
-            // Old frames leave beyond the left edge, not at it.
-            let full = WINDOW.as_secs_f32() - 2. * MAX_INTERVAL;
-            (samples[0].0 - shift).clamp(1., full)
+        let span = samples[0].0;
+        let shift = if Motion::for_frame(ui.ctx()) == Motion::Glide && samples.len() > 1 {
+            self.shift(ui.ctx(), Instant::now(), 2. * span / head.width().max(1.))
         } else {
-            span
+            0.
         };
-        if shift > 0. {
-            ui.ctx()
-                .request_repaint_after(Duration::from_secs_f32(seconds / 6000.));
-        }
+        let seconds = (span - shift).max(1.);
         let metrics: Vec<_> = (0..4)
             .filter(|&i| i < 2 || samples.iter().any(|(_, r)| r.values[i].is_some()))
             .collect();
@@ -206,8 +192,8 @@ impl History {
             samples
                 .iter()
                 .enumerate()
-                .min_by(|(_, a), (_, b)| (a.0 - age).abs().total_cmp(&(b.0 - age).abs()))
-                .map(|(index, s)| (index, (s.0 - age).abs(), age))
+                .map(|(index, s)| (index, (s.0.max(shift) - age).abs(), age))
+                .min_by(|a, b| a.1.total_cmp(&b.1))
         });
         let caption = match cursor {
             Some((_, delta, _)) if delta > MAX_INTERVAL / 2. => "Gap in sampling".to_owned(),
@@ -312,12 +298,8 @@ impl History {
                 .iter()
                 .filter_map(|(_, t)| t.values[i])
                 .reduce(f32::max);
-            let mut scale = peak.unwrap_or(0.).max(0.001) * 1.1;
-            if trail.is_some() {
-                let id = ui.scope_id().with(("group-scale", key, i));
-                scale = ui.ctx().animate_value_with_time(id, scale, 0.25);
-            }
-            let x = |age: f32| g.right() - g.width() * (age - shift) / seconds;
+            let scale = peak.unwrap_or(0.).max(0.001) * 1.1;
+            let x = |age: f32| g.right() - g.width() * (age - shift).max(0.) / seconds;
             let point = |age: f32, v: f32| {
                 pos2(
                     x(age),
@@ -325,7 +307,7 @@ impl History {
                 )
             };
             let mut path = Vec::with_capacity(samples.len());
-            let mut previous = samples[0].0;
+            let mut previous = span;
             for &(age, sample) in &samples {
                 if previous - age > MAX_INTERVAL {
                     path.push(None)
@@ -333,17 +315,16 @@ impl History {
                 path.push(sample.values[i].map(|v| point(age, v)));
                 previous = age;
             }
-            // A moving curve slides under a line that stays at the pointer.
-            let column = x(cursor.map_or(shift, |(_, _, age)| age));
-            let plot = p.with_clip_rect(g.expand(3.).intersect(p.clip_rect()));
-            let curve = if trail.is_some() {
-                p.with_clip_rect(g.intersect(p.clip_rect()))
-            } else {
-                p.clone()
-            };
-            let crossing = chart::group_curve(&curve, g, color, path.into_iter(), column);
+            if shift > 0. && path.len() >= 2 {
+                let last = path.len() - 1;
+                if let (Some(a), Some(b)) = (path[last - 1], &mut path[last]) {
+                    b.y = lerp(b.y..=a.y, shift / samples[samples.len() - 2].0);
+                }
+            }
+            let end = path.last().copied().flatten();
+            chart::group_curve(&p, g, color, path.into_iter());
             let at = cursor.map_or(0., |(j, d, age)| {
-                if trail.is_none() && d <= MAX_INTERVAL / 2. {
+                if d <= MAX_INTERVAL / 2. {
                     samples[j].0
                 } else {
                     age
@@ -352,15 +333,13 @@ impl History {
             if cursor.is_some() {
                 vline(&p, x(at), g.top(), g.height(), pal.muted);
             }
-            if let Some(v) = t.and_then(|s| s.values[i]) {
-                let dot = if trail.is_some() {
-                    crossing
-                } else {
-                    Some(point(at, v))
-                };
-                if let Some(dot) = dot {
-                    plot.circle_filled(dot, 2.6, color);
-                }
+            let marker = if cursor.is_some_and(|(j, _, _)| j + 1 < samples.len()) {
+                t.and_then(|s| s.values[i]).map(|v| point(at, v))
+            } else {
+                end.filter(|_| t.is_some())
+            };
+            if let Some(pt) = marker {
+                p.circle_filled(pt, 2.6, color);
             }
             if g.height() > 26. && (peak.is_none() || samples.len() == 1) {
                 center(
@@ -457,30 +436,18 @@ mod tests {
     }
 
     #[test]
-    fn uneven_frames_scroll_at_a_steady_pace() {
-        let start = Instant::now();
-        let ms = Duration::from_millis;
+    fn replacing_a_half_second_reading_does_not_rewind_the_chart() {
+        let ctx = Context::default();
         let mut h = History::default();
-        let arrivals = [0, 1000, 2010, 3990, 5005, 6990, 8000, 9995, 11000, 12990];
-        let mut next = 0;
-        let mut previous = None;
-        for now in (0..14_000).step_by(16) {
-            while next < arrivals.len() && arrivals[next] <= now {
-                h.record_at(start + ms(arrivals[next]), |_| {});
-                next += 1;
-            }
-            // Begin once the longest interval has been seen.
-            if now < 4100 {
-                continue;
-            }
-            let newest = h.frames.back().unwrap().at.duration_since(start);
-            let edge = newest - h.trail(start + ms(now)).unwrap();
-            if let Some(old) = previous.replace(edge) {
-                let step = (edge - old).as_millis();
-                // One curve pixel covers hundreds of milliseconds.
-                assert!((1..=31).contains(&step), "{step} ms at {now}");
-            }
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        for ms in [0, 500, 1000] {
+            h.record_at(at(ms), |_| {});
         }
+        let before = 1.0 - h.shift(&ctx, at(1490), 1.);
+        h.record_at(at(1500), |_| {});
+        let after = 1.5 - h.shift(&ctx, at(1500), 1.5);
+        assert!((0.0..=0.011).contains(&(after - before)));
     }
 
     #[test]

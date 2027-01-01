@@ -179,7 +179,7 @@ macres theme set harbor
 macres theme status --json
 ```
 
-- `new ID` copies a built-in [theme pack](../themes/) into `~/Library/Application Support/MacRes/Themes/ID`. The default base is `night`. Add `--out "/path/to/new folder"` to create a portable draft outside the library. Edit `theme.json` and any referenced PNGs, validate, then repeat `set ID` to reload the changes.
+- `new ID` copies a built-in [theme pack](../themes/) into `~/Library/Application Support/MacRes/Themes/ID`. The default base is `macos`. Add `--out "/path/to/new folder"` to create a portable draft outside the library. Edit `theme.json` and any referenced PNGs, validate, then repeat `set ID` to reload the changes.
 - `validate ID` checks an installed theme. Use `validate ./folder` or `validate /path/to/file.json` to check a draft. A bare directory name can be interpreted as an installed ID. Use the `./` prefix to make the path explicit.
 - `install ./folder --dry-run` checks a proposed import. Repeat without `--dry-run` to copy the manifest and only the PNGs it references. A standalone JSON file is also accepted. `new` and `install` leave your selection alone and refuse to overwrite a directory.
 
@@ -199,6 +199,7 @@ macres settings configure --theme expanse --dry-run --json
 macres settings configure --interval-ms 5000 --view swarm --dry-run --json
 macres settings configure --interval-ms 5000 --view swarm --json
 macres settings configure --view this-mac --json
+macres settings configure --advisor on --byte off --dry-run --json
 ```
 
 | Option | Effect |
@@ -208,8 +209,11 @@ macres settings configure --view this-mac --json
 | `--theme ID` | Apply and save a [theme and companion](Themes.md). Keeps the current view and visibility of the guide. |
 | `--monitor swarm\|always` | Monitor saved SSH hosts in Swarm only or continuously while the app runs. Opening Swarm or selecting `always` may trigger SSH approval. |
 | `--recording off\|load\|processes` | Stop new writes, record load only or also retain sampled leaders for seven days. Existing history remains. |
-| `--byte on\|off` | Show or hide the dashboard guide. New profiles start with it off. Close dialogs first. |
+| `--advisor on\|off` | Enable local advice and App Patterns. Defaults to off. Turning it off clears the in-memory journal and questions. Charts, recording and reports continue. Close dialogs first. |
+| `--byte on\|off` | Show or hide the guide panel. Showing it requires Advisor. Hiding it keeps analysis running. Close dialogs first. |
 | `--local-containers on\|off` | Control this Mac’s machine detail. The local Containers tab works independently. |
+
+Use `--advisor on --byte off` to start analysis with the panel hidden. Enabling Advisor alone opens the panel on wide dashboards. Repeating the command respects a panel hidden with `B`. The JSON field `advisor` reports the master setting. Older apps omit it.
 
 Theme selection requires MacRes 0.6.2 or later. The JSON response includes the `theme` key, the companion’s name in `guide` and the existing `byte` visibility flag. If the running app predates theme support, `theme` and `guide` are `null`. For a one-launch preview, pass [`--theme` to the app executable](Guide.md#launch-options).
 

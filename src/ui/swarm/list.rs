@@ -90,8 +90,8 @@ fn cpu_plot(p: &Painter, r: Rect, source: glide::Source<'_>) {
         return;
     }
     hline(p, r.left(), r.bottom() - 1., r.width(), pal.line);
-    let glide::Source { history, glide } = source;
-    let trace = chart::Trace::new(history, SPARKLINE, "CPU", Metric::Cpu, pal.accent, glide);
+    let glide = source.glide(p.ctx(), 60, Instant::now(), r.width());
+    let trace = chart::Trace::new(source.history, 60, "CPU", Metric::Cpu, pal.accent, glide);
     chart::sparkline(p, r, &trace, 100.);
 }
 
@@ -481,7 +481,7 @@ impl View {
         let mut retry = false;
         if let Some(peer) = peer {
             if let Some(data) = peer.data(now, self.paused) {
-                counters(p, &cells, data, peer.source(ui.ctx(), SPARKLINE));
+                counters(p, &cells, data, peer.source());
             } else {
                 let info = Rect::from_min_max(cells[1].min, cells[5].left_bottom());
                 fit(

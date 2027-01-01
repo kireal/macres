@@ -130,8 +130,13 @@ impl Tiles {
         Self::Swarm(Self::SWARM.map(|kind| Tile {
             kind,
             size: Size::Medium,
-            visible: true,
+            visible: kind != Kind::Processes,
         }))
+    }
+
+    pub fn has_charts(&self) -> bool {
+        self.iter()
+            .any(|tile| tile.visible && matches!(tile.kind, Kind::Chart(_)))
     }
 
     pub fn processes(&self) -> bool {
@@ -411,14 +416,8 @@ impl App {
             match kind {
                 Kind::Processes => self.swarm_processes(ui, panel),
                 Kind::Chart(chart) if swarm => {
-                    self.swarm.overview_graph(
-                        ui,
-                        panel,
-                        chart,
-                        self.window,
-                        self.glide,
-                        self.transition,
-                    );
+                    self.swarm
+                        .overview_graph(ui, panel, chart, self.window, self.glide);
                 }
                 Kind::Chart(chart) => {
                     if self.dashboard().instrument(ui, panel, chart) {

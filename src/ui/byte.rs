@@ -74,7 +74,8 @@ fn process_key(f: &ProcessFinding) -> ProcessKey {
 
 pub struct Byte {
     guide: Arc<Guide>,
-    pub enabled: bool,
+    /// Wide-window panel visibility. Analysis has a separate switch.
+    pub panel_open: bool,
     pub(super) archive_enabled: bool,
     pub(super) swarm_input_changed: bool,
     pub window: u64,
@@ -114,11 +115,11 @@ const CHATTER: [Option<Ask>; 10] = [
 ];
 
 impl Byte {
-    pub fn new(ctx: &Context, enabled: bool, window: u64) -> Self {
+    pub fn new(ctx: &Context, panel_open: bool, window: u64) -> Self {
         let guide = palette(ctx).guide.clone();
         Self {
             guide: guide.clone(),
-            enabled,
+            panel_open,
             archive_enabled: false,
             swarm_input_changed: false,
             window,
@@ -141,6 +142,10 @@ impl Byte {
             reset_scroll: true,
             lead: None,
         }
+    }
+
+    pub(super) fn has_draft(&self) -> bool {
+        !self.draft.is_empty()
     }
 
     pub(super) fn take_lead(&mut self) -> Option<Lead> {

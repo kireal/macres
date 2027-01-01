@@ -90,7 +90,11 @@ impl App {
                 (vec2(876.0, 646.0).min(dims), name, g, c)
             }
             Dialog::Settings => (
-                vec2(742.0, 629. + appearance::PICKER_HEIGHT).min(dims),
+                vec2(
+                    742.0,
+                    629. + appearance::PICKER_HEIGHT + self.updates.height(),
+                )
+                .min(dims),
                 if pal.id.light() {
                     "Settings"
                 } else {
@@ -249,14 +253,9 @@ impl App {
                                 ui,
                                 content,
                                 *idx,
-                                super::glide::Source {
+                                glide::Source {
                                     history: &self.history,
-                                    glide: super::glide::position(
-                                        ctx,
-                                        &self.glide_clock,
-                                        self.last_read,
-                                        self.window,
-                                    ),
+                                    changed: self.last_read
                                 },
                                 self.window,
                                 local
@@ -289,7 +288,7 @@ impl App {
                             content,
                             y,
                             self.private,
-                            &self.byte,
+                            self.monitor.advising().then_some(&self.byte),
                         );
                     }
                     Dialog::Report => {
@@ -346,7 +345,7 @@ impl App {
                         ) {
                             self.dialog = Some(Dialog::Licenses);
                         }
-                        let height = 543. + appearance::PICKER_HEIGHT;
+                        let height = 543. + appearance::PICKER_HEIGHT + self.updates.height();
                         if content.height() < height {
                             scroll(ui, content, height, |ui, r| self.settings(ui, r));
                         } else {
@@ -429,7 +428,14 @@ impl App {
                             false,
                         );
                         content.set_top(content.top() + 11.0);
-                        self.dashboard().detail(ui, content, kind);
+                        let mut dashboard = self.dashboard();
+                        (dashboard.glide, dashboard.tween) = self.local_source().progress(
+                            ctx,
+                            self.window,
+                            Instant::now(),
+                            Motion::for_frame(ctx),
+                        );
+                        dashboard.detail(ui, content, kind);
                     }
                 }
             });
@@ -706,15 +712,34 @@ impl App {
         }
         self.history_picker(ui, rect(r.right() - 288., y + 30., 291., 30.), "view-span");
         hline(p, x, y + 71.0, r.width(), pal.line);
+        let split = r.center().x;
+        vline(p, split, y + 80., 39., pal.line);
         if toggle(
             ui,
-            r,
+            r.with_max_x(split - 17.),
             y + 99.0,
             "Always on top",
             "Keep the monitor above other windows.",
             self.topmost,
         ) {
             self.pin(ui.ctx());
+        }
+        let guide = pal.guide.name();
+        let advising = self.monitor.advising();
+        if toggle(
+            ui,
+            r.with_min_x(split + 17.),
+            y + 99.,
+            "Advisor",
+            if advising {
+                "Off clears advice and app patterns."
+            } else {
+                "Local advice and app patterns."
+            },
+            advising,
+        ) {
+            self.set_advisor(ui.ctx(), !advising);
+            self.save_display();
         }
         if toggle(
             ui,
@@ -727,41 +752,57 @@ impl App {
             self.schedule.gpu_sensors = !self.schedule.gpu_sensors;
             self.monitor.change(self.schedule);
         }
-        let guide = pal.guide.name();
-        let reactions = format!("{guide} reactions");
         let line = y + 207.;
         row("Smooth updates", line);
         for (i, value) in Motion::ALL.into_iter().enumerate() {
             let item = rect(r.right() - 288. + i as f32 * 73., line - 15., 68., 30.);
-            let selected = self.motion_override == value;
-            if choice(ui, item, "Smooth updates", value.label(), selected) {
+            if choice(
+                ui,
+                item,
+                "Smooth updates",
+                value.label(),
+                self.motion_override == value,
+            ) {
                 self.motion_override = value;
                 self.motion = value.enabled();
             }
         }
-        let line = y + 247.;
-        row(&reactions, line);
-        for (i, (label, value)) in [("System", None), ("On", Some(true)), ("Off", Some(false))]
-            .into_iter()
-            .enumerate()
-        {
-            let item = rect(r.right() - 215. + i as f32 * 73., line - 15., 68., 30.);
-            if choice(
-                ui,
-                item,
-                &reactions,
-                label,
-                self.reactions_override == value,
-            ) {
-                self.reactions_override = value;
-                self.byte_reactions = value.unwrap_or_else(super::preferences::system_motion);
+        if self.monitor.advising() {
+            let reactions = format!("{guide} reactions");
+            let line = y + 247.;
+            row(&reactions, line);
+            for (i, (label, value)) in [("System", None), ("On", Some(true)), ("Off", Some(false))]
+                .into_iter()
+                .enumerate()
+            {
+                let item = rect(r.right() - 215. + i as f32 * 73., line - 15., 68., 30.);
+                if choice(
+                    ui,
+                    item,
+                    &reactions,
+                    label,
+                    self.reactions_override == value,
+                ) {
+                    self.reactions_override = value;
+                    self.byte_reactions = value.unwrap_or_else(super::preferences::system_motion);
+                }
             }
+        } else {
+            row("Advisor reactions", y + 247.);
+            right(
+                p,
+                r.right(),
+                y + 247.,
+                "Enable Advisor to use reactions",
+                sans(13.),
+                pal.muted,
+            );
         }
         left(
             p,
             x,
             y + 275.,
-            "System follows Reduce Motion in macOS. Glide keeps charts moving and uses more CPU.",
+            "Glide scrolls between readings. Glide and System respect Reduce Motion in macOS.",
             sans(12.7),
             pal.muted,
         );
@@ -785,6 +826,8 @@ impl App {
             if connected { pal.accent } else { pal.muted },
         );
         hline(p, x, y + 240., r.width(), pal.line);
+        self.updates.settings(ui, r.with_min_y(y + 240.));
+        let y = y + self.updates.height();
         left(
             p,
             x,
@@ -809,7 +852,11 @@ impl App {
         for (i, (key, action)) in [
             ("Space", "Pause or resume"),
             ("1–6", "Open a panel"),
-            ("B", shortcut.as_str()),
+            if self.monitor.advising() {
+                ("B", shortcut.as_str())
+            } else {
+                ("Cmd L", "Edit layout")
+            },
             ("Cmd F", "Filter list"),
             ("G", "Group by app"),
             ("F", "Full list"),
@@ -1021,6 +1068,7 @@ impl App {
         }
         if y + 314. < r.bottom() - 50.
             && row.count == 1
+            && self.monitor.advising()
             && let Some(note) = self.byte.process_note(row.pid, row.started)
         {
             Glyph::Talk.paint(p, pos2(x + 8., y + 303.), 16., pal.secondary);
@@ -1099,6 +1147,7 @@ pub(super) fn action(ui: &Ui, r: Rect, name: &str, glyph: Glyph) -> bool {
 fn toggle(ui: &Ui, r: Rect, y: f32, name: &str, hint: &str, on: bool) -> bool {
     let pal = palette(ui.ctx());
     let response = click(ui, rect(r.left(), y - 23.0, r.width(), 51.0), name);
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, on, name));
     let hot = response.hovered() || response.has_focus();
     let painter = ui.painter().clone();
     let p = &painter;
@@ -1110,7 +1159,14 @@ fn toggle(ui: &Ui, r: Rect, y: f32, name: &str, hint: &str, on: bool) -> bool {
         sans(15.0),
         if hot { pal.bright } else { pal.text },
     );
-    left(p, r.left(), y + 13.0, hint, sans(12.7), pal.muted);
+    fit(
+        p,
+        rect(r.left(), y + 4., r.width() - 52., 18.),
+        hint,
+        sans(12.7),
+        pal.muted,
+        false,
+    );
     switch(p, r.right(), y, on);
     response.clicked()
 }

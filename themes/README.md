@@ -73,6 +73,6 @@ The [JSON Schema](schema.json) describes the structure. Use `macres theme valida
 - `header` supplies a panorama. `mark` replaces the small mark beside MacRes inside the window. `guide.portrait` supplies a scene. A static scene needs no `frames` field. For expressions, set `guide.frames` to `5` and stack five equal-height scenes vertically in idle, greeting, focused, surprised and resting order. Center the face in each 160∶56 scene so small, square report portraits also work.
 - Put PNGs beside the JSON. Filenames have up to 96 ASCII letters, digits, dots, underscores or hyphens, end in `.png` and cannot start with a dot. Use ordinary files. Paths, symlinks, URLs and animated PNGs are rejected. Each file can be up to 4 MiB, 4096 pixels on either axis and 2,097,152 pixels total.
 
-If an edit is invalid, fix the reported field or file and apply again. A failed switch keeps the running theme. If a saved pack is unavailable at launch, MacRes displays Night Pixel and retains the saved ID. Use `macres theme set night` to return to the default permanently.
+If an edit is invalid, fix the reported field or file and apply again. A failed switch keeps the running theme. If a saved pack is unavailable at launch, MacRes displays macOS and retains the saved ID. Use `macres theme set macos` to return to the default permanently.
 
 See the [theme guide](../docs/Themes.md) for the offline comparison and [the local skill](../.agents/skills/macres-theme/SKILL.md) to create or apply a theme with an agent.

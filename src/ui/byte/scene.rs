@@ -1,6 +1,6 @@
 //! All guides share the original 160 × 56 desk coordinates.
 use super::{Duration, Persona, Report, Skin, click, hline, palette, rgb};
-use crate::ui::theme::{Design, pack::preset};
+use crate::ui::theme::pack::{Artwork, preset};
 use eframe::egui::*;
 
 const CREAM: u32 = 0xfff0ba;
@@ -25,14 +25,16 @@ fn portrait_uv(r: Rect) -> Rect {
 }
 
 impl super::Byte {
-    pub(in crate::ui) fn preview(&self, p: &Painter, r: Rect, theme: &Design) {
-        let (texture, uv) = self.scene.portrait(p.ctx(), theme, r);
+    pub(in crate::ui) fn preview(&self, p: &Painter, r: Rect, skin: Skin, art: Option<&Artwork>) {
+        let (texture, uv) = self.scene.portrait(p.ctx(), skin, art, r);
         p.image(texture, r, uv, Color32::WHITE);
     }
 
     pub(in crate::ui) fn avatar(&self, p: &Painter, r: Rect) {
         let theme = palette(p.ctx());
-        let (texture, uv) = self.scene.portrait(p.ctx(), &theme, r);
+        let (texture, uv) =
+            self.scene
+                .portrait(p.ctx(), theme.guide.skin, theme.portrait.as_ref(), r);
         let radius = if theme.id.light() { 9. } else { 2. };
         p.add(epaint::RectShape::filled(r, radius, Color32::WHITE).with_texture(texture, uv));
     }
@@ -67,11 +69,17 @@ impl Scene {
             .id()
     }
 
-    fn portrait(&self, ctx: &Context, theme: &Design, r: Rect) -> (TextureId, Rect) {
-        if let Some(art) = &theme.portrait {
+    fn portrait(
+        &self,
+        ctx: &Context,
+        skin: Skin,
+        art: Option<&Artwork>,
+        r: Rect,
+    ) -> (TextureId, Rect) {
+        if let Some(art) = art {
             return (art.texture(ctx), art.uv(r.aspect_ratio(), 0));
         }
-        (self.texture(ctx, theme.guide.skin), portrait_uv(r))
+        (self.texture(ctx, skin), portrait_uv(r))
     }
 
     fn paint(&self, p: &Painter, r: Rect, skin: Skin, pose: usize) {

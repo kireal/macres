@@ -8,6 +8,14 @@ The [Pulse app icon](../assets/AppIcon.png) takes its white trace and status dot
 
 The [bundled packs](../themes/) supply palettes, header scenes and five expressions per guide. MacRes loads the same [pack format](../src/ui/theme/pack.rs) for local themes. The [optional renderer](../examples/render-theme-art.rs) reproduces the original preset PNGs from [their drawing sources](../assets). The [Aurora example](theme-packs/aurora/) uses original AI-generated artwork. [The companion scene](../src/ui/byte/scene.rs) adds motion and reacts to the pointer. [Themes](Themes.md#extend-the-collection) share the same observations and calculations. The app bundles Jersey 10, Geist and JetBrains Mono. Their Open Font Licenses are included with the [fonts](../assets/fonts) and in the [third-party notices](../THIRD-PARTY.txt).
 
+## Software updates
+
+The [update policy](../src/ui/updates.rs) follows [Tidalock’s quiet restart design](https://github.com/amebalabs/tidalock/blob/99caa3a9eba722b4883114c8659c74ffed33ee3e/Sources/Updates.swift). Release builds run [Sparkle](https://github.com/sparkle-project/Sparkle) in a [bundled accessory app](../native/UpdateHelper.m). This keeps the monitor’s hardened runtime and system-only linkage intact with ad hoc code signing. A [pair of pipes](../native/updates.h) carries actions and state between the two processes. Sparkle schedules checks, validates the feed and archive, and stages the replacement. The monitor decides when a restart is safe.
+
+Sparkle watches the helper for termination. On restart, the helper requests a normal quit from its parent and stays alive until the last instance of the same MacRes bundle exits. This also handles an ordinary quit while another instance is working. [SURelaunchHostBundle](https://sparkle-project.org/documentation/customization/) tells Sparkle to reopen MacRes after a restart.
+
+The [release workflow](../.github/workflows/macos.yml) signs the portable ZIP and a [single-item feed](../scripts/appcast.py) for the newest stable release. The app pins the [public key and feed URL](../native/Updates.plist). See [Software updates](Guide.md#software-updates) for controls and privacy.
+
 ## Data collection
 
 - The [sampler thread](../src/telemetry/mod.rs) keeps the latest process table and compact history for the UI. It measures the time between readings and starts a fresh interval after a pause or sleep. A second worker loads [process icons](../src/icons.rs) for visible rows.
@@ -25,6 +33,8 @@ The [bundled packs](../themes/) supply palettes, header scenes and five expressi
 Read [How readings work](Measurements.md) for the meaning of the numbers, meter selection and limitations.
 
 ## How Byte finds events
+
+The [sampler](../src/telemetry/mod.rs) creates the process tracker and journal queue only when Advisor is enabled. Turning it off disconnects that queue and releases the tracker even while sampling is paused. A new session gets a fresh queue so a delayed reading cannot restore cleared advice. The chart history, recorder and Swarm reports operate independently.
 
 The [journal](../src/insights.rs) keeps up to one hour of observations, bounded at 7,204 entries including boundary samples. Its reports combine values using elapsed time. Resumption baselines and gaps over 7.5 seconds contribute no activity.
 
@@ -70,7 +80,7 @@ The optional tests profile SQLite writes and a simulated hour of 13 hosts, run t
 cargo test --release --locked -- --ignored --test-threads=1 --nocapture
 ```
 
-The [dashboard benchmark](../src/ui/tests.rs) uses synthetic readings for 620 processes and 32 logical cores with Byte open. Each configuration has 12 warm-up frames and 100 measured frames. The benchmark ran five times in release mode with chart transitions enabled on an M4 running macOS 15.8.3. The table shows the median of the five runs’ medians and the median of their 95th percentiles.
+The [dashboard benchmark](../src/ui/tests.rs) uses synthetic readings for 620 processes and 32 logical cores. The original timings below were measured with Byte open. The benchmark now uses the default dashboard with Advisor off. Each configuration has 12 warm-up frames and 100 measured frames. The benchmark ran five times in release mode with chart transitions enabled on an M4 running macOS 15.8.3. The table shows the median of the five runs’ medians and the median of their 95th percentiles.
 
 | Dashboard | Chart history | Median | 95th percentile |
 | --- | --- | --- | --- |
@@ -85,6 +95,8 @@ The [dashboard benchmark](../src/ui/tests.rs) uses synthetic readings for 620 pr
 
 These timings cover layout and tessellation. They exclude collection, native window handling, the graphics driver and presentation. They vary with the workload and cannot predict frame rate.
 
-In the [app tracker benchmark](../src/patterns.rs), 512 simulated processes ran for one hour of sample time at two samples per second. Updating the tracker took 15.4 µs per tick on average. Its bins reserved 4.5 MiB. Preparing reports for all three windows together took 0.93 ms on average.
+With Advisor enabled, the [app tracker benchmark](../src/patterns.rs) follows 512 simulated processes for an hour at two samples per second. Four processes are busy. The measured intervals and sparse activity counters together reserve 2.52 MiB on Apple silicon, down from 4.50 MiB. If every process is busy in every interval, the buffers still reserve 4.50 MiB. These figures exclude queue headers and allocator overhead.
+
+To compare CLI peak memory across builds, run `python3 scripts/measure-reports.py target/debug/macres` and optionally append another binary path. The [benchmark](../scripts/measure-reports.py) uses a temporary profile with four hosts and 10,080 minute buckets each. Read the `peak memory footprint` line in bytes for each format. Compare the same build profile and repeat runs to account for allocator variation. The CLI holds the final response until all queries succeed, so longer JSON output still needs more space.
 
 A separate headless check with live M4 counters, motion and Byte took 0.3787 CPU seconds in 20.02 seconds, or 0.189% of total ten-core capacity. It collected 20 samples and prepared 135 frames. The measurement covers the test process only. It excludes the external network helper, the native window and Metal presentation.

@@ -37,11 +37,25 @@ fn pulse_icon_matches_macos_dock_insets() {
 pub(super) fn fixture() -> (egui::Context, App) {
     fixture_with_still(true)
 }
-pub(super) fn fixture_with_still(still: bool) -> (egui::Context, App) {
-    launch_fixture(still, "")
+
+/// Opt into analysis with the panel hidden, like pressing B after opting in.
+pub(super) fn advisor_fixture() -> (egui::Context, App) {
+    let (ctx, mut app) = fixture();
+    app.monitor.set_advisor(true);
+    (ctx, app)
 }
 
-fn launch_fixture(still: bool, view: &str) -> (egui::Context, App) {
+// Keep the pixel font, Byte's copy and the full five-tile layout stable
+// for geometry and interaction tests. launch_fixture uses real defaults.
+pub(super) fn fixture_with_still(still: bool) -> (egui::Context, App) {
+    let (ctx, mut app) = launch_fixture(still, "");
+    app.theme = Skin::Night.design();
+    app.theme.install(&ctx);
+    app.swarm_tiles.show_processes();
+    (ctx, app)
+}
+
+pub(super) fn launch_fixture(still: bool, view: &str) -> (egui::Context, App) {
     let ctx = egui::Context::default();
     let opts = Launch {
         theme: None,
@@ -119,7 +133,9 @@ fn populate(app: &mut App, points: u64) {
         sample.gpu.as_mut().unwrap().usage_pct = Some(wave(0.2) * 81.);
         let at = start + Duration::from_millis(500 * i);
         app.history.push(at, sample);
-        app.byte.journal.push(at, sample, i > 0);
+        if app.monitor.advising() {
+            app.byte.journal.push(at, sample, i > 0);
+        }
     }
 }
 
@@ -319,7 +335,7 @@ pub(super) fn check_delayed_snapshot(ctx: &Context, app: &mut App, finish: impl 
 #[test]
 fn a_swarm_draft_pasted_and_submitted_in_one_frame_stays_private() {
     let (ctx, mut app) = launch_fixture(true, "swarm-overview");
-    app.byte.enabled = true;
+    app.set_advisor(&ctx, true);
     let size = vec2(1760., 930.);
     render(&ctx, &mut app, size, vec![]);
     assert!(app.can_mirror());
@@ -339,7 +355,7 @@ fn a_swarm_draft_pasted_and_submitted_in_one_frame_stays_private() {
 #[test]
 fn byte_handles_a_live_app_question_without_waiting_for_another_frame_of_telemetry() {
     let (ctx, mut app) = launch_fixture(true, "swarm-overview");
-    app.byte.enabled = true;
+    app.set_advisor(&ctx, true);
     let size = vec2(1760., 930.);
     render(&ctx, &mut app, size, vec![]);
     ctx.memory_mut(|m| m.request_focus(byte::input_id()));
@@ -358,8 +374,84 @@ fn byte_handles_a_live_app_question_without_waiting_for_another_frame_of_telemet
 }
 
 #[test]
+fn hidden_advisor_receives_samples_and_filters_private_processes() {
+    use crate::patterns::{Finding, Kind, Reports};
+    for private in [false, true] {
+        let (ctx, mut app) = advisor_fixture();
+        app.private = private;
+        let mut reports = Reports::default();
+        for report in &mut reports {
+            report.findings.push(Finding {
+                pid: 100,
+                started: 0,
+                name: "Compiler".into(),
+                observed: 60.,
+                kind: Kind::SustainedCpu { mean: 30. },
+            });
+        }
+        let now = Instant::now();
+        let mut advice = crate::telemetry::Advice {
+            patterns: Some(reports),
+            ..Default::default()
+        };
+        advice.journal.push(now, &app.sample, true);
+        app.monitor.send_test_advice(advice);
+        app.logic(&ctx, &mut eframe::Frame::_new_kittest());
+        assert!(!app.byte.panel_open);
+        assert_eq!(app.byte.journal.latest(), Some(now));
+        assert_eq!(app.byte.process_note(100, 0).is_some(), !private);
+        app.set_advisor(&ctx, false);
+        assert!(app.byte.process_note(100, 0).is_none());
+    }
+}
+
+#[test]
+fn advisor_opt_in_is_separate_from_visibility_and_chart_history() {
+    for skin in Skin::ALL {
+        let (ctx, mut app) = fixture();
+        app.theme = skin.design();
+        app.theme.install(&ctx);
+        let wide = vec2(1440., 840.);
+        let narrow = vec2(960., 630.);
+        let button = || ctx.read_response(ViewportId::ROOT.root_ui_id().with("toggle-byte"));
+        for size in [wide, narrow] {
+            render(&ctx, &mut app, size, vec![key(Key::B)]);
+            assert!(!app.monitor.advising() && !app.byte.panel_open);
+            assert!(button().is_none() && app.dialog.is_none());
+        }
+        app.dialog = Some(Dialog::Settings);
+        click_label(&ctx, &mut app, narrow, "Advisor");
+        assert!(app.monitor.advising());
+        render(&ctx, &mut app, narrow, vec![key(Key::Escape)]);
+        render(&ctx, &mut app, wide, vec![]);
+        assert!(app.byte_docked(&ctx) && button().is_some());
+        populate(&mut app, 30);
+        let stamp = app.byte.journal.latest().unwrap();
+        let elapsed = app.history.elapsed_seconds();
+        let recording = app.recorder.mode;
+        render(&ctx, &mut app, wide, vec![key(Key::B)]);
+        assert!(!app.byte_docked(&ctx) && app.monitor.advising());
+        assert_eq!(app.byte.journal.latest(), Some(stamp));
+        assert!(egui::text_edit::TextEditState::load(&ctx, byte::input_id()).is_some());
+        app.schedule.paused = true;
+        app.dialog = Some(Dialog::Settings);
+        click_label(&ctx, &mut app, wide, "Advisor");
+        assert!(!app.monitor.advising() && app.byte.journal.latest().is_none());
+        assert!(egui::text_edit::TextEditState::load(&ctx, byte::input_id()).is_none());
+        render(&ctx, &mut app, wide, vec![key(Key::Escape)]);
+        render(&ctx, &mut app, wide, vec![key(Key::B)]);
+        assert!(!app.byte.panel_open && button().is_none() && app.dialog.is_none());
+        assert!(app.schedule.paused && elapsed > 0);
+        assert_eq!(app.history.elapsed_seconds(), elapsed);
+        assert_eq!(app.recorder.mode, recording);
+        app.set_advisor(&ctx, true);
+        assert!(app.byte.journal.latest().is_none());
+    }
+}
+
+#[test]
 fn guide_docks_or_overlays_and_does_not_capture_search_shortcuts() {
-    let (ctx, mut app) = fixture();
+    let (ctx, mut app) = advisor_fixture();
     let size = vec2(1760., 930.);
     populate(&mut app, 25);
     let _ = render(&ctx, &mut app, size, vec![]);
@@ -372,7 +464,7 @@ fn guide_docks_or_overlays_and_does_not_capture_search_shortcuts() {
     assert_eq!(app.dialog, Some(Dialog::Guide));
     let _ = render(&ctx, &mut app, vec2(1050., 680.), vec![key(Key::B)]);
     assert_eq!(app.dialog, None);
-    app.byte.enabled = true;
+    app.byte.panel_open = true;
     app.table.search("Worker".into());
     let _ = render(&ctx, &mut app, size, vec![]);
     ctx.memory_mut(|m| m.request_focus(byte::input_id()));
@@ -430,7 +522,7 @@ fn container_shortcuts_are_scoped_and_leave_process_state_intact() {
 #[test]
 fn all_instrument_headers_settings_and_footer_accept_half_hour_and_hour_clicks() {
     let (ctx, mut app) = fixture();
-    app.byte.enabled = false;
+    app.byte.panel_open = false;
     let size = vec2(1180., 766.);
     populate(&mut app, 64);
     app.sample.gpu.as_mut().unwrap().name =
@@ -485,7 +577,7 @@ fn grouped_launch_selects_the_dashboard_and_leaves_byte_closed() {
     let (_, app) = launch_fixture(false, "groups");
     assert!(app.table.grouped && !app.table.expanded);
     assert!(app.table.pane == Pane::Processes);
-    assert!(!app.byte.enabled);
+    assert!(!app.byte.panel_open);
     assert!(!saves_view_preferences("groups"));
     assert!(saves_view_preferences(""));
 }
@@ -571,12 +663,13 @@ fn grouped_detail_opens_live_members_including_child_commands() {
 #[test]
 fn theme_switches_apply_while_paused_without_resetting_the_window_or_other_contexts() {
     let (other, _app) = fixture();
-    let (ctx, mut app) = fixture();
+    let (ctx, mut app) = advisor_fixture();
     app.schedule.paused = true;
     app.table.filter = "Worker-1".into();
     app.window = 900;
     populate(&mut app, 30);
     let last = app.byte.journal.latest();
+    assert!(last.is_some());
     for size in [vec2(960., 630.), vec2(1760., 930.)] {
         app.dialog = Some(Dialog::Settings);
         for theme in [
@@ -663,7 +756,7 @@ fn all_dialogs_and_empty_frames_generate_finite_geometry() {
 }
 
 fn check_geometry(theme: Skin) {
-    let (ctx, mut app) = fixture();
+    let (ctx, mut app) = advisor_fixture();
     app.theme = theme.design();
     theme.install(&ctx);
     for size in [vec2(960., 630.), vec2(1350., 790.), vec2(1760., 930.)] {
@@ -735,7 +828,7 @@ fn privacy_mask_preserves_gpu_and_power_totals() {
 #[test]
 #[ignore = "Run optimized with --ignored --nocapture to measure CPU-side UI work"]
 fn measure_dashboard_frames() {
-    let (ctx, mut app) = fixture();
+    let (ctx, mut app) = launch_fixture(true, "");
     populate(&mut app, 7204);
     for (w, h) in [(1760., 930.), (3840., 2160.)] {
         let physical = vec2(w, h);
@@ -756,6 +849,7 @@ fn measure_dashboard_frames() {
             (3600, true),
         ] {
             app.window = seconds;
+            app.motion_override = if animate { Motion::On } else { Motion::Off };
             app.motion = animate;
             let mut time = vec![];
             let mut shape_count = 0;
@@ -802,6 +896,65 @@ fn process_seconds() -> f64 {
 }
 
 #[test]
+fn rate_labels_hold_still_as_values_and_units_change() {
+    for skin in Skin::ALL {
+        for width in [1000., 1370., 1760.] {
+            let (ctx, mut app) = fixture();
+            app.theme = skin.design();
+            app.theme.install(&ctx);
+            let size = vec2(width, 930.);
+            let mut seen: Option<Vec<Rect>> = None;
+            for bytes in [
+                0,
+                11 << 10,
+                720 << 10,
+                1023 << 10,
+                6 << 20,
+                11_639_194,
+                111 << 20,
+            ] {
+                app.sample.host.disk.read_bps = bytes;
+                app.sample.host.disk.write_bps = bytes;
+                for _ in 0..2 {
+                    render(&ctx, &mut app, size, vec![]);
+                }
+                let out = render(&ctx, &mut app, size, vec![]);
+                // Table headings share these names. The tiles come above them.
+                let at: Vec<_> = labels(&out)
+                    .filter(|(text, r)| {
+                        ["Read", "Write", "R", "W"].contains(text) && r.top() < size.y * 0.5
+                    })
+                    .map(|(_, r)| r)
+                    .collect();
+                assert!(at.len() >= 2, "{skin:?} {width} {at:?}");
+                assert_eq!(
+                    seen.get_or_insert_with(|| at.clone()),
+                    &at,
+                    "{skin:?} {width}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn interface_digits_share_one_width() {
+    let (ctx, mut app) = fixture();
+    render(&ctx, &mut app, vec2(1370., 840.), vec![]);
+    let width = |text: &str| {
+        ctx.fonts_mut(|f| {
+            f.layout_no_wrap(text.into(), sans(28.), Color32::WHITE)
+                .size()
+                .x
+        })
+    };
+    for digit in '0'..='9' {
+        let text = digit.to_string().repeat(4);
+        assert!((width(&text) - width("0000")).abs() < 0.01, "{digit}");
+    }
+}
+
+#[test]
 #[ignore = "Run by itself in release mode to measure headless CPU use with live counters"]
 fn measure_live_monitor() {
     let ctx = egui::Context::default();
@@ -820,12 +973,16 @@ fn measure_live_monitor() {
     let mut frame = eframe::Frame::_new_kittest();
     let size = vec2(1760., 930.);
     let threads = std::thread::available_parallelism().unwrap().get();
-    // Use a repeatable schedule. Run the normal sensor pipeline and render a
-    // 215 ms transition at 29 ms intervals. The app follows the display.
-    // No native window, Metal context, vsync or presentation is involved.
-    for (motion, duration, warm_up) in [(true, 4, true), (true, 20, false), (false, 12, false)] {
-        app.motion_override = if motion { Motion::On } else { Motion::Off };
-        app.motion = motion;
+    // Run the same sensors and 29 ms paint schedule without a native
+    // window, Metal context, vsync or presentation.
+    for (motion, duration, warm_up) in [
+        (Motion::On, 4, true),
+        (Motion::On, 20, false),
+        (Motion::Glide, 20, false),
+        (Motion::Off, 20, false),
+    ] {
+        app.motion_override = motion;
+        app.motion = motion.enabled();
         let mut last = app.last_read;
         let mut frames = 0;
         let mut ticks = 0;
@@ -846,7 +1003,7 @@ fn measure_live_monitor() {
                 let meshes = ctx.tessellate(o.shapes, o.pixels_per_point);
                 assert!(!meshes.is_empty());
                 frames += 1;
-                drawing = app.transition < 1.;
+                drawing = app.transition < 1. || app.glide < 1.;
             }
             std::thread::sleep(Duration::from_millis(29));
         }
@@ -856,7 +1013,7 @@ fn measure_live_monitor() {
             continue;
         }
         assert!(ticks > 0 && !app.table.rows.is_empty());
-        if !motion {
+        if motion == Motion::Off {
             assert_eq!(frames, ticks, "still mode must draw once per sample");
         }
         assert!(app.byte_docked(&ctx) && app.byte.journal.report(900).covered > 0.);
@@ -865,7 +1022,7 @@ fn measure_live_monitor() {
         let rows = app.table.rows.len();
         let sensors = collection / ticks as f32;
         eprintln!(
-            "live motion={motion} {elapsed:.2}s · {ticks} ticks · {frames} frames · {rows} processes · {sensors:.2} ms collection elapsed · {used:.4} CPU seconds · {machine:.3}% of {threads} logical CPUs"
+            "live motion={motion:?} {elapsed:.2}s · {ticks} ticks · {frames} frames · {rows} processes · {sensors:.2} ms collection elapsed · {used:.4} CPU seconds · {machine:.3}% of {threads} logical CPUs"
         );
     }
 }
@@ -1095,7 +1252,7 @@ fn byte_reacts_independently_of_smooth_charts_in_both_layouts() {
         app.byte_reactions = true;
         app.schedule.millis = 5000;
         app.window = 3600;
-        app.byte.enabled = true;
+        app.set_advisor(&ctx, true);
         if size.x < 1300. {
             app.dialog = Some(Dialog::Guide);
         }
@@ -1128,6 +1285,7 @@ fn byte_reacts_independently_of_smooth_charts_in_both_layouts() {
 #[test]
 fn byte_reactions_can_be_switched_off_without_changing_charts() {
     let (ctx, mut app) = fixture_with_still(false);
+    app.monitor.set_advisor(true);
     let size = vec2(960., 630.);
     app.motion = true;
     app.byte_reactions = true;
@@ -1188,7 +1346,7 @@ fn byte_keeps_the_selected_app_when_greeted_and_can_return_to_highlights() {
     let size = vec2(1300., 630.);
     app.motion = true;
     app.byte_reactions = true;
-    app.byte.enabled = true;
+    app.set_advisor(&ctx, true);
     populate(&mut app, 122);
     let mut reports = Reports::default();
     for report in &mut reports {
@@ -1585,7 +1743,7 @@ fn isolated_peak_speaks_in_dock_and_in_compact_card_without_changing_conversatio
     use crate::history::Metric;
     use chart::marker::{self, Scope};
     for width in [960., 1760.] {
-        let (ctx, mut app) = fixture();
+        let (ctx, mut app) = advisor_fixture();
         let size = vec2(width, if width > 1000. { 930. } else { 630. });
         let start = Instant::now();
         for i in 0..=60 {
@@ -1662,6 +1820,34 @@ fn isolated_peak_speaks_in_dock_and_in_compact_card_without_changing_conversatio
             assert!(marker::current(&ctx).is_none());
             assert!(!labels(&gone).any(|(s, _)| s.contains("Quiet periods")));
         }
+        // The marker still selects its exact sample without an Advisor.
+        app.set_advisor(&ctx, false);
+        render(&ctx, &mut app, size, vec![]);
+        let plain = render(&ctx, &mut app, size, vec![]);
+        for (label, age) in [
+            ("82.7%", 19.),
+            ("92.3%", 35.),
+            ("33.0 MiB/s", 30.),
+            ("450.0 MiB/s", 26.),
+        ] {
+            let point = labels(&plain)
+                .find(|(s, _)| *s == label)
+                .unwrap()
+                .1
+                .center();
+            let shown = render(&ctx, &mut app, size, vec![Event::PointerMoved(point)]);
+            assert!(
+                labels(&shown).any(|(s, _)| s == chart::hover_age(age)),
+                "no readout for {label} at {width}"
+            );
+            // Check the value in the readout as well as the existing badge.
+            assert!(
+                labels(&shown).filter(|(s, _)| *s == label).count()
+                    > labels(&plain).filter(|(s, _)| *s == label).count()
+            );
+            assert!(marker::current(&ctx).is_none());
+            assert!(!labels(&shown).any(|(s, _)| s.contains("Quiet periods")));
+        }
     }
 }
 
@@ -1692,7 +1878,7 @@ fn byte_input_and_quick_questions_stay_put_while_the_answer_changes() {
     let (ctx, mut app) = fixture();
     let size = vec2(1440., 900.);
     app.private = true;
-    app.byte.enabled = true;
+    app.set_advisor(&ctx, true);
     let positions = |app: &mut App| {
         let out = render(&ctx, app, size, vec![]);
         let input = ctx.read_response(byte::input_id()).unwrap().rect;
@@ -1798,7 +1984,7 @@ fn byte_opens_the_process_it_names() {
     use crate::patterns::{Finding, Kind, Reports};
     for size in [vec2(960., 630.), vec2(1300., 630.), vec2(1760., 930.)] {
         let (ctx, mut app) = fixture();
-        app.byte.enabled = true;
+        app.set_advisor(&ctx, true);
         if size.x < 1300. {
             app.dialog = Some(Dialog::Guide);
         }
@@ -1857,7 +2043,6 @@ fn a_named_highlight_opens_one_match_or_filters_to_every_instance() {
 #[test]
 fn glide_moves_charts_for_the_whole_interval_but_settles_readouts() {
     let (ctx, mut app) = fixture_with_still(false);
-    let size = vec2(1370., 840.);
     let now = Instant::now();
     app.history = History::default();
     for age in [2000, 1000, 0] {
@@ -1865,11 +2050,12 @@ fn glide_moves_charts_for_the_whole_interval_but_settles_readouts() {
         app.history.push(at, &app.sample);
     }
     let progress = |app: &mut App, ms| {
-        let read = Instant::now() - Duration::from_millis(ms);
-        app.last_read = Some(read);
-        app.glide_clock = glide::Clock::new(read, app.history.last_interval());
-        render(&ctx, app, size, vec![]);
-        (app.glide, app.transition)
+        app.last_read = Some(now);
+        app.transition(
+            &ctx,
+            now + Duration::from_millis(ms),
+            app.chart_motion(&ctx),
+        )
     };
     app.motion = true;
     app.motion_override = Motion::On;
@@ -1877,15 +2063,23 @@ fn glide_moves_charts_for_the_whole_interval_but_settles_readouts() {
 
     app.motion_override = Motion::Glide;
     let (early, readout) = progress(&mut app, 100);
-    assert!((0.1..0.3).contains(&early) && readout < 1.);
+    assert_eq!(early, 0.1);
+    assert!(readout < 1.);
     let (middle, readout) = progress(&mut app, 500);
-    assert!((0.5..0.7).contains(&middle), "{middle}");
+    assert_eq!(middle, 0.5);
     assert_eq!(readout, 1.);
     // A late reading must not push the curve beyond its resting place.
     assert_eq!(progress(&mut app, 1500), (1., 1.));
     app.schedule.paused = true;
     assert_eq!(progress(&mut app, 500), (1., 1.));
     app.schedule.paused = false;
+
+    app.dialog = Some(Dialog::Settings);
+    assert_eq!(progress(&mut app, 500), (1., 1.));
+    app.dialog = None;
+    app.table.expanded = true;
+    assert_eq!(progress(&mut app, 500), (1., 1.));
+    app.table.expanded = false;
 
     // There is no interval to scroll across after a gap in sampling.
     app.history.push(now + Duration::from_secs(60), &app.sample);
@@ -1897,8 +2091,12 @@ fn settings_offer_glide_without_changing_guide_reactions() {
     let (ctx, mut app) = fixture_with_still(false);
     let size = vec2(1370., 840.);
     let reactions = app.reactions_override;
+    assert_eq!(app.motion_override, Motion::Glide);
     app.dialog = Some(Dialog::Settings);
+    click_label(&ctx, &mut app, size, "Off");
+    assert_eq!(app.motion_override, Motion::Off);
     click_label(&ctx, &mut app, size, "Glide");
-    assert!(app.motion && app.motion_override == Motion::Glide);
+    assert_eq!(app.motion_override, Motion::Glide);
+    assert_eq!(app.motion, preferences::system_motion());
     assert_eq!(app.reactions_override, reactions);
 }

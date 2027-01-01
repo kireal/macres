@@ -28,6 +28,7 @@ pub(crate) use theme::{Key as ThemeKey, Skin};
 #[cfg(test)]
 mod tests;
 mod tree;
+mod updates;
 mod web;
 
 use crate::{
@@ -101,6 +102,7 @@ pub struct App {
     monitor: Monitor,
     recorder: crate::archive::Recorder,
     viewer: web::Viewer,
+    updates: updates::Updates,
     control: Option<crate::control::Control>,
     confirm_clear: bool,
     monitoring_save: preferences::MonitoringSave,
@@ -118,7 +120,6 @@ pub struct App {
     reactions_override: Option<bool>,
     byte_reactions: bool,
     glide: f32,
-    glide_clock: glide::Clock,
     transition: f32,
     prior_cores: Vec<f32>,
     private: bool,
@@ -169,7 +170,12 @@ impl App {
         if options.snapshot.is_none() {
             menu::install(ctx);
         }
-        Self::initialize(ctx, options, Monitor::start)
+        let mut app = Self::initialize(ctx, options, Monitor::start)?;
+        // Only the interactive instance owning this profile runs an updater.
+        if app.control.is_some() {
+            app.updates.start();
+        }
+        Ok(app)
     }
 
     fn initialize(
@@ -190,7 +196,7 @@ impl App {
             Ok(design) => (design, None),
             Err(_) => (
                 Skin::default().design(),
-                Some("Saved theme unavailable. Using Night Pixel."),
+                Some("Saved theme unavailable. Using macOS."),
             ),
         };
         prefs.theme = theme.key;
@@ -250,16 +256,15 @@ impl App {
             // Treat it as a launch override, leaving the saved layout alone.
             prefs.swarm_tiles.show_processes();
         }
-        let mut byte = byte::Byte::new(
-            ctx,
-            matches!(options.view.as_str(), "byte" | "patterns" | "swarm-byte")
-                || (!matches!(options.view.as_str(), "dashboard" | "groups") && prefs.byte),
-            prefs.lookback,
-        );
+        let (advising, panel_open) = prefs.advisor_at_launch(&options.view);
+        let mut byte = byte::Byte::new(ctx, panel_open, prefs.lookback);
         if options.view == "patterns" {
             byte.open_patterns();
         }
         let recorder = crate::archive::Recorder::new(options.snapshot.is_none(), prefs.recording);
+        let mut monitor = start(ctx.clone(), schedule, recorder.sink.clone())?;
+        monitor.set_advisor(advising);
+        menu::advisor(advising);
         let control = options
             .snapshot
             .is_none()
@@ -269,8 +274,9 @@ impl App {
             theme,
             theme_error,
             theme_picker: None,
-            monitor: start(ctx.clone(), schedule, recorder.sink.clone())?,
+            monitor,
             viewer: web::Viewer::new(&prefs, control.is_some()),
+            updates: Default::default(),
             control,
             confirm_clear: false,
             monitoring_save: Default::default(),
@@ -304,7 +310,6 @@ impl App {
                     .byte_reactions
                     .unwrap_or_else(preferences::system_motion),
             glide: 1.0,
-            glide_clock: glide::Clock::default(),
             transition: 1.0,
             prior_cores: Vec::new(),
             private: options.private && options.snapshot.is_some(),
@@ -380,9 +385,9 @@ impl App {
         }
     }
 
-    fn save_display(&mut self) {
+    fn save_display(&mut self) -> bool {
         let Some(old) = &self.preferences else {
-            return;
+            return false;
         };
         let prefs = Preferences {
             sidebar: self.sidebar,
@@ -394,7 +399,8 @@ impl App {
             sensors: self.schedule.gpu_sensors,
             motion: self.motion_override,
             byte_reactions: self.reactions_override,
-            byte: self.byte.enabled,
+            advisor: self.monitor.advising(),
+            byte: self.byte.panel_open,
             lookback: self.byte.window,
             grouped: self.table.grouped,
             topmost: self.topmost,
@@ -402,9 +408,11 @@ impl App {
             ..old.clone()
         };
         // Compare the next save with what is on disk, not with the launch.
-        if prefs.save_display(old) {
-            self.preferences = Some(prefs);
+        if !prefs.save_display(old) {
+            return false;
         }
+        self.preferences = Some(prefs);
+        true
     }
     fn toggle_pause(&mut self) {
         self.schedule.paused = !self.schedule.paused;
@@ -421,8 +429,26 @@ impl App {
             WindowLevel::Normal
         }));
     }
+    fn set_advisor(&mut self, ctx: &egui::Context, on: bool) {
+        if self.monitor.advising() == on {
+            return;
+        }
+        self.monitor.set_advisor(on);
+        menu::advisor(on);
+        // Reset questions, reports, process names and any pending lookups.
+        // The chart history and the separate SQLite recorder stay intact.
+        self.byte = byte::Byte::new(ctx, on, self.byte.window);
+        if !on {
+            ctx.memory_mut(|m| m.surrender_focus(byte::input_id()));
+            ctx.data_mut(|d| d.remove::<egui::text_edit::TextEditState>(byte::input_id()));
+        }
+    }
+
     fn byte_docked(&self, ctx: &egui::Context) -> bool {
-        self.byte.enabled && ctx.content_rect().width() >= 1300.0 && !self.table.expanded
+        self.monitor.advising()
+            && self.byte.panel_open
+            && ctx.content_rect().width() >= 1300.0
+            && !self.table.expanded
     }
     fn draw_byte(&mut self, ui: &mut Ui, area: Rect) -> bool {
         self.byte.archive_enabled = self.capture.is_none()
@@ -497,10 +523,13 @@ impl App {
         self.table.rank(column);
     }
     fn toggle_byte(&mut self, ctx: &egui::Context) {
+        if !self.monitor.advising() {
+            return;
+        }
         if ctx.content_rect().width() < 1300.0 || self.table.expanded {
             self.dialog = Some(Dialog::Guide);
         } else {
-            self.byte.enabled = !self.byte.enabled;
+            self.byte.panel_open = !self.byte.panel_open;
         }
     }
     fn focus_filter(&mut self) {
@@ -862,6 +891,16 @@ impl App {
         })
     }
 
+    fn controls_left(&self, r: Rect, sidebar: bool) -> f32 {
+        let width = match (sidebar, self.monitor.advising()) {
+            (true, true) => 274.,
+            (true, false) => 169.,
+            (false, true) => 316.,
+            (false, false) => 212.,
+        };
+        r.right() - width
+    }
+
     fn header(&mut self, ui: &Ui, r: Rect, restore_sidebar: bool) {
         let pal = palette(ui.ctx());
         let p = ui.painter();
@@ -875,7 +914,7 @@ impl App {
             fill(p, r, pal.header);
         }
 
-        let start = r.right() - 316.;
+        let start = self.controls_left(r, false);
         // Keep the native traffic lights accessible even at the smallest zoom.
         let mut brand_x = r.left() + (78. / ctx.zoom_factor()).max(74.);
         if restore_sidebar {
@@ -886,7 +925,7 @@ impl App {
             p,
             rect(brand_x + 4., y - size / 2., size, size),
             self.logo.id(),
-            &self.byte,
+            self.monitor.advising().then_some(&self.byte),
             &pal,
         );
         let x = name.right() + 19.0;
@@ -1008,7 +1047,11 @@ impl App {
         let pal = palette(ctx);
         let p = ui.painter();
         let y = r.center().y;
-        let origin = r.right() - if sidebar { 113. } else { 51. };
+        let origin = if sidebar {
+            self.controls_left(r, true) + 161.
+        } else {
+            r.right() - 51.
+        };
         if !sidebar
             && button(
                 ui,
@@ -1088,6 +1131,41 @@ impl App {
                 }
             }
         });
+        let first = if self.monitor.advising() {
+            self.guide_button(ui, sidebar, origin, speed)
+        } else {
+            speed
+        };
+        if sidebar {
+            return;
+        }
+        let start = self.controls_left(r, false);
+        if self.viewer.enabled() {
+            let color = if self.viewer.watching() {
+                pal.accent
+            } else {
+                pal.network
+            };
+            fill(p, rect(origin + 2., y + 12., 30., 3.), color);
+        }
+        if self.recorder.problem().is_some() {
+            fill(p, rect(origin + 28., y - 16., 6., 6.), pal.warning);
+        }
+        let gap = Rect::from_min_max(pos2(start, r.top()), pos2(first.left() - 1.0, r.bottom()));
+        if gap.is_positive()
+            && ui
+                .interact(gap, ui.scope_id().with("title-gap"), Sense::drag())
+                .drag_started()
+        {
+            ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+        }
+    }
+
+    fn guide_button(&mut self, ui: &Ui, sidebar: bool, origin: f32, speed: Rect) -> Rect {
+        let ctx = ui.ctx();
+        let pal = palette(ctx);
+        let p = ui.painter();
+        let y = speed.center().y;
         let name = pal.guide.name();
         let width = p.layout_no_wrap(name.into(), sans(14.), pal.text).size().x;
         // Give longer names the full button instead of cutting them off
@@ -1143,29 +1221,7 @@ impl App {
         {
             self.toggle_byte(ctx);
         }
-        if sidebar {
-            return;
-        }
-        let start = r.right() - 316.;
-        if self.viewer.enabled() {
-            let color = if self.viewer.watching() {
-                pal.accent
-            } else {
-                pal.network
-            };
-            fill(p, rect(origin + 2., y + 12., 30., 3.), color);
-        }
-        if self.recorder.problem().is_some() {
-            fill(p, rect(origin + 28., y - 16., 6., 6.), pal.warning);
-        }
-        let gap = Rect::from_min_max(pos2(start, r.top()), pos2(guide.left() - 1.0, r.bottom()));
-        if gap.is_positive()
-            && ui
-                .interact(gap, ui.scope_id().with("title-gap"), Sense::drag())
-                .drag_started()
-        {
-            ctx.send_viewport_cmd(ViewportCommand::StartDrag);
-        }
+        guide
     }
 
     fn history_picker(&mut self, ui: &Ui, r: Rect, id: &str) {
@@ -1297,48 +1353,44 @@ impl App {
         self.history_picker(ui, rect(x, y - 14., RANGE_WIDTH, 28.), "duration");
     }
 
-    /// How charts and readouts may move between readings.
-    fn chart_motion(&self, ctx: &egui::Context) -> glide::Mode {
+    // Only visible charts may request frames. Sampling and the viewer never
+    // have to wait for an animation to finish.
+    fn chart_motion(&self, ctx: &egui::Context) -> Motion {
         if !self.motion
             || self.schedule.paused
             || self.waiting_since.is_some()
             || ctx.input(|i| i.viewport().visible() == Some(false))
             || self.capture.is_some()
+            || self.dialog == Some(Dialog::Fleets)
+            || self.dialog == Some(Dialog::Report) && !self.report.tasks_live()
+            || self.dialog == Some(Dialog::Tree) && self.tree.as_ref().is_some_and(|t| t.frozen)
         {
-            glide::Mode::Still
-        } else if self.motion_override == Motion::Glide {
-            glide::Mode::Glide
+            Motion::Off
         } else {
-            glide::Mode::Eased
+            self.motion_override
         }
     }
 
-    /// Positions of the charts and the readouts between the last two readings.
-    fn transition(&self, ctx: &egui::Context) -> (f32, f32) {
-        // A covered dashboard stays at rest. Dialogs move their own charts.
-        let shown = matches!(self.dialog, Some(Dialog::Instrument(_)))
-            || !self.table.expanded && self.dialog.is_none();
-        if !shown || glide::Mode::get(ctx) == glide::Mode::Still {
+    fn local_source(&self) -> glide::Source<'_> {
+        glide::Source {
+            history: &self.history,
+            changed: self.last_read,
+        }
+    }
+
+    fn transition(&self, ctx: &egui::Context, now: Instant, motion: Motion) -> (f32, f32) {
+        if self.table.expanded || self.dialog.is_some() || motion == Motion::Off {
             return (1., 1.);
         }
-        let combined = self.swarm.combined() && self.dialog.is_none();
-        let stamp = if combined {
-            self.swarm.transition_at()
+        let (tiles, source) = if self.swarm_dashboard() {
+            (&self.swarm_tiles, self.swarm.combined_source())
         } else {
-            self.last_read
+            (&self.tiles, self.local_source())
         };
-        let Some(last) = stamp else {
+        if !tiles.has_charts() {
             return (1., 1.);
-        };
-        let clock = if combined {
-            self.swarm.combined_clock()
-        } else {
-            &self.glide_clock
-        };
-        (
-            glide::position(ctx, clock, stamp, self.window),
-            glide::ease(ctx, last),
-        )
+        }
+        source.progress(ctx, self.window, now, motion)
     }
 
     fn screenshot(&mut self, ctx: &egui::Context) {
@@ -1391,8 +1443,7 @@ impl App {
                     png::Encoder::new(file, image.width() as u32, image.height() as u32);
                 encoder.set_color(png::ColorType::Rgba);
                 encoder.set_depth(png::BitDepth::Eight);
-                let bytes: Vec<_> = image.pixels().iter().flat_map(|c| c.to_array()).collect();
-                encoder.write_header()?.write_image_data(&bytes)?;
+                encoder.write_header()?.write_image_data(image.as_raw())?;
                 Ok(())
             };
             if let Err(err) = save() {
@@ -1422,6 +1473,12 @@ impl eframe::App for App {
         self.save_display();
     }
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // A viewer may still need readings while the desktop is covered.
+        // An on-demand screenshot will draw fresh geometry if requested.
+        let shown = ctx.input(|i| i.viewport().visible() != Some(false));
+        if !shown {
+            chart::release_meshes(ctx);
+        }
         // Quit still ends the app through on_exit. A snapshot window has no
         // work to continue, so let it close.
         if self.capture.is_none() && ctx.input(|i| i.viewport().close_requested()) {
@@ -1444,26 +1501,11 @@ impl eframe::App for App {
             // Remote detail dialogs are indexed by their saved slot.
             self.dialog = None;
         }
-        // Finish drawing one interval before starting the next. Readings arrive
-        // a few milliseconds early or late, which would otherwise show as a jump.
-        let now = Instant::now();
-        let motion = self.chart_motion(ctx);
-        motion.set(ctx);
-        if motion != glide::Mode::Glide {
-            self.glide_clock = glide::Clock::default();
-        }
-        let inbox = if self.glide_clock.playing(now) {
-            // The view may show no moving chart that would ask for a frame.
-            ctx.request_repaint_after(self.glide_clock.remaining(now));
-            Default::default()
-        } else {
-            self.monitor.take()
-        };
+        self.maintain_updates(ctx);
+        let inbox = self.monitor.take();
         let active = self.table.pane == Pane::Containers
             && !self.schedule.paused
-            && (self.capture.is_some()
-                || self.viewer.watching()
-                || ctx.input(|i| i.viewport().visible() != Some(false)));
+            && (self.capture.is_some() || self.viewer.watching() || shown);
         if self.table.pane != Pane::Containers || (!active && !self.schedule.paused) {
             // A pause preserves only a snapshot of the open view. Never
             // present readings from an earlier visit as the current list.
@@ -1474,7 +1516,9 @@ impl eframe::App for App {
             self.container_feed
                 .poll(ctx, active && self.last_read.is_some(), self.private)
         {
-            self.byte.set_containers(Some(&engines));
+            if self.monitor.advising() {
+                self.byte.set_containers(Some(&engines));
+            }
             self.containers.set(engines);
         }
         if self.schedule.paused {
@@ -1484,19 +1528,21 @@ impl eframe::App for App {
         }
         self.swarm.record_intervals(inbox.swarm);
         self.history.append(inbox.history);
-        self.byte.journal.append(inbox.journal, self.private);
-        // Private snapshots never receive process identities from the tracker.
-        if !self.private
-            && let Some(reports) = inbox.patterns
-        {
-            self.byte.set_patterns(reports);
+        if let Some(advice) = self.monitor.take_advice() {
+            self.byte.journal.append(advice.journal, self.private);
+            // Private snapshots never receive process identities from the tracker.
+            if !self.private
+                && let Some(reports) = advice.patterns
+            {
+                self.byte.set_patterns(reports);
+            }
         }
         if let Some(mut update) = inbox.latest
             && (update.ready || self.last_read.is_none())
         {
-            if self.motion_override == Motion::System || self.reactions_override.is_none() {
+            if self.motion_override.follows_system() || self.reactions_override.is_none() {
                 let system = preferences::system_motion();
-                if self.motion_override == Motion::System {
+                if self.motion_override.follows_system() {
                     self.motion = system;
                 }
                 self.byte_reactions = self.reactions_override.unwrap_or(system);
@@ -1511,15 +1557,12 @@ impl eframe::App for App {
                 .update(&mut update.data, ctx.input(|i| i.pointer.primary_down()));
             if update.ready {
                 self.last_read = Some(update.at);
-                self.glide_clock
-                    .advance(now, update.at, self.history.last_interval());
                 self.waiting_since = None;
                 self.prior_cores = std::mem::take(&mut self.sample.host.cores);
             }
             self.sampled_at = update.time;
             self.sample = update.data;
         }
-        self.glide_clock.starve(now);
         self.sync_swarm(ctx);
         // Service a pending viewer after draining the sampler. Covered
         // windows may have no paint pass before the next sampling tick.
@@ -1528,13 +1571,15 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let pal = palette(ui.ctx());
         let ctx = ui.ctx().clone();
-        self.byte.set_guide(pal.guide.clone());
+        if self.monitor.advising() {
+            self.byte.set_guide(pal.guide.clone());
+        }
         if self.dialog != Some(Dialog::Settings) {
             self.theme_picker = None;
         }
         self.byte.swarm_input_changed = false;
         let shareable = self.can_mirror();
-        chart::marker::reset(&ctx);
+        chart::marker::reset(&ctx, self.monitor.advising());
         let r = ui.max_rect();
         let zoom = ctx.zoom_factor();
         let target = display_scale(r.size() * zoom);
@@ -1546,8 +1591,16 @@ impl eframe::App for App {
         }
         self.menu(&ctx);
         self.keyboard(&ctx);
-        self.chart_motion(&ctx).set(&ctx);
-        (self.glide, self.transition) = self.transition(&ctx);
+        let motion = self.chart_motion(&ctx);
+        (self.glide, self.transition) = self.transition(&ctx, Instant::now(), motion);
+        // A modal sheet can show its own moving charts. Don't schedule
+        // repaints for a list or task history behind it.
+        let background = if self.dialog.is_none() {
+            motion
+        } else {
+            Motion::Off
+        };
+        background.set_for_frame(&ctx);
         fill(ui.painter(), r, pal.base);
         // Export only the requested sheet. Keep the live process table out of the PNG.
         if self.capture.is_some()
@@ -1625,12 +1678,7 @@ impl eframe::App for App {
                 let local = (status, color);
                 let source = glide::Source {
                     history: &self.history,
-                    glide: glide::position(
-                        &ctx,
-                        &self.glide_clock,
-                        self.last_read,
-                        swarm::SPARKLINE,
-                    ),
+                    changed: self.last_read,
                 };
                 match self
                     .swarm
@@ -1656,7 +1704,7 @@ impl eframe::App for App {
         if let Some(side) = dock
             && self.draw_byte(ui, side)
         {
-            self.byte.enabled = false;
+            self.byte.panel_open = false;
         }
         self.footer(
             ui,
@@ -1668,6 +1716,9 @@ impl eframe::App for App {
             ),
         );
         let shareable = shareable && self.can_mirror();
+        if self.dialog.is_some() {
+            motion.set_for_frame(&ctx);
+        }
         self.dialogs(&ctx);
         if self.dialog != Some(Dialog::Report) {
             self.report.dismiss();
