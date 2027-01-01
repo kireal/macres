@@ -1361,9 +1361,7 @@ impl App {
             || self.waiting_since.is_some()
             || ctx.input(|i| i.viewport().visible() == Some(false))
             || self.capture.is_some()
-            || self.dialog == Some(Dialog::Fleets)
             || self.dialog == Some(Dialog::Report) && !self.report.tasks_live()
-            || self.dialog == Some(Dialog::Tree) && self.tree.as_ref().is_some_and(|t| t.frozen)
         {
             Motion::Off
         } else {
