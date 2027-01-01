@@ -229,6 +229,7 @@ mod tests {
                         let p = ui.painter().clone();
                         show(ui, &p, area, Rect::NOTHING, None, &trace, plot);
                     });
+                    out.textures_delta.clear();
                 }
                 // Where egui draws each part, in whole device pixels.
                 let drawn: Vec<IVec> = out
