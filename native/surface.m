@@ -86,7 +86,7 @@ void *mr_surface_create(void *ns_view_ptr) {
 bool mr_surface_next_ready(void *handle, uint32_t width, uint32_t height) {
     if (!handle) return true;
     MRSurface *s = (__bridge MRSurface *)handle;
-    if (s->width != width || s->height != height || s->buffers[0] == NULL || s->buffers[1] == NULL) {
+    if (s->width != width || s->height != height) {
         return true;
     }
     IOSurfaceRef next = s->buffers[s->current];
@@ -103,21 +103,17 @@ bool mr_surface_begin_frame(
     if (!handle || width == 0 || height == 0 || !out_ptr || !out_stride) return false;
     @autoreleasepool {
         MRSurface *s = (__bridge MRSurface *)handle;
-        if (s->width != width || s->height != height || s->buffers[0] == NULL || s->buffers[1] == NULL) {
+        if (s->width != width || s->height != height) {
             // Keep existing layer.contents intact until mr_surface_end_frame swaps
             // in the newly painted surface so live resizes never flash blank.
             drop_buffers(s);
-            s->buffers[0] = create_surface(width, height);
-            s->buffers[1] = create_surface(width, height);
-            if (!s->buffers[0] || !s->buffers[1]) {
-                drop_buffers(s);
-                return false;
-            }
             s->width = width;
             s->height = height;
-            s->current = 0;
         }
+        // A size seen only once during a live resize needs just one buffer.
+        if (!s->buffers[s->current]) s->buffers[s->current] = create_surface(width, height);
         IOSurfaceRef surf = s->buffers[s->current];
+        if (!surf) return false;
         if (IOSurfaceLock(surf, 0, NULL) != kIOReturnSuccess) {
             return false;
         }
@@ -163,6 +159,7 @@ void mr_surface_release(void *handle) {
     if (!handle) return;
     @autoreleasepool {
         MRSurface *s = (__bridge MRSurface *)handle;
+        if (!s->buffers[0] && !s->buffers[1] && !s->layer.contents) return;
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
         s->layer.contents = nil;

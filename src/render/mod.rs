@@ -59,7 +59,7 @@ enum UserEvent {
 struct Running {
     app: crate::ui::App,
     egui_ctx: egui::Context,
-    window: Arc<Window>,
+    window: Window,
     egui_winit: egui_winit::State,
     surface: surface::Surface,
     raster: raster::Rasterizer,
@@ -67,7 +67,8 @@ struct Running {
     actions_requested: Vec<ActionRequested>,
     pending_raw_input: egui::RawInput,
     beginning: Instant,
-    is_first_frame: bool,
+    show_after_paint: bool,
+    next_frame_at: Option<Instant>,
     should_close: bool,
 }
 
@@ -80,136 +81,107 @@ impl Drop for Running {
 
 impl Running {
     fn is_hidden(&self) -> bool {
-        self.viewport_info.occluded == Some(true)
-            || self.window.is_visible() == Some(false)
-            || self.window.is_minimized() == Some(true)
+        !self.show_after_paint
+            && (self.viewport_info.occluded == Some(true)
+                || self.window.is_visible() == Some(false)
+                || self.window.is_minimized() == Some(true))
     }
 
-    fn prepare_raw_input(&mut self, new_input: egui::RawInput) -> egui::RawInput {
-        let mut raw_input = std::mem::take(&mut self.pending_raw_input);
-        raw_input.append(new_input);
-        raw_input.time = Some(self.beginning.elapsed().as_secs_f64());
-        raw_input.max_texture_side = Some(MAX_TEXTURE_SIDE);
-        self.app.raw_input_hook(&self.egui_ctx, &mut raw_input);
-        raw_input
+    fn wants_paint(&self) -> bool {
+        self.actions_requested
+            .iter()
+            .any(ActionRequested::wants_paint)
     }
 
     fn run_pass(&mut self, event_loop: &ActiveEventLoop, logic_only: bool) -> Option<Duration> {
+        let start = Instant::now();
         egui_winit::update_viewport_info(
             &mut self.viewport_info,
             &self.egui_ctx,
             &self.window,
             false,
         );
-
-        let wants_paint_while_hidden = self
-            .actions_requested
-            .iter()
-            .any(ActionRequested::wants_paint);
-        let window_visible = self.is_first_frame || self.viewport_info.visible().unwrap_or(true);
-        let should_paint = !logic_only && (window_visible || wants_paint_while_hidden);
-
-        let mut raw_input = self.egui_winit.take_egui_input(&self.window);
-        raw_input
-            .viewports
-            .insert(ViewportId::ROOT, self.viewport_info.clone());
-
-        if !should_paint {
-            // Release IOSurfaces whenever the window is hidden or occluded.
-            if self.is_hidden() {
-                self.surface.release();
-            }
-            let raw_input = self.prepare_raw_input(raw_input);
-            let close_requested = raw_input.viewport().close_requested();
-            let logic_output = self.egui_ctx.run_logic(&raw_input, |ctx| {
-                self.app.logic(ctx);
-            });
-            self.pending_raw_input = raw_input;
-            self.viewport_info.events.clear();
-
-            self.egui_winit.handle_platform_output_with_event_loop(
-                &self.window,
-                event_loop,
-                logic_output.platform_output,
-            );
-
-            let mut canceled = false;
-            if let Some(commands) = logic_output.viewport_commands.get(&ViewportId::ROOT) {
-                canceled = commands.contains(&egui::ViewportCommand::CancelClose);
-            }
-            if close_requested && !canceled {
-                self.should_close = true;
-            }
-            for (id, commands) in logic_output.viewport_commands {
-                if id == ViewportId::ROOT {
-                    egui_winit::process_viewport_commands(
-                        &self.egui_ctx,
-                        &mut self.viewport_info,
-                        commands,
-                        &self.window,
-                        &mut self.actions_requested,
-                    );
-                }
-            }
-            if !self.viewport_info.events.is_empty()
-                || self
-                    .actions_requested
-                    .iter()
-                    .any(ActionRequested::wants_paint)
-            {
-                return Some(Duration::ZERO);
-            }
-            return None;
+        let visible = !self.is_hidden();
+        let mut info = self.viewport_info.clone();
+        if !visible {
+            info.occluded = Some(true);
         }
+        let mut input = std::mem::take(&mut self.pending_raw_input);
+        input.append(self.egui_winit.take_egui_input(&self.window));
+        input.viewports.insert(ViewportId::ROOT, info);
+        input.time = Some(self.beginning.elapsed().as_secs_f64());
+        input.max_texture_side = Some(MAX_TEXTURE_SIDE);
+        self.app.raw_input_hook(&self.egui_ctx, &mut input);
+        let close_requested = input.viewport().close_requested();
+        self.viewport_info.events.clear();
 
-        let raw_input = self.prepare_raw_input(raw_input);
-        let close_requested = raw_input.viewport().close_requested();
+        let mut next_delay = None;
+        let (platform, commands, frame) = if !logic_only && (visible || self.wants_paint()) {
+            // Budget the render time inside the interval between frame starts.
+            self.next_frame_at = visible.then_some(start + MIN_FRAME_INTERVAL);
+            let mut out = self.egui_ctx.run_ui(input, |ui| {
+                self.app.logic(ui.ctx());
+                self.app.ui(ui);
+            });
+            let commands = out.viewport_output.remove(&ViewportId::ROOT).map(|root| {
+                if root.repaint_delay < Duration::from_secs(3600 * 24) {
+                    next_delay = Some(root.repaint_delay);
+                }
+                root.commands
+            });
+            (
+                std::mem::take(&mut out.platform_output),
+                commands,
+                Some(out),
+            )
+        } else {
+            let mut out = self.egui_ctx.run_logic(&input, |ctx| self.app.logic(ctx));
+            self.pending_raw_input = input;
+            (
+                out.platform_output,
+                out.viewport_commands.remove(&ViewportId::ROOT),
+                None,
+            )
+        };
 
-        let full_output: FullOutput = self.egui_ctx.run_ui(raw_input, |ui| {
-            self.app.logic(ui.ctx());
-            self.app.ui(ui);
-        });
+        self.egui_winit
+            .handle_platform_output_with_event_loop(&self.window, event_loop, platform);
+        let commands = commands.unwrap_or_default();
+        self.should_close =
+            close_requested && !commands.contains(&egui::ViewportCommand::CancelClose);
+        egui_winit::process_viewport_commands(
+            &self.egui_ctx,
+            &mut self.viewport_info,
+            commands,
+            &self.window,
+            &mut self.actions_requested,
+        );
 
+        // Cmd+W can hide the window during app.logic.
+        let hidden = self.is_hidden();
+        if hidden {
+            self.surface.release();
+        }
+        if let Some(output) = frame {
+            self.paint(output, !hidden);
+            if std::mem::take(&mut self.show_after_paint) {
+                self.window.set_visible(true);
+            }
+        }
+        if !self.viewport_info.events.is_empty() || self.wants_paint() {
+            Some(Duration::ZERO)
+        } else {
+            next_delay
+        }
+    }
+
+    fn paint(&mut self, output: FullOutput, window_visible: bool) {
         let FullOutput {
-            platform_output,
             mut textures_delta,
             shapes,
             pixels_per_point,
-            mut viewport_output,
-        } = full_output;
-
-        self.viewport_info.events.clear();
-
-        if close_requested {
-            let canceled = viewport_output
-                .get(&ViewportId::ROOT)
-                .is_some_and(|out| out.commands.contains(&egui::ViewportCommand::CancelClose));
-            if !canceled {
-                self.should_close = true;
-            }
-        }
-
-        self.egui_winit.handle_platform_output_with_event_loop(
-            &self.window,
-            event_loop,
-            platform_output,
-        );
-
-        let mut next_delay = None;
-        // Apply any commands produced by this pass (including Screenshot / Close / WindowLevel).
-        if let Some(root_out) = viewport_output.remove(&ViewportId::ROOT) {
-            egui_winit::process_viewport_commands(
-                &self.egui_ctx,
-                &mut self.viewport_info,
-                root_out.commands,
-                &self.window,
-                &mut self.actions_requested,
-            );
-            if root_out.repaint_delay < Duration::from_secs(3600 * 24) {
-                next_delay = Some(root_out.repaint_delay);
-            }
-        }
-
+            ..
+        } = output;
         // Nothing sends the clipboard commands. egui-winit handles their keys.
         let mut screenshots = Vec::new();
         for action in self.actions_requested.drain(..) {
@@ -266,22 +238,6 @@ impl Running {
 
         self.raster.apply_textures_free(&textures_delta);
         textures_delta.clear();
-
-        if std::mem::take(&mut self.is_first_frame) {
-            self.window.set_visible(true);
-        }
-
-        // If the app hid itself during this pass (e.g. Cmd+W -> CancelClose + mr_hide),
-        // release IOSurface immediately instead of waiting for a later event.
-        if self.is_hidden() {
-            self.surface.release();
-        }
-
-        if !self.viewport_info.events.is_empty() {
-            Some(Duration::ZERO)
-        } else {
-            next_delay
-        }
     }
 }
 
@@ -292,9 +248,7 @@ struct Runner<F> {
     running: Option<Running>,
     next_repaint: Option<Instant>,
     redraw_deadline: Option<Instant>,
-    last_present: Option<Instant>,
     surface_busy_since: Option<Instant>,
-    urgent_redraw: bool,
     startup_error: Option<Box<dyn std::error::Error>>,
 }
 
@@ -309,74 +263,69 @@ where
         });
     }
 
-    /// Returns `Some(retry_at)` when we should wait before painting the next visible frame
-    /// (either to pace rapid 120Hz+ cursor events to ~60Hz or because WindowServer is still
-    /// compositing the back `IOSurface`).
-    fn defer_visible_present(&mut self, now: Instant) -> Option<Instant> {
-        let Some(running) = &self.running else {
-            return None;
+    fn run_pass(&mut self, event_loop: &ActiveEventLoop, logic_only: bool) {
+        let Some(running) = &mut self.running else {
+            return;
         };
-        if running.is_first_frame || running.is_hidden() {
-            self.surface_busy_since = None;
-            return None;
-        }
-        let phys = running.window.inner_size();
-        if !self.urgent_redraw
-            && let Some(last) = self.last_present
-        {
-            let earliest = last + MIN_FRAME_INTERVAL;
-            if now < earliest {
-                return Some(earliest);
-            }
-        }
-        if !running.surface.next_ready(phys.width, phys.height) {
-            let since = *self.surface_busy_since.get_or_insert(now);
-            if now.saturating_duration_since(since) < SURFACE_BUSY_MAX_WAIT {
-                return Some(now + SURFACE_BUSY_RETRY);
-            }
-        }
+        self.redraw_deadline = None;
         self.surface_busy_since = None;
-        None
+        let delay = running.run_pass(event_loop, logic_only);
+        if running.should_close {
+            self.finish_and_exit(event_loop);
+        } else if let Some(delay) = delay {
+            let delay = if running.is_hidden() {
+                delay.max(HIDDEN_REPAINT_INTERVAL)
+            } else {
+                delay
+            };
+            self.schedule_repaint(Instant::now() + delay);
+        }
+    }
+
+    fn redraw(&mut self, event_loop: &ActiveEventLoop) {
+        self.redraw_deadline = None;
+        let Some(running) = &mut self.running else {
+            return;
+        };
+        if !running.is_hidden() {
+            let now = Instant::now();
+            if let Some(when) = running.next_frame_at.filter(|t| *t > now) {
+                self.schedule_repaint(when);
+                return;
+            }
+            // Give WindowServer a bounded chance to release the back buffer.
+            let size = running.window.inner_size();
+            if !running.surface.next_ready(size.width, size.height)
+                && now.duration_since(*self.surface_busy_since.get_or_insert(now))
+                    < SURFACE_BUSY_MAX_WAIT
+            {
+                let retry = now + SURFACE_BUSY_RETRY;
+                running.next_frame_at = Some(retry);
+                self.schedule_repaint(retry);
+                return;
+            }
+        }
+        self.run_pass(event_loop, false);
     }
 
     fn check_redraw_requests(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
-
-        if let Some(when) = self.next_repaint
-            && now >= when
+        if self.redraw_deadline.is_some_and(|t| now >= t) {
+            self.run_pass(event_loop, true);
+        }
+        if self.next_repaint.is_some_and(|t| now >= t)
+            && let Some(running) = &self.running
         {
             self.next_repaint = None;
-            if let Some(running) = &mut self.running {
-                if running.is_hidden() {
-                    let delay = running.run_pass(event_loop, false);
-                    if running.should_close {
-                        self.finish_and_exit(event_loop);
-                        return;
-                    }
-                    if let Some(delay) = delay {
-                        self.schedule_repaint(Instant::now() + delay.max(HIDDEN_REPAINT_INTERVAL));
-                    }
+            if running.is_hidden() {
+                self.run_pass(event_loop, false);
+            } else if self.redraw_deadline.is_none() {
+                // Coalesce input before waking AppKit for a drawing opportunity.
+                if let Some(when) = running.next_frame_at.filter(|t| *t > now) {
+                    self.next_repaint = Some(when);
                 } else {
                     running.window.request_redraw();
-                    self.redraw_deadline
-                        .get_or_insert(now + MISSED_REDRAW_TIMEOUT);
-                }
-            }
-        }
-
-        if let Some(deadline) = self.redraw_deadline
-            && now >= deadline
-        {
-            self.redraw_deadline = None;
-            if let Some(running) = &mut self.running {
-                let delay = running.run_pass(event_loop, true);
-                let close = running.should_close;
-                if close {
-                    self.finish_and_exit(event_loop);
-                    return;
-                }
-                if let Some(delay) = delay {
-                    self.schedule_repaint(Instant::now() + delay);
+                    self.redraw_deadline = Some(now + MISSED_REDRAW_TIMEOUT);
                 }
             }
         }
@@ -410,14 +359,14 @@ where
         };
 
         let egui_ctx = egui::Context::default();
-        let mut builder = self.viewport.clone();
+        let mut builder = std::mem::take(&mut self.viewport);
         let app_icon = builder.icon.take();
         let app_title = builder.title.clone().unwrap_or_else(|| "MacRes".to_owned());
         // Keep hidden until the first frame is rasterized to avoid a white flash on startup.
         builder = builder.with_visible(false);
 
         let window = match egui_winit::create_window(&egui_ctx, event_loop, &builder) {
-            Ok(w) => Arc::new(w),
+            Ok(w) => w,
             Err(err) => {
                 self.startup_error = Some(Box::new(err));
                 event_loop.exit();
@@ -480,7 +429,7 @@ where
 
         eprintln!("MacRes • CoreAnimation • IOSurface");
 
-        let mut running = Running {
+        self.running = Some(Running {
             app,
             egui_ctx,
             window,
@@ -491,22 +440,11 @@ where
             actions_requested: Vec::new(),
             pending_raw_input: egui::RawInput::default(),
             beginning: Instant::now(),
-            is_first_frame: true,
+            show_after_paint: true,
+            next_frame_at: None,
             should_close: false,
-        };
-
-        // Paint the first frame immediately before revealing the window.
-        let delay = running.run_pass(event_loop, false);
-        let close = running.should_close;
-        self.last_present = Some(Instant::now());
-        self.running = Some(running);
-        if close {
-            self.finish_and_exit(event_loop);
-            return;
-        }
-        if let Some(delay) = delay {
-            self.schedule_repaint(Instant::now() + delay);
-        }
+        });
+        self.run_pass(event_loop, false);
         self.check_redraw_requests(event_loop);
     }
 
@@ -555,54 +493,28 @@ where
         _window_id: WindowId,
         event: WindowEvent,
     ) {
-        if self.running.is_none() {
-            return;
-        }
-
-        if matches!(event, WindowEvent::RedrawRequested) {
-            self.redraw_deadline = None;
-            let now = Instant::now();
-            if let Some(retry_at) = self.defer_visible_present(now) {
-                self.schedule_repaint(retry_at);
-                self.check_redraw_requests(event_loop);
-                return;
-            }
-            let Some(running) = &mut self.running else {
-                return;
-            };
-            let delay = running.run_pass(event_loop, false);
-            let close = running.should_close;
-            self.urgent_redraw = false;
-            self.surface_busy_since = None;
-            self.last_present = Some(Instant::now());
-            if close {
-                self.finish_and_exit(event_loop);
-                return;
-            }
-            if let Some(delay) = delay {
-                self.schedule_repaint(Instant::now() + delay);
-            }
-            self.check_redraw_requests(event_loop);
-            return;
-        }
-
         let Some(running) = &mut self.running else {
             return;
         };
 
         let mut repaint_now = false;
         match &event {
+            WindowEvent::RedrawRequested => {
+                self.redraw(event_loop);
+                self.check_redraw_requests(event_loop);
+                return;
+            }
             WindowEvent::Occluded(occluded) => {
                 running.viewport_info.occluded = Some(*occluded);
                 if *occluded {
                     running.surface.release();
                 } else {
-                    self.urgent_redraw = true;
+                    running.next_frame_at = None;
                     repaint_now = true;
                 }
             }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
-                self.urgent_redraw = true;
+                running.next_frame_at = None;
                 repaint_now = true;
             }
             WindowEvent::CloseRequested => {
@@ -645,9 +557,7 @@ pub fn run(
         running: None,
         next_repaint: None,
         redraw_deadline: None,
-        last_present: None,
         surface_busy_since: None,
-        urgent_redraw: false,
         startup_error: None,
     };
     event_loop.run_app(&mut runner)?;
