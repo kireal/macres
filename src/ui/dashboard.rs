@@ -251,7 +251,7 @@ impl Dashboard<'_> {
                 28.,
             );
             fit(&p, slot, &text, font, color, true);
-            percentage_graph(ui, body, self.trace(title, metric, accent), body.bottom());
+            percentage_graph(ui, body, self.trace(title, metric, accent));
         } else {
             // Put the current percentage above the newest end of the chart.
             // Facts start at the title and give way from the left, so
@@ -353,7 +353,7 @@ impl Dashboard<'_> {
         let trace = self.trace("CPU", Metric::Cpu, pal.accent);
         let stats = trace.stats();
         let footer = r.bottom() - if compact { 23. } else { 32. };
-        percentage_graph(ui, r, trace, footer - 16.);
+        percentage_graph(ui, r, trace);
 
         let y = footer - 3.;
         if stats.count > 0 && r.width() >= 330. && data.cpu_valid && count > 0 {
@@ -426,12 +426,7 @@ impl Dashboard<'_> {
         let compact = r.height() < 160.0;
         let x = r.left();
         let y_mem = r.bottom() - if compact { 23.0 } else { 32.0 };
-        percentage_graph(
-            ui,
-            r,
-            self.trace("GPU", Metric::Gpu, pal.secondary),
-            y_mem - 16.,
-        );
+        percentage_graph(ui, r, self.trace("GPU", Metric::Gpu, pal.secondary));
         let (label, used, total) = ("Unified", g.vram_used, g.vram_total);
         left(p, x, y_mem, label, sans(13.5), pal.text);
         let desc = used.map_or_else(|| fmt::DASH.into(), |v| fmt::pair(v, total));
@@ -462,12 +457,7 @@ impl Dashboard<'_> {
         let pct = percent(m.used, m.total);
         let gauge_h = if compact { 8.0 } else { 13.0 };
         let line_y = r.bottom() - if compact { 23.0 } else { 32.0 };
-        percentage_graph(
-            ui,
-            r,
-            self.trace("Memory", Metric::Memory, pal.memory),
-            line_y - 16.,
-        );
+        percentage_graph(ui, r, self.trace("Memory", Metric::Memory, pal.memory));
         if m.total > 0 {
             let small = r.width() < 283.0;
             let label = sans(if small { 12.0 } else { 13.0 });
@@ -673,16 +663,14 @@ impl Dashboard<'_> {
 
 // Grow the space for labels as the tile grows. Taking their full height
 // at once would make the graph shrink while dragging the divider down.
-fn percentage_graph(ui: &Ui, body: Rect, trace: Trace, footer_top: f32) {
+fn percentage_graph(ui: &Ui, body: Rect, trace: Trace) {
     let mut plot = body.with_min_y(body.top() + 3.);
     // Keep at least 72 points of history. Until the meters and time axis
     // fit, give them four of every five additional points.
-    let spare = ((plot.height() - 72.) * 0.8)
-        .round()
-        .clamp(0., 48. + AXIS_HEIGHT);
-    let bottom = plot.bottom() - spare;
-    let axis = footer_top - bottom >= AXIS_HEIGHT;
-    plot.set_bottom(bottom + if axis { AXIS_HEIGHT } else { 0. });
+    const FOOTER: f32 = 48. + AXIS_HEIGHT;
+    let spare = ((plot.height() - 72.) * 0.8).round().clamp(0., FOOTER);
+    let axis = spare == FOOTER;
+    plot.set_bottom(plot.bottom() - spare + if axis { AXIS_HEIGHT } else { 0. });
     graph(ui, plot, &[trace], false, axis);
 }
 

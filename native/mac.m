@@ -31,7 +31,11 @@ static bool draw_cgimage(CGImageRef cg, uint8_t *rgba, size_t side) {
     CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
     CGContextDrawImage(ctx, CGRectMake(0, 0, side, side), cg);
     CGContextRelease(ctx);
-    return true;
+    // Some bundles (e.g. Books) ship transparent placeholders. Try the fallback.
+    for (size_t i = 3; i < side * side * 4; i += 4) {
+        if (rgba[i]) return true;
+    }
+    return false;
 }
 
 // Restrict direct bundle reads to local, non-TCC-protected system/app volumes

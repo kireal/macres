@@ -90,13 +90,14 @@ fn a_reused_pid_is_left_alone() {
 }
 
 #[test]
-fn macres_and_groups_have_no_end_button() {
+fn protected_processes_and_groups_have_no_end_button() {
     let size = SIZES[1];
-    let (ctx, mut app) = fixture();
-    let own = std::process::id();
-    open(&mut app, &[(own, 1)], Identity::Process(own, 1));
-    assert!(shown(&ctx, &mut app, size, "Copy PID").is_some());
-    assert!(shown(&ctx, &mut app, size, "End process").is_none());
+    for (pid, start) in [(std::process::id(), 1), (1, 1), (910, 0)] {
+        let (ctx, mut app) = fixture();
+        open(&mut app, &[(pid, start)], Identity::Process(pid, start));
+        assert!(shown(&ctx, &mut app, size, "Copy PID").is_some());
+        assert!(shown(&ctx, &mut app, size, "End process").is_none());
+    }
 
     let (ctx, mut app) = fixture();
     let group = Identity::Group("sleep".into());

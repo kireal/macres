@@ -134,6 +134,7 @@ fn list_divider_resizes_both_rows_live_and_commits_the_release_position() {
 fn plots_never_shrink_as_taller_tiles_gain_axis_labels_and_meters() {
     let (ctx, mut app) = fixture();
     let mut previous = [0.; 6];
+    let mut axes = 0;
     for height in 130..=225 {
         let h = height as f32;
         let area = rect(0., 0., 940., 2. * h + 9. + 300.);
@@ -141,6 +142,11 @@ fn plots_never_shrink_as_taller_tiles_gain_axis_labels_and_meters() {
             app.show_tiles(ui, area, h, h, 9.);
         });
         frame.textures_delta.clear();
+        let visible = labels(&frame)
+            .filter(|(text, r)| *text == "Now" && r.center().y < h)
+            .count();
+        assert!(visible >= axes, "Time labels vanished at {h} pt");
+        axes = visible;
         let inset = palette(&ctx).inset;
         let mut plots = frame.shapes.iter().filter_map(|item| match &item.shape {
             Shape::Rect(shape)
@@ -162,6 +168,7 @@ fn plots_never_shrink_as_taller_tiles_gain_axis_labels_and_meters() {
         }
         assert!(plots.next().is_none());
     }
+    assert_eq!(axes, 3);
 }
 
 #[test]

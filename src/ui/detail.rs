@@ -1060,7 +1060,7 @@ impl App {
         hline(p, x, r.bottom() - 50.0, r.width(), pal.line);
         let foot = r.with_min_y(r.bottom() - 35.0).with_max_y(r.bottom() - 1.0);
         // Ending a group could stop unrelated work, and MacRes has its own Quit.
-        if row.count == 1 && row.pid != std::process::id() {
+        if row.count == 1 && row.pid > 1 && row.started != 0 && row.pid != std::process::id() {
             let process = (row.pid, row.started);
             if self.ending.as_ref().is_some_and(|e| e.process != process) {
                 self.ending = None;
