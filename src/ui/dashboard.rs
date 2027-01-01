@@ -644,7 +644,8 @@ impl Dashboard<'_> {
         let stacked = pitch < 91.;
         let wide = pitch >= 115.;
         let y = row.center().y;
-        // Center a stable pair of rate columns even as units change.
+        // Labels, numbers and units keep their own slots. Only the digits
+        // change with a reading, never the position of the text around them.
         let plots = values.map(|(name, id, _, c)| self.trace(name, id, c));
         for (i, (label, _, bytes, color)) in values.into_iter().enumerate() {
             let end = row.left() + (i + 1) as f32 * pitch - if i == 0 { 5. } else { 0. };
@@ -662,13 +663,15 @@ impl Dashboard<'_> {
                 11.5
             });
             let val_y = if stacked { y - 5.5 } else { y };
-            let unit_w = if stacked || units.is_empty() {
-                0.
-            } else {
-                p.layout_no_wrap(units.into(), unit_font.clone(), pal.text)
+            let width = |text: &str, font: &FontId| {
+                p.layout_no_wrap(text.into(), font.clone(), pal.text)
                     .size()
                     .x
-                    + 4.
+            };
+            let unit_w = if stacked {
+                0.
+            } else {
+                width("KiB/s", &unit_font) + 4.
             };
             let left_width = if wide { 37. } else { 16. };
             let font = pal.display(if stacked {
@@ -678,13 +681,12 @@ impl Dashboard<'_> {
             } else {
                 25.
             });
-            let natural = p
-                .layout_no_wrap(value.clone(), font.clone(), color)
-                .size()
-                .x;
+            // The largest value before the next unit is 1023.
+            let widest = width("0000", &font);
             let space = (end - x - unit_w - left_width).max(12.);
-            let scale = (space / natural.max(1.)).min(1.);
-            let number = right(
+            let scale = (space / widest.max(1.)).min(1.);
+            let number_left = end - unit_w - widest * scale;
+            right(
                 p,
                 end - unit_w,
                 val_y,
@@ -695,7 +697,7 @@ impl Dashboard<'_> {
             if wide {
                 right(
                     p,
-                    number.left() - 5.,
+                    number_left - 5.,
                     val_y,
                     label,
                     sans(12.),
@@ -703,25 +705,22 @@ impl Dashboard<'_> {
                 );
             } else if network {
                 let arrow = if i == 0 { Glyph::Down } else { Glyph::Up };
-                arrow.paint(p, pos2(number.left() - 9., val_y), 12., color);
+                arrow.paint(p, pos2(number_left - 9., val_y), 12., color);
             } else {
                 right(
                     p,
-                    number.left() - 5.,
+                    number_left - 5.,
                     val_y,
                     if i == 0 { "R" } else { "W" },
                     mono(12.),
                     color,
                 );
             }
-            right(
-                p,
-                end,
-                if stacked { y + 9. } else { y + 1. },
-                units,
-                unit_font,
-                pal.text,
-            );
+            if stacked {
+                right(p, end, y + 9., units, unit_font, pal.text);
+            } else {
+                left(p, end - unit_w + 4., y + 1., units, unit_font, pal.text);
+            }
         }
         graph(ui, plot, &plots, true, plot.height() >= 88.);
     }

@@ -11,6 +11,7 @@ Update-enabled packages include Sparkle. Its notices and licenses are in
 MacRes.app/Contents/Resources/Sparkle-LICENSE.
 
 APPLICATION FONTS
+Geist-Figures.ttf  OFL-1.1  [002]
 Geist-Medium.ttf  OFL-1.1  [002]
 Jersey10-Regular.ttf  OFL-1.1  [003]
 JetBrainsMono-Medium.ttf  OFL-1.1  [004]

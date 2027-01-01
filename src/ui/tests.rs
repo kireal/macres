@@ -895,6 +895,65 @@ fn process_seconds() -> f64 {
 }
 
 #[test]
+fn rate_labels_hold_still_as_values_and_units_change() {
+    for skin in Skin::ALL {
+        for width in [1000., 1370., 1760.] {
+            let (ctx, mut app) = fixture();
+            app.theme = skin.design();
+            app.theme.install(&ctx);
+            let size = vec2(width, 930.);
+            let mut seen: Option<Vec<Rect>> = None;
+            for bytes in [
+                0,
+                11 << 10,
+                720 << 10,
+                1023 << 10,
+                6 << 20,
+                11_639_194,
+                111 << 20,
+            ] {
+                app.sample.host.disk.read_bps = bytes;
+                app.sample.host.disk.write_bps = bytes;
+                for _ in 0..2 {
+                    render(&ctx, &mut app, size, vec![]);
+                }
+                let out = render(&ctx, &mut app, size, vec![]);
+                // Table headings share these names. The tiles come above them.
+                let at: Vec<_> = labels(&out)
+                    .filter(|(text, r)| {
+                        ["Read", "Write", "R", "W"].contains(text) && r.top() < size.y * 0.5
+                    })
+                    .map(|(_, r)| r)
+                    .collect();
+                assert!(at.len() >= 2, "{skin:?} {width} {at:?}");
+                assert_eq!(
+                    seen.get_or_insert_with(|| at.clone()),
+                    &at,
+                    "{skin:?} {width}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn interface_digits_share_one_width() {
+    let (ctx, mut app) = fixture();
+    render(&ctx, &mut app, vec2(1370., 840.), vec![]);
+    let width = |text: &str| {
+        ctx.fonts_mut(|f| {
+            f.layout_no_wrap(text.into(), sans(28.), Color32::WHITE)
+                .size()
+                .x
+        })
+    };
+    for digit in '0'..='9' {
+        let text = digit.to_string().repeat(4);
+        assert!((width(&text) - width("0000")).abs() < 0.01, "{digit}");
+    }
+}
+
+#[test]
 #[ignore = "Run by itself in release mode to measure headless CPU use with live counters"]
 fn measure_live_monitor() {
     let ctx = egui::Context::default();
