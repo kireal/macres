@@ -119,20 +119,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("MacRes")
-        .with_icon(ui::window_icon())
         .with_inner_size(launch.size)
         .with_min_inner_size([740.0, 480.0])
         .with_fullsize_content_view(true)
         .with_title_shown(false)
         .with_titlebar_shown(false)
         .with_resizable(true)
-        .with_active(!capture)
-        .with_mouse_passthrough(capture)
-        .with_window_level(if capture {
-            egui::WindowLevel::AlwaysOnBottom
-        } else {
-            egui::WindowLevel::Normal
-        });
+        .with_visible(!capture);
+    if !capture {
+        viewport = viewport.with_icon(ui::window_icon());
+    }
     if positioned {
         viewport = viewport.with_position([frame[0], frame[1]]);
     }

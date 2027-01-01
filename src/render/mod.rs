@@ -18,6 +18,7 @@ use winit::{
     application::ApplicationHandler,
     event::{DeviceEvent, DeviceId, StartCause, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
+    platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS},
     window::{Window, WindowId},
 };
 
@@ -144,8 +145,13 @@ impl Running {
             )
         };
 
-        self.egui_winit
-            .handle_platform_output_with_event_loop(&self.window, event_loop, platform);
+        if visible {
+            self.egui_winit.handle_platform_output_with_event_loop(
+                &self.window,
+                event_loop,
+                platform,
+            );
+        }
         let commands = commands.unwrap_or_default();
         self.should_close =
             close_requested && !commands.contains(&egui::ViewportCommand::CancelClose);
@@ -362,8 +368,8 @@ where
         let mut builder = std::mem::take(&mut self.viewport);
         let app_icon = builder.icon.take();
         let app_title = builder.title.clone().unwrap_or_else(|| "MacRes".to_owned());
-        // Keep hidden until the first frame is rasterized to avoid a white flash on startup.
-        builder = builder.with_visible(false);
+        // Show interactive windows after the first frame. Snapshots stay offscreen.
+        let show_after_paint = builder.visible.replace(false).unwrap_or(true);
 
         let window = match egui_winit::create_window(&egui_ctx, event_loop, &builder) {
             Ok(w) => w,
@@ -437,10 +443,15 @@ where
             surface: surf,
             raster: raster::Rasterizer::default(),
             viewport_info,
-            actions_requested: Vec::new(),
+            actions_requested: if show_after_paint {
+                Vec::new()
+            } else {
+                // Let a small snapshot settle its zoom before the export request.
+                vec![ActionRequested::PaintWhileHidden]
+            },
             pending_raw_input: egui::RawInput::default(),
             beginning: Instant::now(),
-            show_after_paint: true,
+            show_after_paint,
             next_frame_at: None,
             should_close: false,
         });
@@ -548,7 +559,15 @@ pub fn run(
     viewport: ViewportBuilder,
     create_app: impl FnOnce(&egui::Context) -> std::io::Result<crate::ui::App>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let event_loop = EventLoop::<UserEvent>::with_user_event().build()?;
+    let mut builder = EventLoop::<UserEvent>::with_user_event();
+    // Respect background launches and never activate the app for a snapshot.
+    builder.with_activate_ignoring_other_apps(false);
+    if viewport.visible == Some(false) {
+        builder
+            .with_activation_policy(ActivationPolicy::Prohibited)
+            .with_default_menu(false);
+    }
+    let event_loop = builder.build()?;
     let proxy = event_loop.create_proxy();
     let mut runner = Runner {
         viewport,

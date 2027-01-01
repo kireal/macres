@@ -1479,8 +1479,7 @@ impl App {
     }
 
     pub fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
-        // Pass-through snapshot windows can still receive pointer motion on
-        // macOS. Keep the desktop cursor and keyboard out of the export.
+        // Keep the desktop cursor and keyboard out of the export.
         if self.capture.is_some() {
             raw.events.retain(|e| matches!(e, Event::WindowFocused(_)));
         }
