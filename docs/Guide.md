@@ -163,7 +163,7 @@ Press `W` to cycle the estimated power column. CPU percentages use total machine
 
 Click a process to open **Process Details** and choose **End process**. MacRes asks you to confirm before it does anything.
 
-- **End** asks an app to quit, so it can offer to save your work. Other processes receive a request to stop, which they can ignore.
+- **End** asks an app to quit so it can offer to save your work. If macOS can’t send the request, MacRes shows an error and leaves the app running. Other processes receive a request to stop, which they can ignore.
 - **Force end** stops the process at once. Unsaved work is lost.
 
 macOS only lets you end processes that you own. A group of several processes has no **End process** button, so press `G` to list them separately first. You can only end processes on this Mac, not on saved hosts.

@@ -72,6 +72,7 @@ impl Ending {
             Some(Ok(())) => (format!("Waiting for {name} to end."), pal.text),
             Some(Err(err)) => (
                 match err.raw_os_error() {
+                    Some(libc::EIO) => "Could not send the quit request.".into(),
                     Some(libc::EPERM) => "macOS does not let you end this process.".into(),
                     Some(libc::ESRCH) => "This process has already ended.".into(),
                     _ => format!("Could not end {name}."),

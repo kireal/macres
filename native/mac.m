@@ -162,12 +162,18 @@ bool mr_path(int pid, uint64_t start, char *buf, uint32_t size) {
     return start && proc_pidpath(pid, buf, size) > 0 && started(pid) == start;
 }
 
-// Returns 0 or an errno. The start time keeps a reused PID safe. Quitting an app
-// this way lets it ask to save documents; other processes get SIGTERM.
+// Validate the start time after AppKit's lookup, just before acting on the PID.
 int mr_end(int pid, uint64_t start, bool force) {
     @autoreleasepool {
-        if (pid <= 1 || !start || started(pid) != start) return ESRCH;
-        if (!force && [[NSRunningApplication runningApplicationWithProcessIdentifier:pid] terminate]) return 0;
+        if (pid <= 1 || !start) return ESRCH;
+        NSRunningApplication *app = force ? nil :
+            [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+        if (started(pid) != start) return ESRCH;
+        // A failed quit request must not skip an app's chance to save documents.
+        if (app) {
+            if ([app terminate]) return 0;
+            return started(pid) == start ? EIO : ESRCH;
+        }
         return kill(pid, force ? SIGKILL : SIGTERM) ? errno : 0;
     }
 }
