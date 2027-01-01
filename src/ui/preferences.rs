@@ -41,6 +41,7 @@ impl MonitoringSave {
 pub(super) struct Preferences {
     pub theme: ThemeKey,
     pub sidebar: bool,
+    pub zoom_eighths: Option<u8>,
     pub tiles: Tiles,
     pub list_height_delta: i16,
     pub swarm_tiles: Tiles,
@@ -115,6 +116,7 @@ impl Default for Preferences {
         Self {
             theme: ThemeKey::default(),
             sidebar: true,
+            zoom_eighths: None,
             tiles: Tiles::default(),
             list_height_delta: 0,
             swarm_tiles: Tiles::swarm(),
@@ -175,6 +177,9 @@ impl Preferences {
             let val = val.trim();
             match key.trim() {
                 "sidebar" => p.sidebar = val.parse().unwrap_or(p.sidebar),
+                "zoom_eighths" => {
+                    p.zoom_eighths = val.parse().ok().filter(|v| super::zoom::LEVELS.contains(v));
+                }
                 "tiles" => p.tiles = Tiles::parse(val).unwrap_or(p.tiles),
                 "tile_widths" => widths = serde_json::from_str(val).unwrap_or_default(),
                 "list_height_delta" => p.list_height_delta = val.parse().unwrap_or_default(),
@@ -291,10 +296,11 @@ impl Preferences {
             self.sort.column.label(),
             self.sort.desc
         ) + &format!(
-            "swarm_tiles={}\nlist_height_delta={}\ntile_widths={}\n",
+            "swarm_tiles={}\nlist_height_delta={}\ntile_widths={}\nzoom_eighths={}\n",
             self.swarm_tiles.encode(),
             self.list_height_delta,
-            serde_json::to_string(&widths).unwrap()
+            serde_json::to_string(&widths).unwrap(),
+            self.zoom_eighths.unwrap_or_default()
         )
     }
     fn save_to(&self, path: &Path) -> io::Result<()> {
@@ -417,6 +423,7 @@ impl Preferences {
         merge!(
             theme,
             sidebar,
+            zoom_eighths,
             tiles,
             list_height_delta,
             swarm_tiles,
@@ -600,6 +607,24 @@ mod tests {
         assert_eq!(saved.theme, Skin::Night.into());
         assert!(saved.swarm_tiles.processes());
         assert_eq!(Preferences::parse(&saved.encode()), saved);
+    }
+
+    #[test]
+    fn zoom_falls_back_to_auto_and_survives_unrelated_display_edits() {
+        let auto = Preferences::default();
+        for bad in ["", "-1", "0", "3", "21", "broken"] {
+            assert_eq!(Preferences::parse(&format!("zoom_eighths={bad}")), auto);
+        }
+        let mut saved = Preferences::parse("zoom_eighths=6");
+        let changed = Preferences {
+            list_height_delta: 44,
+            ..auto.clone()
+        };
+        saved.merge_display(&auto, &changed);
+        assert_eq!(saved.zoom_eighths, Some(6));
+        assert_eq!(Preferences::parse(&saved.encode()), saved);
+        saved.merge_display(&saved.clone(), &changed);
+        assert_eq!(saved, changed);
     }
 
     #[test]

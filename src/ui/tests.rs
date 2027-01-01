@@ -218,13 +218,55 @@ fn workspace_scales_for_snap_and_4k_without_double_applying_dpi() {
         (3840., 2160.),
     ] {
         let size = vec2(w, h);
-        let scale = display_scale(size);
+        let scale = zoom::scale(size, None);
         assert!(w / scale >= 950. && h / scale >= 620.);
         if w >= 3440. {
             assert!(scale >= 1.375);
         }
     }
-    assert_eq!(display_scale(vec2(1760., 930.)), 1.);
+    assert_eq!(zoom::scale(vec2(1760., 930.), None), 1.);
+}
+
+#[test]
+fn footer_zoom_fits_more_rows_and_the_percentage_restores_auto() {
+    let (ctx, mut app) = fixture();
+    let window = vec2(740., 480.);
+    let settle = |app: &mut App| {
+        for _ in 0..2 {
+            render(&ctx, app, window / ctx.zoom_factor(), vec![]);
+        }
+        let frame = render(&ctx, app, window / ctx.zoom_factor(), vec![]);
+        labels(&frame)
+            .filter(|(s, _)| s.starts_with("Worker-"))
+            .count()
+    };
+    let target = |id| {
+        ctx.read_response(ViewportId::ROOT.root_ui_id().with(id))
+            .unwrap()
+            .rect
+    };
+    let click = |app: &mut App, pos: Pos2| {
+        let zoom = ctx.zoom_factor();
+        click_at(&ctx, app, window / zoom, pos / zoom);
+        settle(app)
+    };
+    let rows = settle(&mut app);
+    assert_eq!(ctx.zoom_factor(), 0.75);
+    let minus = target("zoom-out").center() * ctx.zoom_factor();
+    let plus = target("zoom-in").center() * ctx.zoom_factor();
+    let reset = target("zoom-auto").center() * ctx.zoom_factor();
+    click(&mut app, plus);
+    assert_eq!(app.zoom_eighths, None);
+    for expected in [0.625, 0.5, 0.5] {
+        assert!(click(&mut app, minus) > rows);
+        assert_eq!(ctx.zoom_factor(), expected);
+    }
+    click(&mut app, plus);
+    assert_eq!(ctx.zoom_factor(), 0.625);
+    assert_eq!(click(&mut app, reset), rows);
+    assert_eq!(ctx.zoom_factor(), 0.75);
+    assert_eq!(app.zoom_eighths, None);
+    assert_eq!(app.window, 60);
 }
 
 #[test]
@@ -243,10 +285,24 @@ fn monitor_dpi_and_window_size_changes_settle_after_one_zoom_pass() {
             let measured = logical / ctx.zoom_factor();
             let _ = render_at_dpi(&ctx, &mut app, measured, dpi, vec![]);
         }
-        let scale = display_scale(logical);
+        let scale = zoom::scale(logical, None);
         assert!((ctx.zoom_factor() - scale).abs() < 0.01);
         assert!((ctx.pixels_per_point() - dpi * scale).abs() < 0.01);
         assert!((ctx.content_rect().size() * ctx.pixels_per_point() - physical).length() < 1.);
+    }
+    // The same user setting fits the large window before and after a snap.
+    app.zoom_eighths = Some(10);
+    for (size, dpi, expected) in [
+        (vec2(1440., 900.), 1., 1.25),
+        (vec2(740., 480.), 2., 0.75),
+        (vec2(1440., 900.), 2., 1.25),
+    ] {
+        for _ in 0..3 {
+            render_at_dpi(&ctx, &mut app, size / ctx.zoom_factor(), dpi, vec![]);
+        }
+        assert_eq!(ctx.zoom_factor(), expected);
+        assert_eq!(ctx.pixels_per_point(), expected * dpi);
+        assert_eq!(app.zoom_eighths, Some(10));
     }
 }
 
@@ -831,7 +887,7 @@ fn measure_dashboard_frames() {
     populate(&mut app, 7204);
     for (w, h) in [(1760., 930.), (3840., 2160.)] {
         let physical = vec2(w, h);
-        let scale = display_scale(physical);
+        let scale = zoom::scale(physical, None);
         let size = physical / scale;
         // The backend sends a size measured at the previous pass's zoom.
         for _ in 0..3 {

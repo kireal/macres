@@ -64,6 +64,12 @@ shasum -a 256 MacRes-apple-silicon.dmg
 
 For the portable ZIP, use `shasum -a 256 MacRes-apple-silicon.zip`. Compare the full result with the line for that file. If they differ, discard the file and check the release version. To verify everything with `shasum -a 256 -c SHA256SUMS.txt`, download all listed files into one folder, including `appcast.xml` when present.
 
+## Zoom the dashboard
+
+Use **−** at the bottom right to fit more rows in the same window. Use **+** to make text and charts larger. Click the percentage to return to automatic sizing.
+
+MacRes remembers your zoom level. If you shrink the window, MacRes limits the zoom to keep the controls visible. Enlarge the window to get your chosen zoom back.
+
 ## Arrange tiles on This Mac
 
 Drag a chart onto another chart to move it there. The other charts shift as you drag. Release to keep the new order, or press `Esc` or drop outside the charts to cancel. A click still opens details.

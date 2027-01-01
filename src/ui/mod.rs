@@ -31,6 +31,7 @@ mod tests;
 mod tree;
 mod updates;
 mod web;
+mod zoom;
 
 use crate::{
     Launch,
@@ -114,6 +115,7 @@ pub struct App {
     waiting_since: Option<Instant>,
     preferences: Option<Preferences>,
     sidebar: bool,
+    zoom_eighths: Option<u8>,
     tiles: tiles::Tiles,
     list_height_delta: i16,
     tile_editor: Option<tiles::Editor>,
@@ -291,6 +293,7 @@ impl App {
             last_read: None,
             waiting_since: Some(Instant::now()),
             sidebar: prefs.sidebar,
+            zoom_eighths: prefs.zoom_eighths,
             tiles: prefs.tiles,
             list_height_delta: prefs.list_height_delta,
             tile_editor: None,
@@ -398,6 +401,7 @@ impl App {
         };
         let prefs = Preferences {
             sidebar: self.sidebar,
+            zoom_eighths: self.zoom_eighths,
             tiles: self.tiles,
             list_height_delta: self.list_height_delta,
             swarm_tiles: self.swarm_tiles,
@@ -1257,7 +1261,8 @@ impl App {
         }
     }
 
-    fn footer(&mut self, ui: &Ui, r: Rect) {
+    fn footer(&mut self, ui: &Ui, r: Rect, control_scale: f32) {
+        let r = zoom::controls(ui, r, control_scale, &mut self.zoom_eighths);
         let pal = palette(ui.ctx());
         let p = ui.painter();
         let y = r.center().y;
@@ -1295,9 +1300,9 @@ impl App {
             }
             x += 102.;
         }
-        if x + 194. < r.center().x - 137. {
+        if x + 150. < r.center().x - 137. {
             vline(p, x, y - 7.0, 14.0, pal.edge);
-            let sampling = rect(x + 9.0, y - 13.0, 185.0, 26.0);
+            let sampling = rect(x + 9.0, y - 13.0, 141.0, 26.0);
             left(
                 p,
                 x + 17.0,
@@ -1617,7 +1622,7 @@ impl App {
         chart::marker::reset(&ctx, self.monitor.advising());
         let r = ui.max_rect();
         let zoom = ctx.zoom_factor();
-        let target = display_scale(r.size() * zoom);
+        let target = zoom::scale(r.size() * zoom, self.zoom_eighths);
         if (zoom - target).abs() > 0.02 {
             ctx.set_zoom_factor(target);
             if r.width() < 922.0 || r.height() < 597.0 {
@@ -1645,7 +1650,9 @@ impl App {
         let header_h = if compact { 60.0 } else { 80.0 };
         let margin = if compact { 10.0 } else { 15.0 };
         let gap = if compact { 9.0 } else { 12.0 };
-        let footer_h = if compact { 34.0 } else { 40.0 };
+        // Keep the zoom buttons under the pointer across repeated clicks.
+        let control_scale = zoom::scale(r.size() * zoom, None) / zoom;
+        let footer_h = (if compact { 34.0_f32 } else { 40.0 }).max(30. * control_scale);
         let show_guide = self.byte_docked(&ctx) && self.dialog != Some(Dialog::Guide);
         let sidebar = if pal.id == Skin::Studio {
             studio::sidebar_width(r.width(), margin, gap, show_guide)
@@ -1748,6 +1755,7 @@ impl App {
                 r.width() - 2.0 * margin,
                 footer_h,
             ),
+            control_scale,
         );
         let shareable = shareable && self.can_mirror();
         self.dialogs(&ctx, now);
@@ -1786,15 +1794,6 @@ impl App {
             ctx.request_discard("Changed MacRes theme");
         }
     }
-}
-
-/// Egui already incorporates the Retina display scale. Adapt only the
-/// remaining logical workspace, including small snap layouts and 4K screens.
-fn display_scale(size: Vec2) -> f32 {
-    let fit = (size.x / 960.0).min(size.y / 630.0);
-    let large = (size.x / 1510.0).min(size.y / 930.0);
-    let target = large.max(1.0).min(fit);
-    ((target * 8.0 + 0.01).floor() / 8.0).clamp(0.625, 2.5)
 }
 
 /// Keep visual review exports free of local process and device identities.
