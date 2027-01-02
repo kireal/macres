@@ -58,13 +58,7 @@ pub(super) struct Ending {
 
 impl Ending {
     /// Draws the question over the window's buttons. False closes it.
-    fn show(
-        &mut self,
-        ui: &Ui,
-        r: Rect,
-        name: &str,
-        end: impl Fn(u32, u64, bool) -> std::io::Result<()>,
-    ) -> bool {
+    fn show(&mut self, ui: &Ui, r: Rect, name: &str) -> bool {
         let pal = palette(ui.ctx());
         let (pid, start) = self.process;
         let (message, color) = match &self.asked {
@@ -96,7 +90,7 @@ impl Ending {
         // process or a permissions error does not.
         let force = self.can_force() && button(118.0, "Force end", Glyph::Bolt);
         if force || self.asked.is_none() && button(76.0, "End", Glyph::Check) {
-            self.asked = Some(end(pid, start, force));
+            self.asked = Some(crate::telemetry::end_process(pid, start, force));
         }
         fit(
             ui.painter(),
@@ -871,6 +865,7 @@ impl App {
         let p = &painter;
         let grouped = matches!(key, Identity::Group(_));
         let Some(row) = self.table.find(key) else {
+            self.ending = None;
             center(
                 p,
                 r.center().x,
@@ -1086,7 +1081,7 @@ impl App {
                 self.ending = None;
             }
             if let Some(ending) = &mut self.ending {
-                if !ending.show(ui, foot, &row.name, crate::telemetry::end_process) {
+                if !ending.show(ui, foot, &row.name) {
                     self.ending = None;
                 }
                 return;
@@ -1102,6 +1097,8 @@ impl App {
                     asked: None,
                 });
             }
+        } else {
+            self.ending = None;
         }
         let b = rect(r.right() - 154.0, r.bottom() - 35.0, 154.0, 34.0);
         let search = if grouped {

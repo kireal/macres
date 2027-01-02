@@ -101,10 +101,14 @@ fn protected_processes_and_groups_have_no_end_button() {
 
     let (ctx, mut app) = fixture();
     let group = Identity::Group("sleep".into());
-    open(&mut app, &[(910, 1), (911, 1)], group.clone());
-    app.dialog = None;
     render(&ctx, &mut app, size, vec![key(Key::G)]);
-    app.dialog = Some(Dialog::Process(group));
+    open(&mut app, &[(910, 1)], group.clone());
+    press(&ctx, &mut app, size, "End process");
+    assert!(app.ending.is_some());
+    open(&mut app, &[(910, 1), (911, 1)], group.clone());
     assert!(shown(&ctx, &mut app, size, "Show processes").is_some());
     assert!(shown(&ctx, &mut app, size, "End process").is_none());
+    // Returning to one member must require a fresh confirmation.
+    open(&mut app, &[(910, 1)], group);
+    assert!(shown(&ctx, &mut app, size, "End process").is_some());
 }
