@@ -1368,7 +1368,6 @@ impl App {
             || self.waiting_since.is_some()
             || ctx.input(|i| i.viewport().visible() == Some(false))
             || self.capture.is_some()
-            || self.dialog == Some(Dialog::Report) && !self.report.tasks_live()
         {
             Motion::Off
         } else {
@@ -1384,13 +1383,7 @@ impl App {
     }
 
     fn transition(&self, ctx: &egui::Context, now: Instant, motion: Motion) -> (f32, f32) {
-        if self.table.expanded
-            || !matches!(
-                self.dialog,
-                None | Some(Dialog::Instrument(_) | Dialog::Mac(_))
-            )
-            || motion == Motion::Off
-        {
+        if self.table.expanded || motion == Motion::Off {
             return (1., 1.);
         }
         let (tiles, source) = if self.swarm_dashboard() {
@@ -1617,14 +1610,7 @@ impl eframe::App for App {
         let motion = self.chart_motion(&ctx);
         let now = Instant::now();
         (self.glide, self.transition) = self.transition(&ctx, now, motion);
-        // A modal sheet can show its own moving charts. Don't schedule
-        // repaints for a list or task history behind it.
-        let background = if self.dialog.is_none() {
-            motion
-        } else {
-            Motion::Off
-        };
-        background.set_for_frame(&ctx);
+        motion.set_for_frame(&ctx);
         fill(ui.painter(), r, pal.base);
         // Export only the requested sheet. Keep the live process table out of the PNG.
         if self.capture.is_some()
@@ -1740,8 +1726,9 @@ impl eframe::App for App {
             ),
         );
         let shareable = shareable && self.can_mirror();
-        if self.dialog.is_some() {
-            motion.set_for_frame(&ctx);
+        // Freeze report history without stopping the live dashboard beneath it.
+        if self.dialog == Some(Dialog::Report) && !self.report.tasks_live() {
+            Motion::Off.set_for_frame(&ctx);
         }
         self.dialogs(&ctx, now);
         if self.dialog != Some(Dialog::Report) {

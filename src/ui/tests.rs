@@ -2076,7 +2076,7 @@ fn glide_moves_charts_for_the_whole_interval_but_settles_readouts() {
     app.schedule.paused = false;
 
     app.dialog = Some(Dialog::Settings);
-    assert_eq!(progress(&mut app, 500), (1., 1.));
+    assert_eq!(progress(&mut app, 500), (0.5, 1.));
     app.dialog = None;
     app.table.expanded = true;
     assert_eq!(progress(&mut app, 500), (1., 1.));
@@ -2088,7 +2088,7 @@ fn glide_moves_charts_for_the_whole_interval_but_settles_readouts() {
 }
 
 #[test]
-fn graph_details_keep_the_visible_dashboard_moving() {
+fn opening_a_panel_keeps_the_visible_dashboard_moving() {
     let (ctx, mut app) = fixture_with_still(false);
     let now = Instant::now();
     app.motion = true;
@@ -2100,10 +2100,14 @@ fn graph_details_keep_the_visible_dashboard_moving() {
             .push(now - Duration::from_secs(age), &app.sample);
     }
     let check_glide = |app: &App, ms| {
-        let at = now + Duration::from_millis(ms);
+        let at = app.last_read.unwrap() + Duration::from_millis(ms);
         let (position, _) = app.transition(&ctx, at, app.chart_motion(&ctx));
         let expected = ms as f32 / 5000.;
-        assert!((position - expected).abs() < 1e-5, "{position} at {ms} ms");
+        assert!(
+            (position - expected).abs() < 1e-5,
+            "{:?}: {position} at {ms} ms",
+            app.dialog
+        );
     };
     let size = vec2(1370., 840.);
     render(&ctx, &mut app, size, vec![]);
@@ -2119,8 +2123,34 @@ fn graph_details_keep_the_visible_dashboard_moving() {
     render(&ctx, &mut app, size, vec![key(Key::Escape)]);
     assert_eq!(app.dialog, None);
     check_glide(&app, 2500);
-    app.dialog = Some(Dialog::Mac(0));
+
+    let check_frame = |app: &mut App| {
+        app.last_read = Some(Instant::now());
+        render(&ctx, app, size, vec![]);
+        assert!(app.glide < 1.);
+        check_glide(app, 2500);
+    };
+    click_label(&ctx, &mut app, size, "Worker-0.exe");
+    assert_eq!(app.dialog, Some(Dialog::Process(Identity::Process(100, 0))));
+    check_frame(&mut app);
+    for dialog in [Dialog::Mac(0), Dialog::Settings, Dialog::Tree] {
+        app.dialog = Some(dialog);
+        check_glide(&app, 2500);
+    }
+
+    app.dialog = Some(Dialog::Report);
     check_glide(&app, 2500);
+    // Freezing a task snapshot stops only the foreground charts.
+    app.private = true;
+    app.report.open_tasks();
+    click_label(&ctx, &mut app, size, "Freeze");
+    check_frame(&mut app);
+    assert!(!app.report.tasks_live());
+    assert_eq!(Motion::for_frame(&ctx), Motion::Off);
+    click_label(&ctx, &mut app, size, "Resume");
+    check_frame(&mut app);
+    assert!(app.report.tasks_live());
+    assert_eq!(Motion::for_frame(&ctx), Motion::Glide);
     app.motion = false;
     assert_eq!(app.chart_motion(&ctx), Motion::Off);
     app.motion = true;

@@ -1792,15 +1792,18 @@ fn quiet_update_never_interrupts_a_swarm_session() {
 }
 
 /// Where the CPU curve in a machine's row is drawn.
-fn sparkline(out: &FullOutput) -> Rect {
+fn sparkline(out: &FullOutput) -> (Rect, &Mesh) {
     out.shapes
         .iter()
-        .find(|s| {
-            matches!(&s.shape, Shape::Mesh(m) if m.calc_bounds().is_finite())
-                && (29. ..=31.).contains(&s.clip_rect.height())
+        .find_map(|s| match &s.shape {
+            Shape::Mesh(m)
+                if m.calc_bounds().is_finite() && (29. ..=31.).contains(&s.clip_rect.height()) =>
+            {
+                Some((s.clip_rect, m.as_ref()))
+            }
+            _ => None,
         })
         .expect("a sparkline")
-        .clip_rect
 }
 
 #[test]
@@ -1811,18 +1814,20 @@ fn every_swarm_chart_glides_in_the_list_and_the_machine_dialog() {
     app.motion_override = Motion::Glide;
     app.table.pane = Pane::Swarm;
     app.swarm.peers = vec![host("studio", "Studio")];
-    app.swarm.sync(&ctx, true, false, 1000, None);
+    let interval = 5000;
+    app.set_interval(&ctx, interval);
+    app.swarm.sync(&ctx, true, false, interval, None);
     let fill = |app: &mut App| {
         let now = Instant::now();
         app.history = History::default();
         let peer = &mut app.swarm.peers[0];
         peer.history = History::default();
-        for i in (0..30).rev() {
-            let at = now - Duration::from_millis(500 + i * 1000);
+        let read = now - Duration::from_millis(interval / 2);
+        for i in (0..12).rev() {
+            let at = read - Duration::from_millis(i * interval);
             app.history.push(at, &sample(reading(20. + i as f32)));
             peer.history.push(at, &sample(reading(20. + i as f32)));
         }
-        let read = now - Duration::from_millis(500);
         peer.status = Status::Live(read, reading(20.));
         app.last_read = Some(read);
         now
@@ -1841,10 +1846,13 @@ fn every_swarm_chart_glides_in_the_list_and_the_machine_dialog() {
     app.table.expanded = false;
     app.dialog = Some(Dialog::Mac(1));
     let now = fill(&mut app);
-    render(&ctx, &mut app, size, vec![]);
+    let moving = render(&ctx, &mut app, size, vec![]);
     halfway(&app, &ctx, now);
     app.schedule.paused = true;
-    render(&ctx, &mut app, size, vec![]);
+    let still = render(&ctx, &mut app, size, vec![]);
+    // Check the rendered background, not the dialog's final motion setting.
+    let curve = |out| sparkline(out).1.vertices.iter().map(|v| v.pos);
+    assert!(curve(&moving).ne(curve(&still)));
     assert_eq!(app.swarm.peers[0].source().glide(&ctx, 60, now, 100.), 1.);
 }
 
@@ -1866,7 +1874,7 @@ fn the_sparkline_keeps_its_place_as_the_number_changes_width() {
         }
         let out = render(&ctx, &mut app, size, vec![]);
         assert!(labels(&out).any(|(s, _)| s == fmt::percent(Some(cpu))));
-        let area = sparkline(&out);
+        let (area, _) = sparkline(&out);
         assert_eq!(*seen.get_or_insert(area), area, "{cpu}");
     }
 }
