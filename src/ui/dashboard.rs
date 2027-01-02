@@ -236,8 +236,20 @@ impl Dashboard<'_> {
             _ => unreachable!(),
         };
         let title_hovered = hovered && ui.rect_contains_pointer(r.with_max_y(body.top()));
+        let color = if pal.id == Skin::Studio {
+            pal.bright
+        } else {
+            accent
+        };
         let compact = r.height() < 180.;
-        let facts = if !compact || title_hovered {
+        let start = header.right() + 14.;
+        let widest = if compact {
+            0.
+        } else {
+            max_percent_width(&p, &pal)
+        };
+        let room = inner.right() - widest - 10. - start;
+        let facts = if title_hovered || (!compact && room > 0.) {
             self.facts(kind, &pal)
         } else {
             Vec::new()
@@ -247,11 +259,6 @@ impl Dashboard<'_> {
         if compact {
             let text = fmt::percent(value);
             let font = mono(15.);
-            let color = if pal.id == Skin::Studio {
-                pal.bright
-            } else {
-                accent
-            };
             let slot = rect(
                 header.right() + 5.,
                 top - 14.,
@@ -264,28 +271,27 @@ impl Dashboard<'_> {
             // Put the current percentage above the newest end of the chart.
             // Facts start at the title and give way from the left, so
             // the reading stays whole in a narrow tile.
-            let start = header.right() + 14.;
-            let widest = reading_width(&p, Some(100.), "%", 36.);
             let size = 36. * ((inner.right() - start) / widest).min(1.);
-            let number = inner.right() - reading_width(&p, value, "%", size);
-            reading(&p, number, top, value, "%", accent, size);
-            let room = inner.right() - widest - 10. - start;
-            let width = |fact: &Fact| {
-                let measure = |s: &String| {
-                    p.layout_no_wrap(s.clone(), fact.font.clone(), fact.color)
-                        .size()
-                        .x
-                };
-                measure(&fact.text).max(measure(&fact.widest))
-            };
-            let widths: Vec<_> = facts.iter().map(width).collect();
-            let first = (0..facts.len())
-                .find(|&i| widths[i..].iter().map(|w| w + 16.).sum::<f32>() <= room)
-                .unwrap_or(facts.len());
+            percentage(&p, inner.right(), top, value, color, size);
+            let mut kept = Vec::with_capacity(facts.len());
+            let mut used = 0.;
+            for fact in facts.iter().rev() {
+                let text = p.layout_no_wrap(fact.text.clone(), fact.font.clone(), fact.color);
+                let mut width = text.size().x;
+                if !fact.widest.is_empty() {
+                    let max = p.layout_no_wrap(fact.widest.clone(), fact.font.clone(), fact.color);
+                    width = width.max(max.size().x);
+                }
+                used += width + 16.;
+                if used > room {
+                    break;
+                }
+                kept.push((text, width, fact.color));
+            }
             let mut x = start;
-            for (fact, w) in facts.iter().zip(&widths).skip(first) {
-                left(&p, x, top + 1., &fact.text, fact.font.clone(), fact.color);
-                x += w + 16.;
+            for (text, width, color) in kept.into_iter().rev() {
+                p.galley(pos2(x, top + 1. - text.size().y * 0.5), text, color);
+                x += width + 16.;
             }
             match kind {
                 Instrument::Cpu => self.cpu(ui, body),
@@ -304,9 +310,9 @@ impl Dashboard<'_> {
     /// Details for a percentage tile's title line, least important first.
     fn facts(&self, kind: Instrument, pal: &Palette) -> Vec<Fact> {
         let h = &self.data.host;
-        let fact = |text: String, widest: &str, color| Fact {
+        let fact = |text, widest, color| Fact {
             text,
-            widest: widest.into(),
+            widest,
             font: mono(13.),
             color,
         };
@@ -338,14 +344,14 @@ impl Dashboard<'_> {
             _ => {
                 if h.memory.total > 0 {
                     let used = |bytes| format!("{} used", fmt::gb(bytes));
-                    facts.push(fact(used(h.memory.used), &used(h.memory.total), pal.text));
+                    facts.push(fact(used(h.memory.used), used(h.memory.total), pal.text));
                 }
                 (None, None, pal.text)
             }
         };
         // Reserve the widest value so later facts hold still as digits change.
-        facts.extend(clock.map(|mhz| fact(fmt::clock(mhz), &fmt::clock(9990), pal.text)));
-        facts.extend(temp.map(|t| fact(fmt::temp(Some(t)), &fmt::temp(Some(100.)), heat)));
+        facts.extend(clock.map(|mhz| fact(fmt::clock(mhz), fmt::clock(9990), pal.text)));
+        facts.extend(temp.map(|t| fact(fmt::temp(Some(t)), fmt::temp(Some(100.)), heat)));
         facts.retain(|fact| !fact.text.is_empty());
         facts
     }
@@ -500,7 +506,25 @@ impl Dashboard<'_> {
         let y = row.center().y;
         let stacked = row.width() < 385.;
         let size = if stacked { 27. } else { 32. };
-        let end = reading(p, row.left(), y, watts, "W", pal.warning, size);
+        let end = if let Some(w) = watts {
+            let ink = if pal.id == Skin::Studio {
+                pal.bright
+            } else {
+                pal.warning
+            };
+            let label = left(p, row.left(), y, amount(w), pal.display(size), ink);
+            left(
+                p,
+                label.right() + 3.,
+                y + size * 0.095,
+                "W",
+                pal.display(size * 0.65),
+                ink,
+            )
+        } else {
+            left(p, row.left(), y, fmt::DASH, sans(size * 0.65), pal.muted)
+        }
+        .right();
         // Keep the scope legible before allocating room for component watts.
         // A system total and CPU + GPU are different measurements.
         let font = sans(if stacked { 11.5 } else { 12.5 });
@@ -708,55 +732,32 @@ fn amount(n: f32) -> String {
     }
 }
 
-/// The width that [`reading`] covers at the same size.
-fn reading_width(p: &Painter, value: Option<f32>, suffix: &str, size: f32) -> f32 {
-    let pal = palette(p.ctx());
-    let width = |text: &str, font| {
-        p.layout_no_wrap(text.into(), font, Color32::PLACEHOLDER)
+/// Reserve the same space whatever the current percentage.
+fn max_percent_width(p: &Painter, pal: &Palette) -> f32 {
+    if pal.id == Skin::Winamp {
+        return super::analyzer::digits_width("100.0", 36.);
+    }
+    let width = |text: &str, size| {
+        p.layout_no_wrap(text.into(), pal.display(size), Color32::PLACEHOLDER)
             .size()
             .x
     };
-    let Some(n) = value else {
-        return width(fmt::DASH, sans(size * 0.65));
-    };
-    if pal.id == Skin::Winamp && suffix == "%" {
-        return super::analyzer::digits_width(&amount(n), size);
-    }
-    width(&amount(n), pal.display(size)) + 3. + width(suffix, pal.display(size * 0.65))
+    width("100.0", 36.) + 3. + width("%", 36. * 0.65)
 }
 
-pub fn reading(
-    p: &Painter,
-    x: f32,
-    y: f32,
-    value: Option<f32>,
-    suffix: &str,
-    accent: Color32,
-    size: f32,
-) -> f32 {
+fn percentage(p: &Painter, x: f32, y: f32, value: Option<f32>, color: Color32, size: f32) {
     let pal = palette(p.ctx());
     let Some(n) = value else {
-        return left(p, x, y, fmt::DASH, sans(size * 0.65), pal.muted).right();
+        right(p, x, y, fmt::DASH, sans(size * 0.65), pal.muted);
+        return;
     };
     let value = amount(n);
-    if pal.id == Skin::Winamp && suffix == "%" && n.is_finite() && n.is_sign_positive() {
-        return super::analyzer::digits(p, pos2(x, y), &value, size, accent);
+    if pal.id == Skin::Winamp && n.is_finite() && n.is_sign_positive() {
+        super::analyzer::digits(p, pos2(x, y), &value, size, color);
+        return;
     }
-    let accent = if pal.id == Skin::Studio {
-        pal.bright
-    } else {
-        accent
-    };
-    let a = left(p, x, y, value, pal.display(size), accent);
-    left(
-        p,
-        a.right() + 3.0,
-        y + size * 0.095,
-        suffix,
-        pal.display(size * 0.65),
-        accent,
-    )
-    .right()
+    let unit = right(p, x, y + size * 0.095, "%", pal.display(size * 0.65), color);
+    right(p, unit.left() - 3., y, value, pal.display(size), color);
 }
 
 pub fn core_grid(
