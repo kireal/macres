@@ -72,7 +72,7 @@ impl Grid {
         let mut best = draft;
         let mut distance = f32::INFINITY;
         for size in Size::ALL {
-            draft.layout[index].set_size(size);
+            draft.layout.preset(index, size);
             let cells = self.cells(draft.layout);
             let (_, r) = cells.iter().find(|(i, _)| *i == index).unwrap();
             let d = self.grip(draft.layout, index, *r).center().distance_sq(pos);
@@ -108,21 +108,25 @@ impl Editor {
         if self.width_step != 0. {
             let step = std::mem::take(&mut self.width_step);
             let mut next = self.draft;
-            if next.layout[next.selected].kind == Kind::Processes {
-                next.layout.resize_card(area.width(), &cells, step);
-            }
-            for row in next.layout.chart_rows(&mut cells) {
-                let Some(col) = row.iter().position(|c| c.0 == next.selected) else {
-                    continue;
-                };
-                // Prefer the nearest neighbor with room to give.
-                let other = (0..row.len())
-                    .filter(|&i| i != col && (step < 0. || row[i].1.width() > MIN_CHART_WIDTH))
-                    .min_by_key(|&i| i.abs_diff(col));
-                if let Some(i) = other {
-                    next.layout.shift(row, col, i, step, true);
+            let owner = next.layout.width_owner(next.selected);
+            if next.layout[owner].kind == Kind::Processes {
+                let delta = if owner == next.selected { step } else { -step };
+                next.layout.resize_card(area.width(), &cells, delta);
+                cells = grid.cells(next.layout);
+            } else {
+                for row in next.layout.chart_rows(&mut cells) {
+                    let Some(col) = row.iter().position(|c| c.0 == next.selected) else {
+                        continue;
+                    };
+                    // Prefer the nearest neighbor with room to give.
+                    let other = (0..row.len())
+                        .filter(|&i| i != col && (step < 0. || row[i].1.width() > MIN_CHART_WIDTH))
+                        .min_by_key(|&i| i.abs_diff(col));
+                    if let Some(i) = other {
+                        next.layout.shift(row, col, i, step, true);
+                    }
+                    break;
                 }
-                break;
             }
             self.change(next);
         }
@@ -291,8 +295,8 @@ impl Draft {
         );
         for (n, size) in Size::ALL.into_iter().enumerate() {
             let cell = rect(x + 32. + n as f32 * 27., y - 12., 26., 24.);
-            if choice(ui, cell, id, size.label(), tile.uses(size)) {
-                next.layout[i].set_size(size);
+            if choice(ui, cell, id, size.label(), self.layout.uses(i, size)) {
+                next.layout.preset(i, size);
                 next.selected = i;
             }
         }

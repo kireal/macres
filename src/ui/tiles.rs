@@ -69,10 +69,6 @@ impl Tile {
         self.size = size;
         self.width = 0;
     }
-
-    fn uses(&self, size: Size) -> bool {
-        self.width == 0 && self.size == size
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -182,6 +178,23 @@ impl Tiles {
 
     fn multiple(&self) -> bool {
         self.iter().filter(|t| t.visible).nth(1).is_some()
+    }
+
+    // With just one chart beside Processes, both tiles share one divider.
+    fn width_owner(&self, i: usize) -> usize {
+        self.card()
+            .filter(|_| self.iter().filter(|t| t.visible).count() == 2)
+            .unwrap_or(i)
+    }
+
+    fn uses(&self, i: usize, size: Size) -> bool {
+        self[self.width_owner(i)].width == 0 && self[i].size == size
+    }
+
+    fn preset(&mut self, i: usize, size: Size) {
+        let owner = self.width_owner(i);
+        self[owner].width = 0;
+        self[i].size = size;
     }
 
     pub fn show_processes(&mut self) {
@@ -576,6 +589,10 @@ impl Tiles {
     // the remaining space. Distinct minima keep all sizes selectable
     // even with two large neighbours at the minimum window size.
     fn row_widths(&self, row: &[usize], mut available: f32) -> [f32; 3] {
+        if row.len() == 1 {
+            // The full-height card can leave just the chart minimum.
+            return [available, 0., 0.];
+        }
         let custom = row.iter().all(|&i| self[i].width > 0);
         if let [a, b] = row
             && self.processes()

@@ -263,6 +263,28 @@ fn swarm_dividers_follow_chart_rows_and_the_docked_card() {
             render(&ctx, &mut app, size, vec![key(Key::Enter)]);
             assert_eq!(app.swarm_tiles, original);
         }
+        if let Some(card) = original.card() {
+            let border = chart_dividers(&ctx)
+                .into_iter()
+                .find(|r| r.height() >= 300.)
+                .unwrap();
+            drag(
+                &mut app,
+                border.center(),
+                vec2(if card == 0 { 1000. } else { -1000. }, 0.),
+            );
+            let first = original.shown_charts()[0];
+            let chart = ctx
+                .read_response(original.chart_id(original[first].kind))
+                .unwrap()
+                .rect;
+            assert_eq!(chart.width(), MIN_CHART_WIDTH, "{layout}");
+            if charts == 1 {
+                let mut resized = app.swarm_tiles;
+                resized.preset(first, Size::Large);
+                assert_eq!(resized[card].width, 0);
+            }
+        }
         drag(&mut app, list, vec2(0., -500.));
         let height = divider(&ctx).unwrap().center().y - 69. - CHART_GAP;
         assert_eq!(height, if original.processes() { 300. } else { 264. });
@@ -276,6 +298,31 @@ fn swarm_dividers_follow_chart_rows_and_the_docked_card() {
         assert_eq!(app.list_height_delta, 0);
         assert_eq!(app.tiles, Tiles::default());
     }
+}
+
+#[test]
+fn swarm_editor_paints_custom_card_steps_in_the_same_frame() {
+    let (ctx, mut app) = fixture();
+    let size = vec2(960., 630.);
+    app.set_dashboard(true);
+    app.schedule.paused = true;
+    app.swarm_tiles[4].width = 4000;
+    app.edit_layout();
+    app.swarm_editor.as_mut().unwrap().draft.selected = 4;
+    let title_x = |out: FullOutput| {
+        labels(&out)
+            .find(|(s, _)| *s == "PROCESSES")
+            .unwrap()
+            .1
+            .left()
+    };
+    let start = title_x(render(&ctx, &mut app, size, vec![]));
+    let wider = title_x(render(&ctx, &mut app, size, vec![key(Key::Plus)]));
+    assert_eq!(wider, start - WIDTH_STEP);
+    assert_eq!(
+        title_x(render(&ctx, &mut app, size, vec![key(Key::Minus)])),
+        start
+    );
 }
 
 #[test]

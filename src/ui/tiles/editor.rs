@@ -37,12 +37,12 @@ impl Draft {
     }
 
     fn resize(&mut self, step: isize) {
-        let tile = &mut self.layout[self.selected];
+        let tile = self.layout[self.selected];
         let n = Size::ALL.iter().position(|&s| s == tile.size).unwrap();
         if tile.visible
             && let Some(&size) = n.checked_add_signed(step).and_then(|n| Size::ALL.get(n))
         {
-            tile.set_size(size);
+            self.layout.preset(self.selected, size);
         }
     }
 }
@@ -135,7 +135,8 @@ impl Editor {
             }
             let key = |k| hit(Modifiers::NONE, k);
             let mut resize = |step| {
-                if next.layout[next.selected].width == 0 {
+                let owner = next.layout.width_owner(next.selected);
+                if next.layout[owner].width == 0 {
                     next.resize(step);
                 } else {
                     // Apply the step to the actual card widths during layout.
@@ -173,8 +174,8 @@ impl Tiles {
             let mut open = ui.button("Edit Layout").clicked();
             ui.separator();
             for (size, label) in Size::ALL.into_iter().zip(["Small", "Medium", "Large"]) {
-                if ui.selectable_label(self[i].uses(size), label).clicked() {
-                    next.layout[i].set_size(size);
+                if ui.selectable_label(self.uses(i, size), label).clicked() {
+                    next.layout.preset(i, size);
                     open = true;
                 }
             }
