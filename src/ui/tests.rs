@@ -520,7 +520,7 @@ fn container_shortcuts_are_scoped_and_leave_process_state_intact() {
 }
 
 #[test]
-fn all_instrument_headers_settings_and_footer_accept_half_hour_and_hour_clicks() {
+fn instrument_headers_and_footer_accept_half_hour_and_hour_clicks() {
     let (ctx, mut app) = fixture();
     app.byte.panel_open = false;
     let size = vec2(1180., 766.);
@@ -530,7 +530,7 @@ fn all_instrument_headers_settings_and_footer_accept_half_hour_and_hour_clicks()
     for dialog in Instrument::ALL
         .into_iter()
         .map(|k| Some(Dialog::Instrument(k)))
-        .chain([Some(Dialog::Settings), None])
+        .chain([None])
     {
         app.dialog = dialog.clone();
         let _ = render(&ctx, &mut app, size, vec![]);
@@ -764,6 +764,7 @@ fn check_geometry(theme: Skin) {
             None,
             Some(Dialog::Settings),
             Some(Dialog::Guide),
+            Some(Dialog::Shortcuts),
             Some(Dialog::Licenses),
             Some(Dialog::Recording {
                 from_settings: false,
@@ -849,7 +850,7 @@ fn measure_dashboard_frames() {
             (3600, true),
         ] {
             app.window = seconds;
-            app.motion_override = if animate { Motion::On } else { Motion::Off };
+            app.motion_override = if animate { Motion::Smooth } else { Motion::Off };
             app.motion = animate;
             let mut time = vec![];
             let mut shape_count = 0;
@@ -976,8 +977,8 @@ fn measure_live_monitor() {
     // Run the same sensors and 29 ms paint schedule without a native
     // window, Metal context, vsync or presentation.
     for (motion, duration, warm_up) in [
-        (Motion::On, 4, true),
-        (Motion::On, 20, false),
+        (Motion::Smooth, 4, true),
+        (Motion::Smooth, 20, false),
         (Motion::Glide, 20, false),
         (Motion::Off, 20, false),
     ] {
@@ -2058,7 +2059,7 @@ fn glide_moves_charts_for_the_whole_interval_but_settles_readouts() {
         )
     };
     app.motion = true;
-    app.motion_override = Motion::On;
+    app.motion_override = Motion::Smooth;
     assert_eq!(progress(&mut app, 500), (1., 1.));
 
     app.motion_override = Motion::Glide;
@@ -2122,8 +2123,24 @@ fn settings_offer_glide_without_changing_guide_reactions() {
     let reactions = app.reactions_override;
     assert_eq!(app.motion_override, Motion::Glide);
     app.dialog = Some(Dialog::Settings);
+    render(&ctx, &mut app, size, vec![]);
+    let out = render(&ctx, &mut app, size, vec![]);
+    assert!(!labels(&out).any(|(s, _)| matches!(
+        s,
+        "Refresh all hosts"
+            | "History window"
+            | "Edit Layout"
+            | "Always on top"
+            | "Apple silicon sensors"
+            | "System"
+            | "On"
+    ) || s.ends_with(" reactions")));
     click_label(&ctx, &mut app, size, "Off");
     assert_eq!(app.motion_override, Motion::Off);
+    assert!(!app.motion);
+    click_label(&ctx, &mut app, size, "Smooth");
+    assert_eq!(app.motion_override, Motion::Smooth);
+    assert_eq!(app.motion, preferences::system_motion());
     click_label(&ctx, &mut app, size, "Glide");
     assert_eq!(app.motion_override, Motion::Glide);
     assert_eq!(app.motion, preferences::system_motion());

@@ -69,6 +69,7 @@ enum Dialog {
     Instrument(Instrument),
     Process(Identity),
     Settings,
+    Shortcuts,
     Licenses,
     Guide,
 }
@@ -204,7 +205,7 @@ impl App {
         let schedule = Schedule {
             paused: false,
             millis: prefs.millis,
-            gpu_sensors: prefs.sensors && !options.counters_only,
+            gpu_sensors: !options.counters_only,
         };
         glide::set_interval(ctx, schedule.millis);
         if prefs.topmost {
@@ -397,7 +398,6 @@ impl App {
             theme: self.theme.key,
             millis: self.schedule.millis,
             history: self.window,
-            sensors: self.schedule.gpu_sensors,
             motion: self.motion_override,
             byte_reactions: self.reactions_override,
             advisor: self.monitor.advising(),
@@ -1553,11 +1553,9 @@ impl eframe::App for App {
         if let Some(mut update) = inbox.latest
             && (update.ready || self.last_read.is_none())
         {
-            if self.motion_override.follows_system() || self.reactions_override.is_none() {
+            if self.motion_override != Motion::Off || self.reactions_override.is_none() {
                 let system = preferences::system_motion();
-                if self.motion_override.follows_system() {
-                    self.motion = system;
-                }
+                self.motion = self.motion_override != Motion::Off && system;
                 self.byte_reactions = self.reactions_override.unwrap_or(system);
             }
             if self.private {

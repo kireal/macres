@@ -413,6 +413,7 @@ mod tests {
             Dialog::Viewer,
             Dialog::Swarm,
             Dialog::Settings,
+            Dialog::Shortcuts,
             Dialog::Licenses,
             Dialog::Recording {
                 from_settings: false,

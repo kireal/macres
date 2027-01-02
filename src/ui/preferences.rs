@@ -50,7 +50,6 @@ pub(super) struct Preferences {
     pub local_containers: bool,
     pub viewer_port: u16,
     pub viewer_host: String,
-    pub sensors: bool,
     pub motion: Motion,
     /// None follows the Mac's Reduce Motion setting across launches.
     pub byte_reactions: Option<bool>,
@@ -64,43 +63,41 @@ pub(super) struct Preferences {
 /// How charts and meters move between readings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Motion {
-    /// Follow the Mac's Reduce Motion setting across launches.
-    System,
-    /// A short slide when a reading arrives, then rest.
-    On,
+    Off,
+    /// Slide briefly after a reading arrives.
+    Smooth,
     /// Scroll charts for the whole interval between readings.
     #[default]
     Glide,
-    Off,
 }
 impl Motion {
-    pub const ALL: [Self; 4] = [Self::System, Self::On, Self::Glide, Self::Off];
+    pub const ALL: [Self; 3] = [Self::Off, Self::Smooth, Self::Glide];
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::System => "System",
-            Self::On => "On",
-            Self::Glide => "Glide",
             Self::Off => "Off",
+            Self::Smooth => "Smooth",
+            Self::Glide => "Glide",
         }
-    }
-    pub fn follows_system(self) -> bool {
-        matches!(self, Self::System | Self::Glide)
     }
 
     pub fn enabled(self) -> bool {
-        self == Self::On || self.follows_system() && system_motion()
+        self != Self::Off && system_motion()
     }
-    // On and Off keep the values written by earlier versions.
+
+    // Older builds know the short slide that follows Reduce Motion as System.
     fn key(self) -> &'static str {
         match self {
-            Self::System => "system",
-            Self::On => "true",
-            Self::Glide => "glide",
             Self::Off => "false",
+            Self::Smooth => "system",
+            Self::Glide => "glide",
         }
     }
+
     fn parse(value: &str) -> Option<Self> {
+        if value == "true" {
+            return Some(Self::Smooth);
+        }
         Self::ALL.into_iter().find(|m| m.key() == value)
     }
 }
@@ -126,7 +123,6 @@ impl Default for Preferences {
             local_containers: false,
             viewer_port: 8787,
             viewer_host: String::new(),
-            sensors: true,
             motion: Motion::default(),
             byte_reactions: None,
             advisor: false,
@@ -214,7 +210,6 @@ impl Preferences {
                         .filter(|v| WINDOWS.contains(v))
                         .unwrap_or(p.history)
                 }
-                "gpu_sensors" => p.sensors = val.parse().unwrap_or(p.sensors),
                 "motion" => p.motion = Motion::parse(val).unwrap_or(p.motion),
                 "byte_reactions" => p.byte_reactions = val.parse().ok(),
                 "advisor" => p.advisor = val.parse().unwrap_or(false),
@@ -257,7 +252,7 @@ impl Preferences {
     }
     fn encode(&self) -> String {
         format!(
-            "theme={}{}\nsidebar={}\ntiles={}\ninterval_ms={}\nhistory_s={}\nrecording={}\nbackground_swarm={}\nlocal_containers={}\nviewer_port={}\nviewer_host={}\ngpu_sensors={}\nmotion={}\nbyte_reactions={}\nadvisor={}\nbyte={}\nlookback_s={}\ngroup={}\npin={}\nsort={}\ndescending={}\n",
+            "theme={}{}\nsidebar={}\ntiles={}\ninterval_ms={}\nhistory_s={}\nrecording={}\nbackground_swarm={}\nlocal_containers={}\nviewer_port={}\nviewer_host={}\nmotion={}\nbyte_reactions={}\nadvisor={}\nbyte={}\nlookback_s={}\ngroup={}\npin={}\nsort={}\ndescending={}\n",
             if matches!(self.theme, ThemeKey::Local(_)) {
                 "local:"
             } else {
@@ -273,7 +268,6 @@ impl Preferences {
             self.local_containers,
             self.viewer_port,
             self.viewer_host,
-            self.sensors,
             self.motion.key(),
             self.byte_reactions
                 .map_or("system", |on| if on { "true" } else { "false" }),
@@ -410,7 +404,6 @@ impl Preferences {
             swarm_tiles,
             millis,
             history,
-            sensors,
             motion,
             byte_reactions,
             advisor,
@@ -613,7 +606,7 @@ mod tests {
         }
     }
     #[test]
-    fn unrelated_changes_preserve_system_motion_and_explicit_overrides() {
+    fn legacy_chart_modes_map_to_the_three_visible_choices() {
         assert_eq!(Preferences::parse("").motion, Motion::Glide);
         for motion in Motion::ALL {
             let settings = Preferences {
@@ -628,8 +621,8 @@ mod tests {
             Preferences::parse("motion=false\nmotion=bad").motion,
             Motion::Off
         );
-        assert_eq!(Preferences::parse("motion=system").motion, Motion::System);
-        assert_eq!(Preferences::parse("motion=true").motion, Motion::On);
+        assert_eq!(Preferences::parse("motion=system").motion, Motion::Smooth);
+        assert_eq!(Preferences::parse("motion=true").motion, Motion::Smooth);
     }
     #[test]
     fn older_preferences_keep_byte_independent_of_chart_motion() {
@@ -727,14 +720,19 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
     #[test]
-    fn local_settings_round_trip_even_with_sensor_opt_out() {
+    fn obsolete_sensor_setting_is_ignored() {
+        let prefs = Preferences::parse("gpu_sensors=false\ninterval_ms=5000\n");
+        assert_eq!(prefs.millis, 5000);
+        assert!(!prefs.encode().contains("gpu_sensors"));
+    }
+    #[test]
+    fn local_settings_round_trip() {
         let mut settings = Preferences {
             history: 900,
             recording: crate::archive::Mode::Processes,
             viewer_port: 9800,
             viewer_host: "monitor.example.org".into(),
             background_swarm: true,
-            sensors: false,
             motion: Motion::Glide,
             millis: 500,
             grouped: true,

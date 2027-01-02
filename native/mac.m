@@ -347,23 +347,24 @@ void mr_menu(void (*dispatch)(uint32_t)) {
         NSMenu *view = submenu(@"View");
         [view addItem:action(@"Dashboard", @"0", 0)];
         [view addItem:action(@"Edit Layout…", @"l", 17)];
+        [view addItem:action(@"Pause or Resume Sampling", @"p", 11)];
         [view addItem:NSMenuItem.separatorItem];
         NSArray *names = @[@"CPU", @"GPU", @"Memory", @"Power", @"Network", @"Disk I/O"];
         for (NSInteger i = 1; i <= 6; i++)
             [view addItem:action(names[i-1], [@(i) stringValue], i)];
         [view addItem:NSMenuItem.separatorItem];
-        [view addItem:action(@"Filter List…", @"f", 7)];
         [view addItem:action(@"Full Process List", @"7", 8)];
         [view addItem:action(@"Containers", @"8", 13)];
-        [view addItem:action(@"Swarm", @"k", 15)];
-        [view addItem:action(@"Swarm Report…", @"r", 16)];
         appPatterns = action(@"App Patterns", @"9", 14);
         [view addItem:appPatterns];
         askGuide = action(@"Ask Byte…", @"b", 9);
         [view addItem:askGuide];
         [view addItem:NSMenuItem.separatorItem];
-        [view addItem:action(@"Pause or Resume Sampling", @"p", 11)];
+        [view addItem:action(@"Filter List…", @"f", 7)];
         [view addItem:action(@"Group by Application", @"g", 12)];
+        [view addItem:NSMenuItem.separatorItem];
+        [view addItem:action(@"Swarm", @"k", 15)];
+        [view addItem:action(@"Swarm Report…", @"r", 16)];
         NSMenu *window = submenu(@"Window");
         [window addItemWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
         [window addItemWithTitle:@"Zoom" action:@selector(performZoom:) keyEquivalent:@""];

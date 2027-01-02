@@ -463,7 +463,7 @@ impl Picker {
             let name = rect(
                 tile.left() + 8.,
                 y - 9.,
-                tile.width() - if selected { 32. } else { 16. },
+                tile.width() - if selected { 37. } else { 16. },
                 18.,
             );
             let font = sans(13.5);

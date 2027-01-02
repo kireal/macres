@@ -82,13 +82,12 @@ fn pointer(pos: Pos2, button: PointerButton, pressed: bool) -> Vec<Event> {
 }
 
 #[test]
-fn settings_drag_resize_hide_restore_and_reset_at_small_size() {
+fn footer_drag_resize_hide_restore_and_reset_at_small_size() {
     let (ctx, mut app) = fixture();
     let size = vec2(960., 630.);
     app.schedule.paused = true;
     app.table.expanded = true;
-    app.dialog = Some(Dialog::Settings);
-    click_label(&ctx, &mut app, size, "Edit Layout");
+    click_label(&ctx, &mut app, size, "Layout");
     assert!(app.tile_editor.is_some() && !app.table.expanded && app.dialog.is_none());
     let frame = render(&ctx, &mut app, size, vec![]);
     let at = |s| {
@@ -497,8 +496,7 @@ fn swarm_and_local_edits_keep_separate_drafts_and_shortcuts() {
     assert!(app.swarm_tiles.processes() && app.swarm_editor.is_none());
     assert_eq!(app.swarm_tiles[0].size, Size::Small);
     assert_eq!(app.tiles, Tiles::default());
-    app.dialog = Some(Dialog::Settings);
-    click_label(&ctx, &mut app, size, "Edit Layout");
+    click_label(&ctx, &mut app, size, "Layout");
     click_label(&ctx, &mut app, size, "Presets");
     click_label(&ctx, &mut app, size, "Hosts only");
     click_label(&ctx, &mut app, size, "Done");

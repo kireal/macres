@@ -1,5 +1,5 @@
 //! All counters live on the sampler thread. The lightweight path remains
-//! useful when IOReport/SMC is unavailable or the user disables sensors.
+//! useful when IOReport/SMC is unavailable or --counters-only is requested.
 use super::{
     Sample,
     gpu::{Gpu, GraphicsSampler},

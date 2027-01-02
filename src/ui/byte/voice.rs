@@ -817,14 +817,8 @@ fn temperatures(r: &Report, chip: Option<Topic>) -> Speech {
             0,
             format!("My highest reading for the main GPU was {g:.0}°C."),
         ),
-        _ if chip == Some(Gpu) => say(
-            0,
-            "I have no GPU temperature readings. Check Apple silicon sensors in Settings.",
-        ),
-        _ => say(
-            0,
-            "I have no matching temperature readings. Enable Apple silicon sensors in Settings.",
-        ),
+        _ if chip == Some(Gpu) => say(0, "No GPU temperature was reported in this window."),
+        _ => say(0, "I have no matching temperature readings in this window."),
     }
 }
 
