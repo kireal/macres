@@ -169,26 +169,15 @@ impl View {
                 + 1,
         )
     }
-    pub fn transition_at(&self) -> Option<Instant> {
-        self.board.changed
+    pub fn combined_source(&self) -> glide::Source<'_> {
+        glide::Source {
+            history: &self.board.history,
+            changed: self.board.changed,
+        }
     }
 }
-fn animated(trace: &Trace, current: Option<f32>, tween: f32) -> Option<f32> {
-    let end = current?;
-    let prior = trace
-        .data
-        .points
-        .iter()
-        .rev()
-        .nth(1)
-        .filter(|p| p.0 <= crate::history::MAX_INTERVAL)
-        .and_then(|p| p.1)
-        .unwrap_or(end);
-    Some(lerp(prior..=end, tween))
-}
-
 impl View {
-    pub fn overview_graph(&self, ui: &Ui, area: Rect, chart: Instrument, window: u64, tween: f32) {
+    pub fn overview_graph(&self, ui: &Ui, area: Rect, chart: Instrument, window: u64, glide: f32) {
         let pal = palette(ui.ctx());
         let board = &self.board;
         let summary = board.totals;
@@ -265,7 +254,7 @@ impl View {
             tip.on_hover_text(format!("{hint}\n{names}"));
         }
         let make = |metric, name, color| {
-            Trace::new(h, window, name, metric, color, tween).scope(chart::marker::Scope::Swarm)
+            Trace::new(h, window, name, metric, color, glide).scope(chart::marker::Scope::Swarm)
         };
         let pair = match metric {
             Metric::Read => Some([
@@ -287,7 +276,7 @@ impl View {
                 let x = x + idx as f32 * width;
                 let v = match selected {
                     Some(hit) => hit.value(trace),
-                    None => animated(trace, detail::readout(d, trace.metric), tween),
+                    None => detail::readout(d, trace.metric),
                 };
                 let text = left(p, x, value_y, trace.name, sans(12.5), pal.muted);
                 let slot = rect(
@@ -318,7 +307,7 @@ impl View {
             let selected = draw_graph(ui, plot, std::slice::from_ref(&trace), false, true);
             let value = match selected {
                 Some(hit) => hit.value(&trace),
-                None => animated(&trace, detail::readout(d, metric), tween),
+                None => detail::readout(d, metric),
             };
             let big = left(p, x, value_y, fmt::percent(value), pal.display(35.), color);
             let label = if let Some(hit) = selected {

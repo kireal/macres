@@ -47,7 +47,7 @@ pub(super) fn advisor_fixture() -> (egui::Context, App) {
 
 // Keep the pixel font, Byte's copy and the full five-tile layout stable
 // for geometry and interaction tests. launch_fixture uses real defaults.
-fn fixture_with_still(still: bool) -> (egui::Context, App) {
+pub(super) fn fixture_with_still(still: bool) -> (egui::Context, App) {
     let (ctx, mut app) = launch_fixture(still, "");
     app.theme = Skin::Night.design();
     app.theme.install(&ctx);
@@ -849,6 +849,7 @@ fn measure_dashboard_frames() {
             (3600, true),
         ] {
             app.window = seconds;
+            app.motion_override = if animate { Motion::On } else { Motion::Off };
             app.motion = animate;
             let mut time = vec![];
             let mut shape_count = 0;
@@ -972,12 +973,16 @@ fn measure_live_monitor() {
     let mut frame = eframe::Frame::_new_kittest();
     let size = vec2(1760., 930.);
     let threads = std::thread::available_parallelism().unwrap().get();
-    // Use a repeatable schedule. Run the normal sensor pipeline and render a
-    // 215 ms transition with the same 29 ms pacing as the interactive app.
-    // No native window, Metal context, vsync or presentation is involved.
-    for (motion, duration, warm_up) in [(true, 4, true), (true, 20, false), (false, 12, false)] {
-        app.motion_override = Some(motion);
-        app.motion = motion;
+    // Run the same sensors and 29 ms paint schedule without a native
+    // window, Metal context, vsync or presentation.
+    for (motion, duration, warm_up) in [
+        (Motion::On, 4, true),
+        (Motion::On, 20, false),
+        (Motion::Glide, 20, false),
+        (Motion::Off, 20, false),
+    ] {
+        app.motion_override = motion;
+        app.motion = motion.enabled();
         let mut last = app.last_read;
         let mut frames = 0;
         let mut ticks = 0;
@@ -998,7 +1003,7 @@ fn measure_live_monitor() {
                 let meshes = ctx.tessellate(o.shapes, o.pixels_per_point);
                 assert!(!meshes.is_empty());
                 frames += 1;
-                drawing = app.transition < 1.;
+                drawing = app.transition < 1. || app.glide < 1.;
             }
             std::thread::sleep(Duration::from_millis(29));
         }
@@ -1008,7 +1013,7 @@ fn measure_live_monitor() {
             continue;
         }
         assert!(ticks > 0 && !app.table.rows.is_empty());
-        if !motion {
+        if motion == Motion::Off {
             assert_eq!(frames, ticks, "still mode must draw once per sample");
         }
         assert!(app.byte_docked(&ctx) && app.byte.journal.report(900).covered > 0.);
@@ -1017,7 +1022,7 @@ fn measure_live_monitor() {
         let rows = app.table.rows.len();
         let sensors = collection / ticks as f32;
         eprintln!(
-            "live motion={motion} {elapsed:.2}s · {ticks} ticks · {frames} frames · {rows} processes · {sensors:.2} ms collection elapsed · {used:.4} CPU seconds · {machine:.3}% of {threads} logical CPUs"
+            "live motion={motion:?} {elapsed:.2}s · {ticks} ticks · {frames} frames · {rows} processes · {sensors:.2} ms collection elapsed · {used:.4} CPU seconds · {machine:.3}% of {threads} logical CPUs"
         );
     }
 }
@@ -2033,4 +2038,94 @@ fn a_named_highlight_opens_one_match_or_filters_to_every_instance() {
     app.follow(crate::ui::byte::Lead::Name("Closed app".into()));
     assert!(app.dialog.is_none());
     assert_eq!(app.table.filter, "Closed app");
+}
+
+#[test]
+fn glide_moves_charts_for_the_whole_interval_but_settles_readouts() {
+    let (ctx, mut app) = fixture_with_still(false);
+    let now = Instant::now();
+    app.history = History::default();
+    for age in [2000, 1000, 0] {
+        let at = now - Duration::from_millis(age);
+        app.history.push(at, &app.sample);
+    }
+    let progress = |app: &mut App, ms| {
+        app.last_read = Some(now);
+        app.transition(
+            &ctx,
+            now + Duration::from_millis(ms),
+            app.chart_motion(&ctx),
+        )
+    };
+    app.motion = true;
+    app.motion_override = Motion::On;
+    assert_eq!(progress(&mut app, 500), (1., 1.));
+
+    app.motion_override = Motion::Glide;
+    let (early, readout) = progress(&mut app, 100);
+    assert_eq!(early, 0.1);
+    assert!(readout < 1.);
+    let (middle, readout) = progress(&mut app, 500);
+    assert_eq!(middle, 0.5);
+    assert_eq!(readout, 1.);
+    // A late reading must not push the curve beyond its resting place.
+    assert_eq!(progress(&mut app, 1500), (1., 1.));
+    app.schedule.paused = true;
+    assert_eq!(progress(&mut app, 500), (1., 1.));
+    app.schedule.paused = false;
+
+    app.dialog = Some(Dialog::Settings);
+    assert_eq!(progress(&mut app, 500), (1., 1.));
+    app.dialog = None;
+    app.table.expanded = true;
+    assert_eq!(progress(&mut app, 500), (1., 1.));
+    app.table.expanded = false;
+
+    // There is no interval to scroll across after a gap in sampling.
+    app.history.push(now + Duration::from_secs(60), &app.sample);
+    assert_eq!(progress(&mut app, 500), (1., 1.));
+}
+
+#[test]
+fn glide_keeps_moving_when_the_refresh_interval_changes() {
+    let (ctx, mut app) = fixture_with_still(false);
+    let read = Instant::now();
+    for at in [read - Duration::from_secs(1), read] {
+        app.history.push(at, &app.sample);
+    }
+    app.last_read = Some(read);
+    let progress = |app: &App, ms| {
+        app.transition(&ctx, read + Duration::from_millis(ms), Motion::Glide)
+            .0
+    };
+    assert_eq!(progress(&app, 250), 0.25);
+    app.set_interval(&ctx, 5000);
+    assert_eq!(progress(&app, 250), 0.25);
+    // Halfway from the switch to the new deadline, half the remaining
+    // distance has scrolled. The old one-second deadline must not stop it.
+    assert_eq!(progress(&app, 2625), 0.625);
+    assert_eq!(progress(&app, 5000), 1.);
+
+    let next = read + Duration::from_secs(5);
+    app.history.push(next, &app.sample);
+    app.last_read = Some(next);
+    assert_eq!(progress(&app, 5250), 0.05);
+    app.set_interval(&ctx, 500);
+    assert_eq!(progress(&app, 5250), 0.05);
+    assert_eq!(progress(&app, 5500), 1.);
+}
+
+#[test]
+fn settings_offer_glide_without_changing_guide_reactions() {
+    let (ctx, mut app) = fixture_with_still(false);
+    let size = vec2(1370., 840.);
+    let reactions = app.reactions_override;
+    assert_eq!(app.motion_override, Motion::Glide);
+    app.dialog = Some(Dialog::Settings);
+    click_label(&ctx, &mut app, size, "Off");
+    assert_eq!(app.motion_override, Motion::Off);
+    click_label(&ctx, &mut app, size, "Glide");
+    assert_eq!(app.motion_override, Motion::Glide);
+    assert_eq!(app.motion, preferences::system_motion());
+    assert_eq!(app.reactions_override, reactions);
 }

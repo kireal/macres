@@ -10,7 +10,7 @@ mod overview;
 mod tests;
 mod trees;
 
-use super::{Pane, chart, format as fmt, glyph::Glyph, reader::Reader, style::*};
+use super::{Pane, chart, format as fmt, glide, glyph::Glyph, reader::Reader, style::*};
 use crate::{
     history::{History, Metric, percent},
     swarm::{
@@ -193,6 +193,15 @@ impl Peer {
             self.stream.clear();
         }
         self.status = incoming;
+    }
+    fn source(&self) -> glide::Source<'_> {
+        glide::Source {
+            history: &self.history,
+            changed: match self.status {
+                Status::Live(at, _) if !self.held => Some(at),
+                _ => None,
+            },
+        }
     }
     fn data(&self, now: Instant, paused: bool) -> Option<Reading> {
         if let Status::Live(at, data) = self.status

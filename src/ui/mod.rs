@@ -9,12 +9,13 @@ mod dashboard;
 mod detail;
 mod fleets;
 mod format;
+mod glide;
 mod glyph;
 mod menu;
 mod preferences;
 mod reader;
 mod report;
-use preferences::Preferences;
+use preferences::{Motion, Preferences};
 mod settings;
 mod studio;
 mod style;
@@ -114,10 +115,11 @@ pub struct App {
     tile_editor: Option<tiles::Editor>,
     swarm_tiles: tiles::Tiles,
     swarm_editor: Option<tiles::Editor>,
-    motion_override: Option<bool>,
+    motion_override: Motion,
     motion: bool,
     reactions_override: Option<bool>,
     byte_reactions: bool,
+    glide: f32,
     transition: f32,
     prior_cores: Vec<f32>,
     private: bool,
@@ -204,6 +206,7 @@ impl App {
             millis: prefs.millis,
             gpu_sensors: prefs.sensors && !options.counters_only,
         };
+        glide::set_interval(ctx, schedule.millis);
         if prefs.topmost {
             ctx.send_viewport_cmd(ViewportCommand::WindowLevel(WindowLevel::AlwaysOnTop));
         }
@@ -293,11 +296,11 @@ impl App {
                 && saves_view_preferences(&options.view))
             .then(|| prefs.clone()),
             motion_override: if options.still {
-                Some(false)
+                Motion::Off
             } else {
                 prefs.motion
             },
-            motion: !options.still && prefs.motion.unwrap_or_else(preferences::system_motion),
+            motion: !options.still && prefs.motion.enabled(),
             reactions_override: if options.still {
                 Some(false)
             } else {
@@ -307,6 +310,7 @@ impl App {
                 && prefs
                     .byte_reactions
                     .unwrap_or_else(preferences::system_motion),
+            glide: 1.0,
             transition: 1.0,
             prior_cores: Vec::new(),
             private: options.private && options.snapshot.is_some(),
@@ -376,6 +380,7 @@ impl App {
             data: &self.sample,
             history: &self.history,
             seconds: self.window,
+            glide: self.glide,
             tween: self.transition,
             previous_cores: &self.prior_cores,
         }
@@ -409,6 +414,13 @@ impl App {
         }
         self.preferences = Some(prefs);
         true
+    }
+    fn set_interval(&mut self, ctx: &egui::Context, millis: u64) {
+        if self.schedule.millis != millis {
+            self.schedule.millis = millis;
+            self.monitor.change(self.schedule);
+            glide::set_interval(ctx, millis);
+        }
     }
     fn toggle_pause(&mut self) {
         self.schedule.paused = !self.schedule.paused;
@@ -1121,8 +1133,7 @@ impl App {
                     &format::refresh(ms),
                     ms == self.schedule.millis,
                 ) {
-                    self.schedule.millis = ms;
-                    self.monitor.change(self.schedule);
+                    self.set_interval(ui.ctx(), ms);
                     ui.close();
                 }
             }
@@ -1349,31 +1360,50 @@ impl App {
         self.history_picker(ui, rect(x, y - 14., RANGE_WIDTH, 28.), "duration");
     }
 
-    fn transition(&self, ctx: &egui::Context) -> f32 {
+    // Only visible charts may request frames. Sampling and the viewer never
+    // have to wait for an animation to finish.
+    fn chart_motion(&self, ctx: &egui::Context) -> Motion {
         if !self.motion
             || self.schedule.paused
             || self.waiting_since.is_some()
             || ctx.input(|i| i.viewport().visible() == Some(false))
             || self.capture.is_some()
-            || !matches!(self.dialog, Some(Dialog::Instrument(_)))
-                && (self.table.expanded || self.dialog.is_some())
+            || self.dialog == Some(Dialog::Report) && !self.report.tasks_live()
         {
-            return 1.0;
-        }
-        let stamp = if self.swarm.combined() && self.dialog.is_none() {
-            self.swarm.transition_at()
+            Motion::Off
         } else {
-            self.last_read
-        };
-        let Some(last) = stamp else {
-            return 1.0;
-        };
-        let t = (last.elapsed().as_secs_f32() / 0.215).clamp(0.0, 1.0);
-        if t < 1.0 {
-            // Bounded burst on new data only. No continuous animation loop.
-            ctx.request_repaint_after(Duration::from_millis(29));
+            self.motion_override
         }
-        t * t * (3.0 - 2.0 * t)
+    }
+
+    fn local_source(&self) -> glide::Source<'_> {
+        glide::Source {
+            history: &self.history,
+            changed: self.last_read,
+        }
+    }
+
+    fn transition(&self, ctx: &egui::Context, now: Instant, motion: Motion) -> (f32, f32) {
+        if self.table.expanded || self.dialog.is_some() || motion == Motion::Off {
+            return (1., 1.);
+        }
+        let combined = self.swarm_dashboard();
+        let (tiles, source) = if combined {
+            (&self.swarm_tiles, self.swarm.combined_source())
+        } else {
+            (&self.tiles, self.local_source())
+        };
+        if !tiles.has_charts() {
+            return (1., 1.);
+        }
+        // Combined tiles show measured numbers and have no easing meters.
+        if combined && motion == Motion::Glide {
+            return (
+                source.scroll(ctx, self.window, now, ctx.content_rect().width()),
+                1.,
+            );
+        }
+        source.progress(ctx, self.window, now, motion)
     }
 
     fn screenshot(&mut self, ctx: &egui::Context) {
@@ -1523,9 +1553,11 @@ impl eframe::App for App {
         if let Some(mut update) = inbox.latest
             && (update.ready || self.last_read.is_none())
         {
-            if self.motion_override.is_none() || self.reactions_override.is_none() {
+            if self.motion_override.follows_system() || self.reactions_override.is_none() {
                 let system = preferences::system_motion();
-                self.motion = self.motion_override.unwrap_or(system);
+                if self.motion_override.follows_system() {
+                    self.motion = system;
+                }
                 self.byte_reactions = self.reactions_override.unwrap_or(system);
             }
             if self.private {
@@ -1572,7 +1604,16 @@ impl eframe::App for App {
         }
         self.menu(&ctx);
         self.keyboard(&ctx);
-        self.transition = self.transition(&ctx);
+        let motion = self.chart_motion(&ctx);
+        (self.glide, self.transition) = self.transition(&ctx, Instant::now(), motion);
+        // A modal sheet can show its own moving charts. Don't schedule
+        // repaints for a list or task history behind it.
+        let background = if self.dialog.is_none() {
+            motion
+        } else {
+            Motion::Off
+        };
+        background.set_for_frame(&ctx);
         fill(ui.painter(), r, pal.base);
         // Export only the requested sheet. Keep the live process table out of the PNG.
         if self.capture.is_some()
@@ -1648,9 +1689,13 @@ impl eframe::App for App {
             Pane::Swarm => {
                 let (color, status) = self.status(&ctx);
                 let local = (status, color);
+                let source = glide::Source {
+                    history: &self.history,
+                    changed: self.last_read,
+                };
                 match self
                     .swarm
-                    .show(ui, body, &mut self.table.expanded, local, &self.history)
+                    .show(ui, body, &mut self.table.expanded, local, source)
                 {
                     swarm::Action::Pane(pane) => {
                         if pane == Pane::Processes {
@@ -1684,6 +1729,9 @@ impl eframe::App for App {
             ),
         );
         let shareable = shareable && self.can_mirror();
+        if self.dialog.is_some() {
+            motion.set_for_frame(&ctx);
+        }
         self.dialogs(&ctx);
         if self.dialog != Some(Dialog::Report) {
             self.report.dismiss();

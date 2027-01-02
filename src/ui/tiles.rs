@@ -134,6 +134,11 @@ impl Tiles {
         }))
     }
 
+    pub fn has_charts(&self) -> bool {
+        self.iter()
+            .any(|tile| tile.visible && matches!(tile.kind, Kind::Chart(_)))
+    }
+
     pub fn processes(&self) -> bool {
         self.iter().any(|t| t.kind == Kind::Processes && t.visible)
     }
@@ -412,7 +417,7 @@ impl App {
                 Kind::Processes => self.swarm_processes(ui, panel),
                 Kind::Chart(chart) if swarm => {
                     self.swarm
-                        .overview_graph(ui, panel, chart, self.window, self.transition);
+                        .overview_graph(ui, panel, chart, self.window, self.glide);
                 }
                 Kind::Chart(chart) => {
                     if self.dashboard().instrument(ui, panel, chart) {

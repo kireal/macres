@@ -84,36 +84,15 @@ fn layout(area: Rect) -> [Rect; 6] {
     })
 }
 
-fn cpu_plot(p: &Painter, r: Rect, h: &History) {
+fn cpu_plot(p: &Painter, r: Rect, source: glide::Source<'_>) {
     let pal = palette(p.ctx());
     if r.width() < 18. {
         return;
     }
-    let trace = h.series(Metric::Cpu, 60);
-    let p = p.with_clip_rect(r.intersect(p.clip_rect()));
-    let mut prev = None;
-    let mut last = None;
-    hline(&p, r.left(), r.bottom() - 1., r.width(), pal.line);
-    for (age, cpu) in &trace.points {
-        let Some(pct) = cpu else {
-            prev = None;
-            continue;
-        };
-        let pos = pos2(
-            r.right() - 3. - (*age / trace.seconds) * (r.width() - 5.),
-            r.bottom() - 2. - (r.height() - 4.) * pct.clamp(0., 100.) / 100.,
-        );
-        if let Some((a, t)) = prev
-            && t - age <= crate::history::MAX_INTERVAL
-        {
-            p.line_segment([a, pos], Stroke::new(1.45, pal.accent));
-        }
-        prev = Some((pos, *age));
-        last = Some(pos);
-    }
-    if let Some(pos) = last {
-        fill(&p, Rect::from_center_size(pos, vec2(3., 3.)), pal.accent);
-    }
+    hline(p, r.left(), r.bottom() - 1., r.width(), pal.line);
+    let glide = source.glide(p.ctx(), 60, Instant::now(), r.width());
+    let trace = chart::Trace::new(source.history, 60, "CPU", Metric::Cpu, pal.accent, glide);
+    chart::sparkline(p, r, &trace, 100.);
 }
 
 fn io_pair(p: &Painter, cell: Rect, values: Option<[u64; 2]>, network: bool) {
@@ -144,11 +123,14 @@ fn io_pair(p: &Painter, cell: Rect, values: Option<[u64; 2]>, network: bool) {
     }
 }
 
-fn counters(p: &Painter, cells: &[Rect; 6], data: Reading, history: &History) {
+fn counters(p: &Painter, cells: &[Rect; 6], data: Reading, source: glide::Source<'_>) {
     let pal = palette(p.ctx());
     let y = cells[1].center().y;
     let cpu = cells[1];
-    let cap = left(
+    // The graph keeps its place and width as the number gains a digit.
+    let slot = p.layout_no_wrap("100.0%".into(), mono(14.), pal.text);
+    let plot = cpu.left() + slot.size().x + 10.;
+    left(
         p,
         cpu.left(),
         y,
@@ -161,16 +143,7 @@ fn counters(p: &Painter, cells: &[Rect; 6], data: Reading, history: &History) {
         },
     );
     if data.cpu.is_some() {
-        cpu_plot(
-            p,
-            rect(
-                cap.right() + 10.,
-                y - 15.,
-                cpu.right() - cap.right() - 17.,
-                30.,
-            ),
-            history,
-        );
+        cpu_plot(p, rect(plot, y - 15., cpu.right() - plot - 7., 30.), source);
     }
     let ram = cells[2];
     if let Some([used, total]) = data.memory {
@@ -431,7 +404,7 @@ impl View {
         row: Rect,
         idx: usize,
         local: (&'static str, Tone),
-        history: &History,
+        source: glide::Source<'_>,
     ) -> Action {
         let pal = palette(ui.ctx());
         let p = ui.painter();
@@ -508,7 +481,7 @@ impl View {
         let mut retry = false;
         if let Some(peer) = peer {
             if let Some(data) = peer.data(now, self.paused) {
-                counters(p, &cells, data, &peer.history);
+                counters(p, &cells, data, peer.source());
             } else {
                 let info = Rect::from_min_max(cells[1].min, cells[5].left_bottom());
                 fit(
@@ -570,7 +543,7 @@ impl View {
             }
         } else {
             let data = self.local_data(local.0).unwrap_or_default();
-            counters(p, &cells, data, history);
+            counters(p, &cells, data, source);
             if response
                 .on_hover_text("Local readings. Click to compare all four graphs.")
                 .clicked()
@@ -591,7 +564,7 @@ impl View {
         r: Rect,
         expanded: &mut bool,
         local: (&'static str, Tone),
-        history: &History,
+        source: glide::Source<'_>,
     ) -> Action {
         let pal = palette(ui.ctx());
         panel(ui.painter(), r, pal.edge, pal.panel);
@@ -623,7 +596,7 @@ impl View {
         };
         let row_h = (body.height() / visible_rows).max(38.);
         let pinned = body.with_max_y(body.top() + row_h);
-        let a = self.one_row(ui, pinned, 0, local, history);
+        let a = self.one_row(ui, pinned, 0, local, source);
         if !matches!(a, Action::None) {
             action = a;
         }
@@ -657,7 +630,7 @@ impl View {
                     if !ui.is_rect_visible(row) {
                         continue;
                     }
-                    let a = self.one_row(ui, row, idx, local, history);
+                    let a = self.one_row(ui, row, idx, local, source);
                     if !matches!(a, Action::None) {
                         action = a;
                     }

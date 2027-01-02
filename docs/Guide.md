@@ -392,7 +392,11 @@ Byte checks about every ten seconds. Some findings can appear after 15–30 seco
 
 In **MacRes 0.6.2** or later, press `⌘,` or `F1` and choose a portrait under **Theme** to change the dashboard and its companion. macOS is the default. You can [compare all five designs](Themes.md), [create your own pack](Themes.md#extend-the-collection) or [use the local theme skill](Themes.md#install-the-local-theme-skill). When local packs are available, choose **Local** above the portraits. Select a theme again to reload edits. Switching themes preserves your tile layout, graph range, filter, pause state and conversation.
 
-Choose a sample interval of 0.5, 1, 2 or 5 seconds for all hosts. **Smooth updates** animates charts and meters. With **Advisor** on, the **reactions** setting takes the current guide’s name and controls the portrait separately. Both follow the Mac’s Reduce Motion preference when set to **System**. Turn smooth updates off and leave reactions on to keep the guide responsive between readings, even at five-second intervals. MacRes keeps sampling in the background while the computer is awake. Pause to stop sampling, the network helper and any Swarm connections. On resume, a fresh pair of samples supplies the first rates.
+Choose a sample interval of 0.5, 1, 2 or 5 seconds for all hosts. In **Settings → Smooth updates**, **Glide** scrolls charts between readings and is the default for new profiles. **On** uses a short slide and less CPU. **System** uses the short slide when macOS allows motion. Both **Glide** and **System** respect Reduce Motion. **Off** shows each new reading immediately.
+
+When **Advisor** is on, the **reactions** setting takes the guide’s name. It controls the portrait independently of the charts and follows Reduce Motion when set to **System**.
+
+MacRes keeps sampling in the background while the computer is awake. Pause to stop sampling, the network helper and any Swarm connections. On resume, a fresh pair of samples supplies the first rates.
 
 From 0.6.1, closing the window hides MacRes. Sampling, recording and viewer sharing continue. Click its Dock icon to return, or press `⌘Q` to quit. In earlier versions, closing the window quits.
 

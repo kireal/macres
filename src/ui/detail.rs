@@ -253,7 +253,10 @@ impl App {
                                 ui,
                                 content,
                                 *idx,
-                                &self.history,
+                                glide::Source {
+                                    history: &self.history,
+                                    changed: self.last_read
+                                },
                                 self.window,
                                 local
                             ),
@@ -425,7 +428,14 @@ impl App {
                             false,
                         );
                         content.set_top(content.top() + 11.0);
-                        self.dashboard().detail(ui, content, kind);
+                        let mut dashboard = self.dashboard();
+                        (dashboard.glide, dashboard.tween) = self.local_source().progress(
+                            ctx,
+                            self.window,
+                            Instant::now(),
+                            Motion::for_frame(ctx),
+                        );
+                        dashboard.detail(ui, content, kind);
                     }
                 }
             });
@@ -696,8 +706,7 @@ impl App {
                 &fmt::refresh(ms),
                 self.schedule.millis == ms,
             ) {
-                self.schedule.millis = ms;
-                self.monitor.change(self.schedule);
+                self.set_interval(ui.ctx(), ms);
             }
         }
         self.history_picker(ui, rect(r.right() - 288., y + 30., 291., 30.), "view-span");
@@ -742,32 +751,41 @@ impl App {
             self.schedule.gpu_sensors = !self.schedule.gpu_sensors;
             self.monitor.change(self.schedule);
         }
-        let motion_row = |line: f32, name: &str, setting: &mut Option<bool>, enabled: &mut bool| {
-            row(name, line);
+        let line = y + 207.;
+        row("Smooth updates", line);
+        for (i, value) in Motion::ALL.into_iter().enumerate() {
+            let item = rect(r.right() - 288. + i as f32 * 73., line - 15., 68., 30.);
+            if choice(
+                ui,
+                item,
+                "Smooth updates",
+                value.label(),
+                self.motion_override == value,
+            ) {
+                self.motion_override = value;
+                self.motion = value.enabled();
+            }
+        }
+        if self.monitor.advising() {
+            let reactions = format!("{guide} reactions");
+            let line = y + 247.;
+            row(&reactions, line);
             for (i, (label, value)) in [("System", None), ("On", Some(true)), ("Off", Some(false))]
                 .into_iter()
                 .enumerate()
             {
                 let item = rect(r.right() - 215. + i as f32 * 73., line - 15., 68., 30.);
-                if choice(ui, item, name, label, *setting == value) {
-                    *setting = value;
-                    *enabled = value.unwrap_or_else(super::preferences::system_motion);
+                if choice(
+                    ui,
+                    item,
+                    &reactions,
+                    label,
+                    self.reactions_override == value,
+                ) {
+                    self.reactions_override = value;
+                    self.byte_reactions = value.unwrap_or_else(super::preferences::system_motion);
                 }
             }
-        };
-        motion_row(
-            y + 207.,
-            "Smooth updates",
-            &mut self.motion_override,
-            &mut self.motion,
-        );
-        if self.monitor.advising() {
-            motion_row(
-                y + 247.,
-                &format!("{guide} reactions"),
-                &mut self.reactions_override,
-                &mut self.byte_reactions,
-            );
         } else {
             row("Advisor reactions", y + 247.);
             right(
@@ -783,7 +801,7 @@ impl App {
             p,
             x,
             y + 275.,
-            "System follows Reduce Motion in macOS.",
+            "Glide scrolls between readings. Glide and System respect Reduce Motion in macOS.",
             sans(12.7),
             pal.muted,
         );

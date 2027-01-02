@@ -230,7 +230,7 @@ impl View {
         ui: &mut Ui,
         r: Rect,
         idx: usize,
-        history: &History,
+        history: glide::Source<'_>,
         window: u64,
         local: (Tone, &str),
     ) -> Action {
@@ -333,7 +333,8 @@ impl View {
                 })
                 .inner;
         }
-        let h = peer.map_or(history, |p| &p.history);
+        let source = peer.map_or(history, Peer::source);
+        let glide = source.glide(ui.ctx(), window, now, r.width() / 2.);
         let mut area = r.with_min_y(y + 45.);
         if peer.is_some() || containers {
             let table = area.with_min_y(area.bottom() - (area.height() * 0.31).clamp(146., 182.));
@@ -361,7 +362,8 @@ impl View {
         let width = (area.width() - 12.) / 2.;
         let height = (area.height() - 12.) / 2.;
         let trace = |name, metric, color| {
-            Trace::new(h, window, name, metric, color, 1.).scope(if peer.is_some() {
+            let history = source.history;
+            Trace::new(history, window, name, metric, color, glide).scope(if peer.is_some() {
                 chart::marker::Scope::Remote
             } else {
                 chart::marker::Scope::Local

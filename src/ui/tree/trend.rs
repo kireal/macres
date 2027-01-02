@@ -1,7 +1,11 @@
 //! Short, in-memory history of measured group costs. No process identifiers,
 //! commands or raw samples in the ring. Expanded panels share old frames.
 use super::*;
-use crate::{history::MAX_INTERVAL, process::tree::Totals as Cost, ui::chart};
+use crate::{
+    history::MAX_INTERVAL,
+    process::tree::Totals as Cost,
+    ui::{Motion, chart, glide},
+};
 use std::{
     collections::{HashMap, VecDeque},
     time::{Duration, Instant},
@@ -91,6 +95,28 @@ impl History {
         self.frames.push_back(Arc::new(f));
     }
 
+    fn shift(&self, ctx: &Context, now: Instant, seconds_per_point: f32) -> f32 {
+        let mut last = self.frames.iter().rev();
+        let (Some(frame), Some(previous)) = (last.next(), last.next()) else {
+            return 0.;
+        };
+        let step = frame.at.duration_since(previous.at);
+        if step.as_secs_f32() > MAX_INTERVAL {
+            return 0.;
+        }
+        // A 500 ms poll may replace the same one-second bucket.
+        // Keep its original start or the curve would scroll backwards.
+        let progress = glide::fraction(
+            ctx,
+            now,
+            frame.at,
+            step,
+            seconds_per_point,
+            Some(frame.start),
+        );
+        step.as_secs_f32() * (1. - progress)
+    }
+
     // Leave the list header and at least two rows usable at small sizes.
     pub(in crate::ui) fn show(
         &self,
@@ -144,7 +170,14 @@ impl History {
         } else {
             samples.push((0., latest));
         }
-        let seconds = samples[0].0.max(1.);
+        let span = samples[0].0;
+        let gliding = Motion::for_frame(ui.ctx()) == Motion::Glide;
+        let shift = if gliding && samples.len() > 1 {
+            self.shift(ui.ctx(), Instant::now(), 2. * span / head.width().max(1.))
+        } else {
+            0.
+        };
+        let seconds = (span - shift).max(1.);
         let metrics: Vec<_> = (0..4)
             .filter(|&i| i < 2 || samples.iter().any(|(_, r)| r.values[i].is_some()))
             .collect();
@@ -162,12 +195,12 @@ impl History {
         let cursor = (0..metrics.len()).find_map(|i| {
             let r = plot(panel(i));
             let x = chart::inspect_pointer(ui, r)?.x;
-            let age = ((r.right() - x) / r.width()).clamp(0., 1.) * seconds;
+            let age = ((r.right() - x) / r.width()).clamp(0., 1.) * seconds + shift;
             samples
                 .iter()
                 .enumerate()
-                .min_by(|(_, a), (_, b)| (a.0 - age).abs().total_cmp(&(b.0 - age).abs()))
-                .map(|(index, s)| (index, (s.0 - age).abs(), age))
+                .map(|(index, s)| (index, (s.0.max(shift) - age).abs(), age))
+                .min_by(|a, b| a.1.total_cmp(&b.1))
         });
         let caption = match cursor {
             Some((_, delta, _)) if delta > MAX_INTERVAL / 2. => "Gap in sampling".to_owned(),
@@ -175,7 +208,7 @@ impl History {
             None if samples.len() == 1 => "Collecting history".to_owned(),
             None => format!(
                 "Last {}  ·  Hover to compare",
-                fmt::span(seconds.round() as u64)
+                fmt::span(span.round() as u64)
             ),
         };
         let right_edge = right(
@@ -273,7 +306,7 @@ impl History {
                 .filter_map(|(_, t)| t.values[i])
                 .reduce(f32::max);
             let scale = peak.unwrap_or(0.).max(0.001) * 1.1;
-            let x = |age: f32| g.right() - g.width() * age / seconds;
+            let x = |age: f32| g.right() - g.width() * (age - shift).max(0.) / seconds;
             let point = |age: f32, v: f32| {
                 pos2(
                     x(age),
@@ -281,7 +314,7 @@ impl History {
                 )
             };
             let mut path = Vec::with_capacity(samples.len());
-            let mut previous = seconds;
+            let mut previous = span;
             for &(age, sample) in &samples {
                 if previous - age > MAX_INTERVAL {
                     path.push(None)
@@ -289,6 +322,13 @@ impl History {
                 path.push(sample.values[i].map(|v| point(age, v)));
                 previous = age;
             }
+            if shift > 0. && path.len() >= 2 {
+                let last = path.len() - 1;
+                if let (Some(a), Some(b)) = (path[last - 1], &mut path[last]) {
+                    b.y = lerp(b.y..=a.y, shift / samples[samples.len() - 2].0);
+                }
+            }
+            let end = path.last().copied().flatten();
             chart::group_curve(&p, g, color, path.into_iter());
             let at = cursor.map_or(0., |(j, d, age)| {
                 if d <= MAX_INTERVAL / 2. {
@@ -297,11 +337,17 @@ impl History {
                     age
                 }
             });
-            if cursor.is_some() {
-                vline(&p, x(at), g.top(), g.height(), pal.muted);
+            if let Some((_, _, age)) = cursor {
+                let line = if gliding { age } else { at };
+                vline(&p, x(line), g.top(), g.height(), pal.muted);
             }
-            if let Some(v) = t.and_then(|s| s.values[i]) {
-                p.circle_filled(point(at, v), 2.6, color);
+            let marker = if cursor.is_some_and(|(j, _, _)| j + 1 < samples.len()) {
+                t.and_then(|s| s.values[i]).map(|v| point(at, v))
+            } else {
+                end.filter(|_| t.is_some())
+            };
+            if let Some(pt) = marker {
+                p.circle_filled(pt, 2.6, color);
             }
             if g.height() > 26. && (peak.is_none() || samples.len() == 1) {
                 center(
@@ -398,6 +444,40 @@ mod tests {
     }
 
     #[test]
+    fn replacing_a_half_second_reading_does_not_rewind_the_chart() {
+        let ctx = Context::default();
+        let mut h = History::default();
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        for ms in [0, 500, 1000] {
+            h.record_at(at(ms), |_| {});
+        }
+        let before = 1.0 - h.shift(&ctx, at(1490), 1.);
+        h.record_at(at(1500), |_| {});
+        let after = 1.5 - h.shift(&ctx, at(1500), 1.5);
+        assert!((0.0..=0.011).contains(&(after - before)));
+    }
+
+    #[test]
+    fn task_glide_retimes_the_visible_bucket() {
+        let ctx = Context::default();
+        let mut h = History::default();
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        for ms in [0, 500, 1000, 1500] {
+            h.record_at(at(ms), |_| {});
+        }
+        glide::set_interval(&ctx, 500);
+        let before = h.shift(&ctx, at(1750), 1.);
+        glide::set_interval(&ctx, 5000);
+        let changed = h.shift(&ctx, at(1750), 1.);
+        let mid = h.shift(&ctx, at(4000), 1.);
+        assert_eq!(before, changed);
+        assert!(mid > 0. && mid < changed);
+        assert_eq!(h.shift(&ctx, at(6500), 1.), 0.);
+    }
+
+    #[test]
     fn hovering_one_chart_reads_the_same_instant_on_both_and_respects_gaps() {
         use crate::ui::tests::{fixture, labels};
         let (ctx, _app) = fixture();
@@ -442,6 +522,13 @@ mod tests {
         assert_eq!(labels(&out).filter(|(s, _)| *s == fmt::DASH).count(), 2);
         let out = hover(930.);
         assert!(has(&out, "3.00 cores") && has(&out, "3.00 GiB"));
+
+        // The line follows the cursor, but the label stays on a measurement.
+        Motion::Glide.set_for_frame(&ctx);
+        let out = hover(75.);
+        assert!(has(&out, "14.0s ago"));
+        assert!(out.shapes.iter().any(|s| matches!(&s.shape, Shape::Rect(r)
+            if r.rect.left() == 75. && r.rect.width() == 1. && r.rect.height() > 20.)));
     }
 
     #[test]
