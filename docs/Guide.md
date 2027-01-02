@@ -101,12 +101,12 @@ The `1`–`6` shortcuts still open CPU, GPU, Memory, Power, Network and Disk I/O
 
 ## Arrange tiles in Swarm
 
-Select **Swarm** at the top of the window or in the Studio sidebar. Drag charts to reorder them or click the grid button to restore equal chart sizes. The Processes card stays in place.
+Select **Swarm** at the top of the window or in the Studio sidebar. Drag a chart onto another to reorder them. Drag a border between charts to resize the pair, or drag the top of the host list to make the graphs taller or shorter. Double-click a divider to reset it. The grid button restores equal chart sizes and keeps your order.
 
 Click **Layout** beside the host count or press `⌘L`. The editor uses the [same controls as This Mac](#arrange-tiles-on-this-mac). Each dashboard keeps its own layout and unfinished edits.
 
 - Swarm starts with four charts above the host list. To show **Processes**, choose it under **Add back** and click **Done**. To hide it again, click **×** in Layout or right-click the card and choose **Hide Processes**.
-- Drag **Processes** to the left or right edge. It spans both rows so the list, Usage and Tasks have room. Use **S**, **M** or **L** to change its width.
+- Drag the **Processes** title to switch sides. The card spans both rows. Drag its inside edge to resize it, or choose **S**, **M** or **L** in Layout.
 - Under **Presets**, choose **Reset** for the four charts, **All tiles** for the charts and Processes, or **Hosts only** for the machine list.
 
 When the card is hidden, `T` opens process trees and `G` opens Tasks in a separate panel. Closing the panel keeps the card hidden.

@@ -224,6 +224,104 @@ fn swarm_chart_drops_leave_the_process_card_and_local_layout_alone() {
 }
 
 #[test]
+fn swarm_dividers_follow_chart_rows_and_the_docked_card() {
+    let size = vec2(960., 630.);
+    for layout in [
+        "cpu:M,memory:M,disk:M,network:M,-processes:M",
+        "cpu:M,memory:M,disk:M,network:M,processes:M",
+        "processes:M,cpu:M,memory:M,disk:M,-network:M",
+        "processes:M,cpu:M,-memory:M,-disk:M,-network:M",
+    ] {
+        let (ctx, mut app) = fixture();
+        app.set_dashboard(true);
+        let original = Tiles::parse_swarm(layout).unwrap();
+        app.swarm_tiles = original;
+        let drag = |app: &mut App, start: Pos2, offset: Vec2| {
+            let end = start + offset;
+            render(
+                &ctx,
+                app,
+                size,
+                pointer(start, PointerButton::Primary, true),
+            );
+            render(&ctx, app, size, vec![Event::PointerMoved(end)]);
+            render(&ctx, app, size, pointer(end, PointerButton::Primary, false));
+            render(&ctx, app, size, vec![]);
+        };
+        render(&ctx, &mut app, size, vec![]);
+        let edges = chart_dividers(&ctx);
+        let charts = original.shown_charts().len();
+        assert_eq!(edges.len(), charts / 2 + usize::from(original.processes()));
+        let list = divider(&ctx).unwrap().center();
+        for edge in edges {
+            drag(&mut app, edge.center(), vec2(13., 0.));
+            let moved = edge.translate(vec2(13., 0.));
+            assert!(chart_dividers(&ctx).contains(&moved), "{layout}");
+            assert_ne!(app.swarm_tiles, original);
+            assert_eq!(divider(&ctx).unwrap().center(), list);
+            click_at(&ctx, &mut app, size, moved.center());
+            render(&ctx, &mut app, size, vec![key(Key::Enter)]);
+            assert_eq!(app.swarm_tiles, original);
+        }
+        drag(&mut app, list, vec2(0., -500.));
+        let height = divider(&ctx).unwrap().center().y - 69. - CHART_GAP;
+        assert_eq!(height, if original.processes() { 300. } else { 264. });
+        for i in original.shown_charts() {
+            let panel = ctx
+                .read_response(original.chart_id(original[i].kind))
+                .unwrap()
+                .rect;
+            assert!(panel.height() >= MIN_ROW && panel.width() >= MIN_CHART_WIDTH);
+        }
+        assert_eq!(app.list_height_delta, 0);
+        assert_eq!(app.tiles, Tiles::default());
+    }
+}
+
+#[test]
+fn swarm_card_title_docks_without_reordering_or_resizing_charts() {
+    let (ctx, mut app) = fixture();
+    app.set_dashboard(true);
+    let size = vec2(1280., 840.);
+    render(&ctx, &mut app, size, vec![]);
+    let grip = chart_dividers(&ctx)
+        .into_iter()
+        .find(|r| r.height() < 300.)
+        .unwrap();
+    click_at(&ctx, &mut app, size, grip.center());
+    render(&ctx, &mut app, size, vec![key(Key::ArrowRight)]);
+    let mut expected = app.swarm_tiles;
+    assert_ne!(expected[0].width, 0);
+    let start = ctx
+        .read_response(expected.chart_id(Kind::Processes))
+        .unwrap()
+        .rect
+        .center();
+    let dest = ctx
+        .read_response(expected.chart_id(Kind::Chart(Instrument::Cpu)))
+        .unwrap()
+        .rect
+        .center();
+    render(
+        &ctx,
+        &mut app,
+        size,
+        pointer(start, PointerButton::Primary, true),
+    );
+    render(&ctx, &mut app, size, vec![Event::PointerMoved(dest)]);
+    assert_eq!(app.swarm_tiles, expected);
+    render(
+        &ctx,
+        &mut app,
+        size,
+        pointer(dest, PointerButton::Primary, false),
+    );
+    expected.rotate_right(1);
+    assert_eq!(app.swarm_tiles, expected);
+    assert!(app.dialog.is_none());
+}
+
+#[test]
 fn dragging_a_chart_divider_only_changes_its_two_neighbors() {
     let size = vec2(1280., 840.);
     for index in 0..4 {
@@ -656,7 +754,11 @@ fn keyboard_split_keeps_tab_controls_aligned_and_stays_out_of_other_layouts() {
     assert_eq!(draw(&mut app, vec![key(Key::F)]), None);
     assert_eq!(draw(&mut app, vec![key(Key::F)]), saved);
     app.set_dashboard(true);
-    assert_eq!(draw(&mut app, vec![]), None);
+    assert_eq!(draw(&mut app, vec![]), Some(start));
+    click_at(&ctx, &mut app, size, divider(&ctx).unwrap().center());
+    assert_eq!(draw(&mut app, vec![key(Key::ArrowDown)]), Some(start + 31.));
+    assert_eq!(app.swarm_list_height_delta, -31);
+    assert_eq!(app.list_height_delta, 31);
     app.set_dashboard(false);
     app.edit_layout();
     assert_eq!(draw(&mut app, vec![]), None);

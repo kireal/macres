@@ -108,8 +108,10 @@ impl Editor {
         if self.width_step != 0. {
             let step = std::mem::take(&mut self.width_step);
             let mut next = self.draft;
-            let cols = columns(cells.len());
-            for row in cells.chunks_mut(cols) {
+            if next.layout[next.selected].kind == Kind::Processes {
+                next.layout.resize_card(area.width(), &cells, step);
+            }
+            for row in next.layout.chart_rows(&mut cells) {
                 let Some(col) = row.iter().position(|c| c.0 == next.selected) else {
                     continue;
                 };

@@ -44,6 +44,7 @@ pub(super) struct Preferences {
     pub zoom_eighths: Option<u8>,
     pub tiles: Tiles,
     pub list_height_delta: i16,
+    pub swarm_list_height_delta: i16,
     pub swarm_tiles: Tiles,
     pub millis: u64,
     pub history: u64,
@@ -119,6 +120,7 @@ impl Default for Preferences {
             zoom_eighths: None,
             tiles: Tiles::default(),
             list_height_delta: 0,
+            swarm_list_height_delta: 0,
             swarm_tiles: Tiles::swarm(),
             millis: 1000,
             history: 60,
@@ -169,7 +171,8 @@ impl Preferences {
     }
     fn parse(text: &str) -> Self {
         let mut p = Self::default();
-        let mut widths = [0u16; super::Instrument::ALL.len()];
+        let mut widths = Vec::<u16>::new();
+        let mut swarm_widths = Vec::<u16>::new();
         for line in text.lines() {
             let Some((key, val)) = line.split_once('=') else {
                 continue;
@@ -182,6 +185,10 @@ impl Preferences {
                 }
                 "tiles" => p.tiles = Tiles::parse(val).unwrap_or(p.tiles),
                 "tile_widths" => widths = serde_json::from_str(val).unwrap_or_default(),
+                "swarm_tile_widths" => swarm_widths = serde_json::from_str(val).unwrap_or_default(),
+                "swarm_list_height_delta" => {
+                    p.swarm_list_height_delta = val.parse().unwrap_or_default()
+                }
                 "list_height_delta" => p.list_height_delta = val.parse().unwrap_or_default(),
                 "swarm_tiles" => p.swarm_tiles = Tiles::parse_swarm(val).unwrap_or(p.swarm_tiles),
                 // A damaged or temporarily absent pack must not erase the
@@ -242,11 +249,15 @@ impl Preferences {
                 _ => (),
             }
         }
-        let layout = p.tiles;
-        for (tile, width) in p.tiles.iter_mut().zip(widths) {
-            tile.width = width;
+        for (tiles, saved) in [(&mut p.tiles, widths), (&mut p.swarm_tiles, swarm_widths)] {
+            if saved.len() == tiles.len() {
+                let layout = *tiles;
+                for (tile, width) in tiles.iter_mut().zip(saved) {
+                    tile.width = width;
+                }
+                tiles.retain_widths(layout);
+            }
         }
-        p.tiles.retain_widths(layout);
         p
     }
     pub fn load() -> Self {
@@ -267,7 +278,9 @@ impl Preferences {
     }
     fn encode(&self) -> String {
         // Keep the old layout line readable by builds without live dividers.
-        let widths: Vec<_> = self.tiles.iter().map(|t| t.width).collect();
+        let widths = |tiles: &Tiles| {
+            serde_json::to_string(&tiles.iter().map(|t| t.width).collect::<Vec<_>>()).unwrap()
+        };
         format!(
             "theme={}{}\nsidebar={}\ntiles={}\ninterval_ms={}\nhistory_s={}\nrecording={}\nbackground_swarm={}\nlocal_containers={}\nviewer_port={}\nviewer_host={}\nmotion={}\nbyte_reactions={}\nadvisor={}\nbyte={}\nlookback_s={}\ngroup={}\npin={}\nsort={}\ndescending={}\n",
             if matches!(self.theme, ThemeKey::Local(_)) {
@@ -296,10 +309,12 @@ impl Preferences {
             self.sort.column.label(),
             self.sort.desc
         ) + &format!(
-            "swarm_tiles={}\nlist_height_delta={}\ntile_widths={}\nzoom_eighths={}\n",
+            "swarm_tiles={}\nlist_height_delta={}\ntile_widths={}\nswarm_list_height_delta={}\nswarm_tile_widths={}\nzoom_eighths={}\n",
             self.swarm_tiles.encode(),
             self.list_height_delta,
-            serde_json::to_string(&widths).unwrap(),
+            widths(&self.tiles),
+            self.swarm_list_height_delta,
+            widths(&self.swarm_tiles),
             self.zoom_eighths.unwrap_or_default()
         )
     }
@@ -426,6 +441,7 @@ impl Preferences {
             zoom_eighths,
             tiles,
             list_height_delta,
+            swarm_list_height_delta,
             swarm_tiles,
             millis,
             history,
@@ -654,12 +670,19 @@ mod tests {
     fn swarm_tiles_merge_separately_and_reject_other_dashboards() {
         let original = Preferences::default();
         let local = Preferences::parse("tiles=-gpu:S,cpu:L,disk:M,network:L,power:M,memory:S");
-        let swarm = Preferences::parse("swarm_tiles=-processes:S,cpu:L,disk:M,network:L,memory:S");
+        let swarm = Preferences::parse(
+            "swarm_tile_widths=[4100,340,332,0,0]\nswarm_list_height_delta=-26\nswarm_tiles=processes:S,cpu:L,disk:M,network:L,memory:S",
+        );
+        assert_eq!(swarm.swarm_tiles[0].width, 4100);
+        assert_eq!(swarm.swarm_tiles[1].width, 340);
+        assert_eq!(swarm.swarm_list_height_delta, -26);
         assert_ne!(original.swarm_tiles, swarm.swarm_tiles);
         for (mut disk, update) in [(local.clone(), &swarm), (swarm.clone(), &local)] {
             disk.merge_display(&original, update);
             assert_eq!(disk.tiles, local.tiles);
             assert_eq!(disk.swarm_tiles, swarm.swarm_tiles);
+            assert_eq!(disk.swarm_list_height_delta, -26);
+            assert_eq!(disk.list_height_delta, 0);
             assert_eq!(Preferences::parse(&disk.encode()), disk);
         }
         assert_eq!(

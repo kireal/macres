@@ -1,4 +1,4 @@
-//! Live dividers between charts and above the list on This Mac.
+//! Live dividers between charts and above the list on both dashboards.
 use super::{App, Instrument, Pane, style::*};
 use egui::*;
 
@@ -111,7 +111,7 @@ impl Divider {
             Self::Charts(_) => (
                 Rect::from_center_size(panel.right_center(), vec2(12., panel.height())),
                 CursorIcon::ResizeHorizontal,
-                "Drag to resize charts or click and use ← →. Double-click to reset this row.",
+                "Drag to resize or click and use ← →. Double-click to reset.",
                 vec2(3., 34.),
             ),
         };
@@ -236,20 +236,25 @@ impl App {
             return (normal, false);
         }
         // Keep the saved adjustment when a smaller window temporarily limits it.
-        let initial = (normal - f32::from(self.list_height_delta)).clamp(min, max);
+        let saved = if self.swarm_dashboard() {
+            &mut self.swarm_list_height_delta
+        } else {
+            &mut self.list_height_delta
+        };
+        let initial = (normal - f32::from(*saved)).clamp(min, max);
         let mut height = initial;
         let enabled =
             self.dialog.is_none() && self.capture.is_none() && !Popup::is_any_open(ui.ctx());
         if enabled && let Some(change) = Divider::List.change(ui, density.row) {
             match change {
                 Change::Reset => {
-                    height = normal;
-                    self.list_height_delta = 0;
+                    height = normal.clamp(min, max);
+                    *saved = 0;
                 }
                 Change::Move { delta, commit } => {
                     height = (initial + delta).clamp(min, max);
                     if commit && height != initial {
-                        self.list_height_delta = (normal - height).round() as i16;
+                        *saved = (normal - height).round() as i16;
                     }
                 }
             }

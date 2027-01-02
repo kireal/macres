@@ -16,10 +16,9 @@ use egui::*;
 const MIN_CHART_WIDTH: f32 = 230.;
 const WIDTH_STEP: f32 = 16.;
 const CHART_GAP: f32 = 4.;
-
-fn columns(count: usize) -> usize {
-    if count == 4 { 2 } else { 3 }
-}
+const MIN_ROW: f32 = 130.;
+const MIN_CARD_WIDTH: f32 = 326.;
+type Cell = (usize, Rect);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Size {
@@ -60,7 +59,8 @@ pub(super) struct Tile {
     kind: Kind,
     size: Size,
     visible: bool,
-    // Width at the last manual resize. Zero selects the S/M/L preset.
+    // Chart widths are relative within a row. The full-height card stores
+    // its share of the dashboard in basis points. Zero selects S/M/L.
     pub(super) width: u16,
 }
 
@@ -171,15 +171,17 @@ impl Tiles {
             .any(|tile| tile.visible && matches!(tile.kind, Kind::Chart(_)))
     }
 
-    pub fn processes(&self) -> bool {
-        self.iter().any(|t| t.kind == Kind::Processes && t.visible)
+    fn card(&self) -> Option<usize> {
+        self.iter()
+            .position(|t| t.kind == Kind::Processes && t.visible)
     }
 
-    fn has_chart_pair(&self) -> bool {
-        self.iter()
-            .filter(|t| t.visible && t.kind != Kind::Processes)
-            .nth(1)
-            .is_some()
+    pub fn processes(&self) -> bool {
+        self.card().is_some()
+    }
+
+    fn multiple(&self) -> bool {
+        self.iter().filter(|t| t.visible).nth(1).is_some()
     }
 
     pub fn show_processes(&mut self) {
@@ -197,6 +199,8 @@ impl Tiles {
                 } else {
                     Size::standard(chart)
                 });
+            } else {
+                tile.width = 0;
             }
         }
     }
@@ -337,7 +341,8 @@ impl Tiles {
         let mut view = *self;
         let cells = self.cells(area, top, CHART_GAP);
         let target = cells.iter().find(|&&(i, r)| {
-            self[i].kind != Kind::Processes && r.expand(CHART_GAP * 0.5).contains(pos)
+            (i == from || self[i].kind != Kind::Processes)
+                && r.expand(CHART_GAP * 0.5).contains(pos)
         });
         if let Some(&(to, _)) = target
             && to != from
@@ -360,11 +365,30 @@ impl Tiles {
         }
     }
 
-    fn shown(&self) -> Vec<usize> {
+    fn shown_charts(&self) -> Vec<usize> {
         self.iter()
             .enumerate()
-            .filter_map(|(i, t)| t.visible.then_some(i))
+            .filter_map(|(i, t)| (t.visible && t.kind != Kind::Processes).then_some(i))
             .collect()
+    }
+
+    fn columns(&self, charts: usize) -> usize {
+        if charts == 4 || self.processes() {
+            2
+        } else {
+            3
+        }
+    }
+
+    // The Processes card is always first or last and spans both rows.
+    fn chart_rows<'a>(&self, cells: &'a mut [Cell]) -> std::slice::ChunksMut<'a, Cell> {
+        let n = cells.len();
+        let charts = match self.card() {
+            Some(0) => &mut cells[1..],
+            Some(_) => &mut cells[..n - 1],
+            None => cells,
+        };
+        charts.chunks_mut(self.columns(charts.len()))
     }
 
     // Keep custom proportions only for complete rows with the same charts in
@@ -373,13 +397,13 @@ impl Tiles {
         if !self.iter().any(|t| t.width != 0) {
             return;
         }
-        let old = before.shown();
-        let new = self.shown();
-        let mut rows = old.chunks(columns(old.len()));
-        for tile in self.iter_mut().filter(|t| !t.visible) {
+        let old = before.shown_charts();
+        let new = self.shown_charts();
+        let mut rows = old.chunks(before.columns(old.len()));
+        for tile in self.iter_mut().filter(|t| !t.visible || new.is_empty()) {
             tile.width = 0;
         }
-        for row in new.chunks(columns(new.len())) {
+        for row in new.chunks(self.columns(new.len())) {
             let prev = rows.next().unwrap_or_default();
             let same = prev.len() == row.len()
                 && prev
@@ -396,30 +420,32 @@ impl Tiles {
 
     // The process card spans both rows. Share the remaining width between
     // graphs, keeping the same two-by-two arrangement when the card is hidden.
-    fn cells(&self, area: Rect, top: f32, gap: f32) -> Vec<(usize, Rect)> {
-        let mut shown = self.shown();
-        let mut cells = Vec::with_capacity(shown.len());
+    fn cells(&self, area: Rect, top: f32, gap: f32) -> Vec<Cell> {
+        let shown = self.shown_charts();
+        let mut cells = Vec::with_capacity(self.len());
         let mut charts = area;
         let mut upper = top;
-        let mut cols = columns(shown.len());
-        if let Some(slot) = shown.iter().position(|&i| self[i].kind == Kind::Processes) {
-            let i = shown.remove(slot);
+        let cols = self.columns(shown.len());
+        if let Some(i) = self.card() {
             if shown.is_empty() {
                 return vec![(i, area)];
             }
             let width = area.width() - 2. * gap;
-            let card = if shown.len() == 1 {
+            let card = if self[i].width != 0 {
+                let max = Self::card_limit(area.width(), gap, shown.len());
+                (area.width() * f32::from(self[i].width) / 10000.).clamp(MIN_CARD_WIDTH, max)
+            } else if shown.len() == 1 {
                 let bias = self[i].size.weight() - self[shown[0]].size.weight();
                 (area.width() - gap) * (0.5 + bias * 0.015)
             } else {
                 match self[i].size {
-                    Size::Small => (width * 0.27).max(326.),
+                    Size::Small => (width * 0.27).max(MIN_CARD_WIDTH),
                     Size::Medium => (width * 0.345).max(344.),
                     Size::Large => (width * 0.43).min(width - 504.),
                 }
             }
             .round();
-            let process = if slot == 0 {
+            let process = if i == 0 {
                 charts.set_left(area.left() + card + gap);
                 area.with_max_x(area.left() + card)
             } else {
@@ -427,7 +453,6 @@ impl Tiles {
                 area.with_min_x(area.right() - card)
             };
             cells.push((i, process));
-            cols = 2;
         }
         if matches!(self, Self::Swarm(_)) && shown.len() > cols {
             let split = if shown.len() == 3 {
@@ -439,7 +464,11 @@ impl Tiles {
             } else {
                 0.54
             };
-            upper = ((charts.height() - gap) * split).round();
+            let rows = charts.height() - gap;
+            upper = (rows * split).round();
+            if rows >= 2. * MIN_ROW {
+                upper = upper.clamp(MIN_ROW, rows - MIN_ROW);
+            }
         }
 
         // Balance incomplete rows, keeping reading order fixed across resizes.
@@ -466,7 +495,7 @@ impl Tiles {
 
     // Change two widths using the actual window geometry, including any
     // minimums imposed since the last resize. Only a release saves the drag.
-    fn shift(&mut self, row: &mut [(usize, Rect)], a: usize, b: usize, delta: f32, commit: bool) {
+    fn shift(&mut self, row: &mut [Cell], a: usize, b: usize, delta: f32, commit: bool) {
         let (left, right, delta) = if a < b { (a, b, delta) } else { (b, a, -delta) };
         let spare = |n: usize| (row[n].1.width() - MIN_CHART_WIDTH).max(0.);
         let delta = delta.clamp(-spare(left), spare(right));
@@ -485,10 +514,45 @@ impl Tiles {
         }
     }
 
-    fn chart_cells(&mut self, ui: &Ui, area: Rect, top: f32) -> Vec<(usize, Rect)> {
+    fn card_limit(width: f32, gap: f32, charts: usize) -> f32 {
+        let reserved = charts.min(2) as f32 * (MIN_CHART_WIDTH + gap);
+        (width - reserved).floor().max(MIN_CARD_WIDTH)
+    }
+
+    fn card_cell(&self, cells: &[Cell]) -> Option<Cell> {
+        let i = self.card()?;
+        (cells.len() > 1).then(|| cells[if i == 0 { 0 } else { cells.len() - 1 }])
+    }
+
+    fn resize_card(&mut self, width: f32, cells: &[Cell], delta: f32) {
+        if let Some((i, card)) = self.card_cell(cells) {
+            let max = Self::card_limit(width, CHART_GAP, cells.len() - 1);
+            let next = (card.width() + delta).clamp(MIN_CARD_WIDTH, max);
+            if next != card.width() {
+                self[i].width = (next / width * 10000.).round() as u16;
+            }
+        }
+    }
+
+    fn chart_cells(&mut self, ui: &Ui, area: Rect, top: f32) -> Vec<Cell> {
         let mut cells = self.cells(area, top, CHART_GAP);
-        let cols = columns(cells.len());
-        'rows: for row in cells.chunks_mut(cols) {
+        if let Some((i, _)) = self.card_cell(&cells)
+            && let Some(change) = Divider::Charts(i).change(ui, WIDTH_STEP)
+        {
+            let mut view = *self;
+            match change {
+                Change::Reset => self[i].width = 0,
+                Change::Move { delta, commit } => {
+                    view.resize_card(area.width(), &cells, if i == 0 { delta } else { -delta });
+                    if !commit {
+                        return view.cells(area, top, CHART_GAP);
+                    }
+                    *self = view;
+                }
+            }
+            return self.cells(area, top, CHART_GAP);
+        }
+        'rows: for row in self.chart_rows(&mut cells) {
             for col in 0..row.len() - 1 {
                 match Divider::Charts(row[col].0).change(ui, WIDTH_STEP) {
                     Some(Change::Move { delta, commit }) => {
@@ -512,8 +576,10 @@ impl Tiles {
     // the remaining space. Distinct minima keep all sizes selectable
     // even with two large neighbours at the minimum window size.
     fn row_widths(&self, row: &[usize], mut available: f32) -> [f32; 3] {
+        let custom = row.iter().all(|&i| self[i].width > 0);
         if let [a, b] = row
             && self.processes()
+            && !custom
         {
             // Even alongside a large process card, each step must still move
             // the divider. Leave 230 points for each graph's editor controls.
@@ -524,7 +590,6 @@ impl Tiles {
         }
         // A drag saves all widths in that row as proportions. Selecting a
         // preset on any one of its tiles returns the row to preset sizing.
-        let custom = row.iter().all(|&i| self[i].width > 0);
         let weight = |i: usize| {
             if custom {
                 f32::from(self[i].width)
@@ -575,7 +640,7 @@ impl App {
         }
         let (tiles, editor) = self.active_layout();
         let mut layout = editor.as_ref().map_or(*tiles, Editor::layout);
-        if !layout.has_chart_pair() {
+        if !layout.multiple() {
             return speed;
         }
         let sizes = rect(speed.left() - 42., speed.top(), 34., 34.);
@@ -626,15 +691,15 @@ impl App {
         }
         let normal = tiles.height(top, bottom, gap);
         let count = tiles.iter().filter(|t| t.visible).count();
-        let split = !swarm && count > 0;
+        let split = count > 0;
         let gap = if split { CHART_GAP } else { gap };
         let available = area.height() - gap;
         let density = Density::new(available - normal);
         let (height, top, resizable) = if split {
-            // A short tile already has a compact header and chart at 130 pt.
-            const MIN_ROW: f32 = 130.;
             let two_rows = count > 3;
-            let min = if two_rows {
+            let min = if tiles.processes() {
+                300. // Keep all five process rows readable.
+            } else if two_rows {
                 2. * MIN_ROW + CHART_GAP
             } else {
                 MIN_ROW
@@ -677,14 +742,14 @@ impl App {
         } else {
             Sense::hover()
         };
-        let mut preview = if interactive && layout.has_chart_pair() {
+        let mut preview = if interactive && layout.multiple() {
             sense |= Sense::CLICK | Sense::DRAG;
             layout.drag_chart(ui, r, top)
         } else {
             None
         };
         let tiles = preview.as_mut().unwrap_or(layout);
-        let cells = if interactive && !swarm {
+        let mut cells = if interactive {
             tiles.chart_cells(ui, r, top)
         } else {
             tiles.cells(r, top, CHART_GAP)
@@ -693,7 +758,15 @@ impl App {
         for &(i, panel) in &cells {
             let kind = tiles[i].kind;
             match kind {
-                Kind::Processes => self.swarm_processes(ui, panel),
+                Kind::Processes => {
+                    if sense.senses_drag() {
+                        // Leave the card's tabs, expand button and rows clickable.
+                        let title = Rect::from_min_size(panel.min, vec2(110., 42.));
+                        ui.interact(title, tiles.chart_id(kind), sense)
+                            .on_hover_cursor(CursorIcon::Grab);
+                    }
+                    self.swarm_processes(ui, panel);
+                }
                 Kind::Chart(chart) => {
                     let response = ui.interact(panel, tiles.chart_id(kind), sense);
                     if response.hovered() && !response.dragged() && sense.senses_click() {
@@ -716,8 +789,16 @@ impl App {
             }
         }
         // Draw last so the border wins over the two draggable chart bodies.
-        if interactive && !swarm {
-            for row in cells.chunks(columns(cells.len())) {
+        if interactive {
+            if let Some((i, card)) = tiles.card_cell(&cells) {
+                let edge = if i == 0 {
+                    card
+                } else {
+                    card.with_max_x(card.left())
+                };
+                Divider::Charts(i).draw(ui, edge);
+            }
+            for row in tiles.chart_rows(&mut cells) {
                 for &(i, panel) in &row[..row.len() - 1] {
                     Divider::Charts(i).draw(ui, panel);
                 }
