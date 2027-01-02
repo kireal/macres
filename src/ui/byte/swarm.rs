@@ -513,7 +513,11 @@ impl Byte {
                 p,
                 value_rect,
                 &value,
-                sans(12.),
+                if q == Question::Apps {
+                    sans(12.)
+                } else {
+                    reading_font(&value, value_rect.width())
+                },
                 if hot { pal.bright } else { pal.text },
                 true,
             );

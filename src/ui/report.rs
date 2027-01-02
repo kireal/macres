@@ -754,7 +754,7 @@ fn totals(ui: &Ui, r: Rect, data: &Report) {
             vline(p, x, y - 19., 38., pal.edge);
         }
         left(p, x + 17., y - 13., title, mono(12.), pal.muted);
-        let number = left(p, x + 16., y + 11., value, pal.display(30.), tint);
+        let number = left(p, x + 16., y + 11., value, mono(18.), tint);
         if i == 0
             && let Some(cpu) = s.avg_cpu_pct
         {

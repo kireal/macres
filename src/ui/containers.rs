@@ -789,23 +789,25 @@ fn details(ui: &mut Ui, engine: &Engine, row: &Container) {
     ui.label(RichText::new(shown(&row.image)).monospace());
     ui.label(RichText::new(shown(&row.id)).monospace().color(pal.muted));
     ui.separator();
-    ui.label(format!(
-        "CPU  {}    ·    100% per virtual CPU",
-        fmt::percent(cpu(row))
-    ));
-    if let Some(us) = row.cpu_usec {
-        ui.label(format!("CPU time  {:.2} s", us as f64 / 1_000_000.));
-    }
-    ui.label(format!("Memory  {}", bytes(row.memory)));
-    if let Some(limit) = row.limit {
-        ui.label(format!("Memory limit  {}", fmt::sized(limit)));
-    }
-    ui.label(format!(
-        "Disk read  {}    ·    Disk write  {}",
-        rate(row.read),
-        rate(row.write)
-    ));
-    ui.label(format!("PIDs  {}", pids(row)));
+    Grid::new("container-readings").show(ui, |ui| {
+        let mut reading = |label: &str, value: String| {
+            ui.label(label);
+            ui.monospace(value);
+            ui.end_row();
+        };
+        reading("CPU", fmt::percent(cpu(row)));
+        if let Some(us) = row.cpu_usec {
+            reading("CPU time", format!("{:.2} s", us as f64 / 1_000_000.));
+        }
+        reading("Memory", bytes(row.memory));
+        if let Some(limit) = row.limit {
+            reading("Memory limit", fmt::sized(limit));
+        }
+        reading("Disk read", rate(row.read));
+        reading("Disk write", rate(row.write));
+        reading("PIDs", pids(row));
+    });
+    ui.label(RichText::new("CPU shows 100% per virtual CPU.").color(pal.muted));
     if row.memory.is_some() {
         ui.label(
             RichText::new("Memory excludes inactive file cache when reported.").color(pal.muted),

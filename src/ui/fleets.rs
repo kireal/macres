@@ -458,7 +458,7 @@ fn overview(ui: &Ui, r: Rect, name: &str, f: &Snapshot, s: &Summary, now: u64) -
             vline(p, sx, sy + 14., 60., pal.edge);
         }
         left(p, sx + 15., sy + 18., title, mono(12.), pal.muted);
-        left(p, sx + 15., sy + 44., value, pal.display(32.), tint);
+        left(p, sx + 15., sy + 44., value, mono(19.), tint);
         left(p, sx + 15., sy + 69., note, sans(12.5), pal.muted);
         let hint = match i {
             2 => d

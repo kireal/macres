@@ -183,9 +183,9 @@ fn draw_job(ui: &Ui, area: Rect, cols: [f32; 5], j: &Value) {
         .map_or_else(|| format!("Host #{}", j["host_id_at_claim"]), str::to_owned);
     let pid = j["pid"]
         .as_u64()
-        .map(|n| format!("  PID {n}"))
+        .map(|n| format!("PID {n}  "))
         .unwrap_or_default();
-    let process = format!("{}{pid}", j["process"].as_str().unwrap_or("—"));
+    let process = format!("{pid}{}", j["process"].as_str().unwrap_or("—"));
     let mut capacity = String::new();
     for (key, unit) in [
         ("cores", "CPU"),
@@ -223,7 +223,7 @@ fn draw_job(ui: &Ui, area: Rect, cols: [f32; 5], j: &Value) {
     };
     cell(0, 0, &status.to_uppercase(), color, mono(13.));
     cell(0, 1, &name, pal.bright, sans(14.));
-    cell(0, 2, &process, pal.text, sans(13.));
+    cell(0, 2, &process, pal.text, mono(12.));
     cell(
         1,
         0,
@@ -338,7 +338,7 @@ mod tests {
             assert!(row("runner").top() < row("earlier").top());
             assert!(row("STARTED").bottom() < row("Lab").top());
             assert!(row("session-q").right() < row("Test the changes").left());
-            assert!(row("cargo  PID 123").bottom() < row("UNCONFIRMED").top());
+            assert!(row("PID 123  cargo").bottom() < row("UNCONFIRMED").top());
             assert!(row("Build").bottom() < row("Test the changes").top());
             assert!(row("Log only").bottom() < size.y);
             assert!(row("1.5 CPU · 2 GiB RAM").bottom() < size.y);

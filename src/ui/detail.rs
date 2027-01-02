@@ -1347,7 +1347,7 @@ impl Dashboard<'_> {
                     slot.left() + 9.,
                     y,
                     h.core_label(i),
-                    sans(13.),
+                    mono(12.),
                     pal.bright,
                 );
                 right(p, slot.left() + 140., y, clock, mono(12.), pal.text);
@@ -1567,7 +1567,7 @@ impl Dashboard<'_> {
                         p,
                         rect(x, y + 7.0, device_width, 22.0),
                         &n.name,
-                        sans(14.0),
+                        mono(13.),
                         pal.bright,
                         false,
                     );

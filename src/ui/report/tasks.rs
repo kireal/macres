@@ -613,9 +613,9 @@ impl View {
                             format!("{commands} commands  ·  {location}")
                         };
                     }
-                    for (cell, title, subtitle, tint) in [
-                        (name, &job.name, &location, pal.bright),
-                        (cells[1], &job.agent, &job.session, pal.secondary),
+                    for (cell, title, subtitle, tint, font) in [
+                        (name, &job.name, &location, pal.bright, sans(11.5)),
+                        (cells[1], &job.agent, &job.session, pal.secondary, mono(11.)),
                     ] {
                         let dy = if subtitle.is_empty() { 0. } else { -8. };
                         fit(
@@ -630,7 +630,7 @@ impl View {
                             p,
                             cell.translate(vec2(0., 10.)),
                             subtitle,
-                            sans(11.5),
+                            font,
                             pal.muted,
                             false,
                         );

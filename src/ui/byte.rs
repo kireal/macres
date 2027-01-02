@@ -24,6 +24,11 @@ pub fn input_id() -> Id {
     Id::unique("byte-question")
 }
 
+fn reading_font(value: &str, width: f32) -> FontId {
+    let size = width / (value.chars().count().max(1) as f32 * 0.61);
+    mono(size.clamp(10.4, 12.))
+}
+
 fn prompt(ui: &Ui, p: &Painter, r: Rect, label: &str, active: bool) -> bool {
     let pal = palette(ui.ctx());
     let res = click(ui, r, ("byte-prompt", label));
@@ -996,9 +1001,14 @@ impl Byte {
             let space = (r.width() - 81.) / 2.;
             for (k, value) in [first, second].into_iter().enumerate() {
                 let end = r.right() - (1 - k) as f32 * space;
-                let size =
-                    ((space - 4.) / (value.chars().count().max(1) as f32 * 0.61)).clamp(10.4, 12.0);
-                right(p, end, y, value.as_str(), mono(size), pal.text);
+                right(
+                    p,
+                    end,
+                    y,
+                    value.as_str(),
+                    reading_font(value, space - 4.),
+                    pal.text,
+                );
             }
             let mut help = tip.to_string();
             if partial {
