@@ -723,7 +723,6 @@ fn editing_while_paused_drops_coverage_for_the_old_host_slots() {
 fn combined_ranking_sees_local_processes_before_the_table_takes_ownership() {
     use crate::swarm::TopProcess;
     use crate::telemetry::Update;
-    use eframe::App as _;
     for private in [false, true] {
         let (ctx, mut app) = fixture();
         app.private = private;
@@ -758,7 +757,7 @@ fn combined_ranking_sees_local_processes_before_the_table_takes_ownership() {
                 },
             );
         }
-        app.logic(&ctx, &mut eframe::Frame::_new_kittest());
+        app.logic(&ctx);
         // The table still owns the complete sample after the ranking is taken.
         assert!(app.sample.host.processes.is_empty());
         let frame = render(&ctx, &mut app, vec2(1760., 930.), vec![]);
@@ -1856,6 +1855,67 @@ fn every_swarm_chart_glides_in_the_list_and_the_machine_dialog() {
 }
 
 #[test]
+fn staggered_replies_update_the_visible_rows_and_sort_order_on_one_local_tick() {
+    let (ctx, mut app) = fixture();
+    let size = vec2(1370., 840.);
+    app.set_dashboard(true);
+    app.set_interval(&ctx, 5000);
+    app.swarm.peers = vec![host("air", "A"), host("studio", "B")];
+    app.swarm.cycle_sort(false);
+    app.sync_swarm(&ctx);
+    let old = Instant::now() - Duration::from_secs(5);
+    let send = |app: &App, i: usize, at, cpu| {
+        app.swarm.peers[i]
+            .watch
+            .send_test_status(Status::Live(at, reading(cpu)));
+    };
+    send(&app, 0, old, 12.);
+    send(&app, 1, old, 77.);
+    app.sync_swarm(&ctx);
+    let frame = |app: &mut App| render(&ctx, app, size, vec![]);
+    let shows = |out: &FullOutput, cpu| labels(out).any(|(s, _)| s == fmt::percent(Some(cpu)));
+    assert!(shows(&frame(&mut app), 12.));
+    assert_eq!(app.swarm.order, [0, 2, 1]);
+    for (i, cpu) in [(0, 85.), (0, 91.), (1, 46.)] {
+        send(&app, i, Instant::now(), cpu);
+        app.sync_swarm(&ctx);
+        let out = frame(&mut app);
+        assert!(shows(&out, 12.) && shows(&out, 77.));
+        assert_eq!(app.swarm.order, [0, 2, 1]);
+        let peer = &app.swarm.peers[i];
+        assert_eq!(peer.data(Instant::now(), false), Some(reading(cpu)));
+        assert_eq!(peer.state(old + STALE, false).0, "Live");
+    }
+    assert_eq!(
+        app.swarm.peers[0]
+            .history
+            .series(Metric::Cpu, 60)
+            .stats
+            .count,
+        3
+    );
+    app.swarm.record_local(&app.sample.host, true);
+    app.sync_swarm(&ctx);
+    let new = frame(&mut app);
+    assert!(shows(&new, 91.) && shows(&new, 46.));
+    assert_eq!(app.swarm.order, [0, 1, 2]);
+    let peer = &app.swarm.peers[0];
+    peer.watch
+        .send_test_status(Status::Trouble(Failure::Offline, None));
+    app.sync_swarm(&ctx);
+    assert!(app.swarm.peers[0].row.is_none());
+    assert!(!shows(&frame(&mut app), 91.));
+    send(&app, 0, Instant::now(), 54.);
+    app.sync_swarm(&ctx);
+    assert!(shows(&frame(&mut app), 54.));
+    // Even if local sampling stops, rows continue to advance.
+    send(&app, 0, Instant::now(), 31.);
+    app.swarm.rows_at = Some(old - Duration::from_secs(1));
+    app.sync_swarm(&ctx);
+    assert!(shows(&frame(&mut app), 31.));
+}
+
+#[test]
 fn the_sparkline_keeps_its_place_as_the_number_changes_width() {
     let (ctx, mut app) = fixture();
     let size = vec2(1370., 840.);
@@ -1868,6 +1928,7 @@ fn the_sparkline_keeps_its_place_as_the_number_changes_width() {
     for (i, cpu) in [9.5, 80.5, 100.].into_iter().enumerate() {
         let at = now + Duration::from_secs(i as u64);
         app.swarm.peers[0].record(at, Status::Live(at, reading(cpu)));
+        app.swarm.record_local(&app.sample.host, true);
         for _ in 0..2 {
             render(&ctx, &mut app, size, vec![]);
         }

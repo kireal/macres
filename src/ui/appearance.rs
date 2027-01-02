@@ -4,7 +4,7 @@ use super::{
     style::*,
     theme::{Design, Key, pack},
 };
-use eframe::egui::*;
+use egui::*;
 use std::sync::Arc;
 
 // The app icon and Dock identity are constant. The title in the app is

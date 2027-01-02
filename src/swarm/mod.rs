@@ -11,7 +11,6 @@ mod ssh;
 
 use crate::telemetry::{Clock, host::HostSample};
 use config::Host;
-use eframe::egui;
 use ssh::Session;
 use std::{
     collections::VecDeque,
@@ -215,6 +214,14 @@ pub enum Status {
     Trouble(Failure, Option<Instant>),
 }
 
+impl Status {
+    // Recovery is a state change even if no UI frame saw the timeout.
+    pub(crate) fn continues(&self, previous: &Self, limit: Duration) -> bool {
+        matches!((previous, self), (Self::Live(prev, _), Self::Live(at, _))
+            if at.duration_since(*prev) < limit)
+    }
+}
+
 /// One origin for the Swarm worker and all its UI events. Like the local
 /// history, the timestamp includes sleep even when Instant stops advancing.
 pub(crate) fn history_time() -> Instant {
@@ -281,8 +288,7 @@ impl Watch {
     }
     pub fn configure(&self, millis: u64, repaint: bool, inspect: bool) -> bool {
         let mut inbox = self.inbox();
-        // This Mac drains buffered readings on its own cadence. Only a
-        // visible Swarm needs a new frame for each remote update.
+        // Hidden dashboards drain their buffered readings on normal wakes.
         inbox.repaint = repaint;
         let previous = inbox.query;
         inbox.query.period = Duration::from_millis(millis.clamp(500, 5000));
@@ -344,9 +350,14 @@ impl Watch {
         {
             inbox.tree = Some(data);
         }
-        let changed = inbox.push(history_time(), status) && inbox.repaint;
+        // Ordinary counters ride the local sample tick. Wake immediately
+        // for state changes, recovery after a stall and open detail views.
+        let routine = inbox.query.detail.is_none()
+            && inbox.query.tree.is_none()
+            && status.continues(&inbox.latest, aggregate::freshness(inbox.query.period));
+        let repaint = inbox.push(history_time(), status) && inbox.repaint && !routine;
         drop(inbox);
-        if changed {
+        if repaint {
             ctx.request_repaint();
         }
     }
@@ -677,6 +688,9 @@ mod rankings {
         assert_eq!(count.load(Ordering::Relaxed), 0);
         assert_eq!(watch.take().len(), 12);
         watch.configure(500, true, false);
+        watch.publish(Status::Live(Instant::now(), Reading::default()), &ctx);
+        assert_eq!(count.load(Ordering::Relaxed), 0);
+        assert_eq!(watch.take().len(), 1);
         watch.publish(Status::Measuring, &ctx);
         assert!(count.load(Ordering::Relaxed) > 0);
     }

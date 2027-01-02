@@ -9,7 +9,7 @@ use crate::archive::{
         jobs,
     },
 };
-use eframe::egui::Context;
+use egui::Context;
 use std::sync::mpsc;
 
 #[derive(Debug, PartialEq, Eq)]

@@ -94,7 +94,7 @@ fn connection(path: &Path, writer: bool) -> Result<Connection, Fault> {
         return Err(Fault::Schema);
     }
     if writer {
-        db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA secure_delete=FAST; PRAGMA synchronous=NORMAL; PRAGMA wal_autocheckpoint=256; PRAGMA journal_size_limit=1048576;")?;
+        db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA secure_delete=FAST; PRAGMA synchronous=NORMAL; PRAGMA wal_autocheckpoint=256; PRAGMA journal_size_limit=1048576; PRAGMA cache_size=-512;")?;
         // Earlier archives indexed last_seen_ms, which moves on every write.
         db.execute_batch(
             "DROP INDEX IF EXISTS sessions_by_host;

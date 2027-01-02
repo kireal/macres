@@ -177,7 +177,15 @@ impl View {
     }
 }
 impl View {
-    pub fn overview_graph(&self, ui: &Ui, area: Rect, chart: Instrument, window: u64, glide: f32) {
+    pub fn overview_graph(
+        &self,
+        ui: &Ui,
+        response: Response,
+        chart: Instrument,
+        window: u64,
+        glide: f32,
+    ) {
+        let area = response.rect;
         let pal = palette(ui.ctx());
         let board = &self.board;
         let summary = board.totals;
@@ -220,7 +228,12 @@ impl View {
             Instrument::Gpu | Instrument::Power => return,
         };
         let p = &ui.painter().with_clip_rect(area.expand(1.));
-        panel(p, area, pal.edge, pal.panel);
+        panel(
+            p,
+            area,
+            if response.dragged() { color } else { pal.edge },
+            pal.panel,
+        );
         let r = area.shrink2(vec2(if area.width() < 335. { 12. } else { 16. }, 10.));
         let x = r.left();
         let y = r.top() + 13.;

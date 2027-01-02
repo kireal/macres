@@ -4,7 +4,7 @@ use crate::control::{
     Command, Reply,
     settings::{Custom, Monitor, Operation, Request, Status, View},
 };
-use eframe::egui::Context;
+use egui::Context;
 
 impl App {
     pub(super) fn set_dashboard(&mut self, combined: bool) {

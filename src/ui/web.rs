@@ -3,7 +3,7 @@
 use super::{App, Dialog, Glyph, Preferences, detail::action, style::*};
 use crate::control::{Action, Request, Status};
 use crate::viewer::Server;
-use eframe::egui::*;
+use egui::*;
 use std::time::Duration;
 
 pub(super) struct Viewer {

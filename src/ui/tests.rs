@@ -5,9 +5,9 @@ use crate::telemetry::{
     gpu::Gpu,
     host::{MemorySample, ProcessSample},
 };
-use eframe::App as _;
 
 mod dashboard_controls;
+mod end_process;
 pub(super) mod guide_navigation;
 
 /// Walk every built-in design and the installable Aurora example.
@@ -20,7 +20,7 @@ pub(super) fn designs() -> impl Iterator<Item = std::sync::Arc<theme::Design>> {
 
 #[test]
 fn pulse_icon_matches_macos_dock_insets() {
-    let master = eframe::icon_data::from_png_bytes(include_bytes!("../../assets/AppIcon.png"))
+    let master = crate::render::icon_from_png(include_bytes!("../../assets/AppIcon.png"))
         .expect("Dock artwork");
     // Measure the face at the two center lines, away from the rounded corners.
     for (icon, size, inset) in [(master, 1024, 100), (window_icon(), 512, 50)] {
@@ -160,8 +160,7 @@ fn render_at_dpi(
         .entry(ViewportId::ROOT)
         .or_default()
         .native_pixels_per_point = Some(dpi);
-    let mut frame = eframe::Frame::_new_kittest();
-    let mut output = ctx.run_ui(input, |ui| app.ui(ui, &mut frame));
+    let mut output = ctx.run_ui(input, |ui| app.ui(ui));
     // This headless harness exercises CPU-side layout and tessellation only.
     output.textures_delta.clear();
     output
@@ -219,13 +218,59 @@ fn workspace_scales_for_snap_and_4k_without_double_applying_dpi() {
         (3840., 2160.),
     ] {
         let size = vec2(w, h);
-        let scale = display_scale(size);
+        let scale = zoom::scale(size, None);
+        let (ctx, mut app) = fixture();
+        let first = render(&ctx, &mut app, size, vec![]);
+        assert!(labels(&first).any(|(text, _)| text == "Processes"));
+        assert_eq!(ctx.zoom_factor(), scale);
         assert!(w / scale >= 950. && h / scale >= 620.);
         if w >= 3440. {
             assert!(scale >= 1.375);
         }
     }
-    assert_eq!(display_scale(vec2(1760., 930.)), 1.);
+    assert_eq!(zoom::scale(vec2(1760., 930.), None), 1.);
+}
+
+#[test]
+fn footer_zoom_fits_more_rows_and_the_percentage_restores_auto() {
+    let (ctx, mut app) = fixture();
+    let window = vec2(740., 480.);
+    let settle = |app: &mut App| {
+        for _ in 0..2 {
+            render(&ctx, app, window / ctx.zoom_factor(), vec![]);
+        }
+        let frame = render(&ctx, app, window / ctx.zoom_factor(), vec![]);
+        labels(&frame)
+            .filter(|(s, _)| s.starts_with("Worker-"))
+            .count()
+    };
+    let target = |id| {
+        ctx.read_response(ViewportId::ROOT.root_ui_id().with(id))
+            .unwrap()
+            .rect
+    };
+    let click = |app: &mut App, pos: Pos2| {
+        let zoom = ctx.zoom_factor();
+        click_at(&ctx, app, window / zoom, pos / zoom);
+        settle(app)
+    };
+    let rows = settle(&mut app);
+    assert_eq!(ctx.zoom_factor(), 0.75);
+    let minus = target("zoom-out").center() * ctx.zoom_factor();
+    let plus = target("zoom-in").center() * ctx.zoom_factor();
+    let reset = target("zoom-auto").center() * ctx.zoom_factor();
+    click(&mut app, plus);
+    assert_eq!(app.zoom_eighths, None);
+    for expected in [0.625, 0.5, 0.5] {
+        assert!(click(&mut app, minus) > rows);
+        assert_eq!(ctx.zoom_factor(), expected);
+    }
+    click(&mut app, plus);
+    assert_eq!(ctx.zoom_factor(), 0.625);
+    assert_eq!(click(&mut app, reset), rows);
+    assert_eq!(ctx.zoom_factor(), 0.75);
+    assert_eq!(app.zoom_eighths, None);
+    assert_eq!(app.window, 60);
 }
 
 #[test]
@@ -244,10 +289,24 @@ fn monitor_dpi_and_window_size_changes_settle_after_one_zoom_pass() {
             let measured = logical / ctx.zoom_factor();
             let _ = render_at_dpi(&ctx, &mut app, measured, dpi, vec![]);
         }
-        let scale = display_scale(logical);
+        let scale = zoom::scale(logical, None);
         assert!((ctx.zoom_factor() - scale).abs() < 0.01);
         assert!((ctx.pixels_per_point() - dpi * scale).abs() < 0.01);
         assert!((ctx.content_rect().size() * ctx.pixels_per_point() - physical).length() < 1.);
+    }
+    // The same user setting fits the large window before and after a snap.
+    app.zoom_eighths = Some(10);
+    for (size, dpi, expected) in [
+        (vec2(1440., 900.), 1., 1.25),
+        (vec2(740., 480.), 2., 0.75),
+        (vec2(1440., 900.), 2., 1.25),
+    ] {
+        for _ in 0..3 {
+            render_at_dpi(&ctx, &mut app, size / ctx.zoom_factor(), dpi, vec![]);
+        }
+        assert_eq!(ctx.zoom_factor(), expected);
+        assert_eq!(ctx.pixels_per_point(), expected * dpi);
+        assert_eq!(app.zoom_eighths, Some(10));
     }
 }
 
@@ -281,11 +340,10 @@ fn light_desktops_keep_readable_popups_and_exports_ignore_desktop_input() {
 #[test]
 fn covered_export_requests_one_screenshot_at_its_deadline_and_ignores_late_input() {
     let (ctx, mut app) = fixture();
-    let mut frame = eframe::Frame::_new_kittest();
     let mut raw = RawInput::default();
     raw.viewports.entry(ViewportId::ROOT).or_default().occluded = Some(true);
-    let mut tick = |app: &mut App| {
-        let out = ctx.run_logic(&raw, |ctx| app.logic(ctx, &mut frame));
+    let tick = |app: &mut App| {
+        let out = ctx.run_logic(&raw, |ctx| app.logic(ctx));
         let mut commands = out.viewport_commands.values().flatten();
         let screenshot = match commands.next() {
             Some(ViewportCommand::Screenshot(_)) => true,
@@ -396,7 +454,7 @@ fn hidden_advisor_receives_samples_and_filters_private_processes() {
         };
         advice.journal.push(now, &app.sample, true);
         app.monitor.send_test_advice(advice);
-        app.logic(&ctx, &mut eframe::Frame::_new_kittest());
+        app.logic(&ctx);
         assert!(!app.byte.panel_open);
         assert_eq!(app.byte.journal.latest(), Some(now));
         assert_eq!(app.byte.process_note(100, 0).is_some(), !private);
@@ -833,7 +891,7 @@ fn measure_dashboard_frames() {
     populate(&mut app, 7204);
     for (w, h) in [(1760., 930.), (3840., 2160.)] {
         let physical = vec2(w, h);
-        let scale = display_scale(physical);
+        let scale = zoom::scale(physical, None);
         let size = physical / scale;
         // The backend sends a size measured at the previous pass's zoom.
         for _ in 0..3 {
@@ -971,11 +1029,10 @@ fn measure_live_monitor() {
     };
     let mut app = App::new(&ctx, opts).unwrap();
     app.capture = None;
-    let mut frame = eframe::Frame::_new_kittest();
     let size = vec2(1760., 930.);
     let threads = std::thread::available_parallelism().unwrap().get();
     // Run the same sensors and 29 ms paint schedule without a native
-    // window, Metal context, vsync or presentation.
+    // window or presentation.
     for (motion, duration, warm_up) in [
         (Motion::Smooth, 4, true),
         (Motion::Smooth, 20, false),
@@ -992,7 +1049,7 @@ fn measure_live_monitor() {
         let start = Instant::now();
         let cpu = process_seconds();
         while start.elapsed() < Duration::from_secs(duration) {
-            app.logic(&ctx, &mut frame);
+            app.logic(&ctx);
             if last != app.last_read {
                 last = app.last_read;
                 ticks += 1;
@@ -1047,12 +1104,11 @@ fn live_container_view() {
     )
     .unwrap();
     app.capture = None;
-    let mut frame = eframe::Frame::_new_kittest();
     let start = Instant::now();
     let mut last = None;
     let mut observed = false;
     while start.elapsed() < Duration::from_secs(12) {
-        app.logic(&ctx, &mut frame);
+        app.logic(&ctx);
         if last != app.last_read {
             last = app.last_read;
             let size = vec2(1760., 930.);
@@ -1075,7 +1131,7 @@ fn live_container_view() {
     }
     assert!(app.table.pane == Pane::Containers && observed);
     app.schedule.paused = true;
-    app.logic(&ctx, &mut frame);
+    app.logic(&ctx);
     assert!(app.container_feed.loading());
 }
 
@@ -1160,11 +1216,10 @@ fn changing_to_processes_while_paused_clears_the_container_snapshot() {
     }]);
     app.schedule.paused = true;
     app.table.pane = Pane::Containers;
-    let mut frame = eframe::Frame::_new_kittest();
-    app.logic(&ctx, &mut frame);
+    app.logic(&ctx);
     assert_eq!(app.containers.snapshot_counts(), (1, 0));
     app.table.pane = Pane::Processes;
-    app.logic(&ctx, &mut frame);
+    app.logic(&ctx);
     assert_eq!(app.containers.snapshot_counts(), (0, 0));
 }
 
@@ -1920,8 +1975,7 @@ fn closing_the_window_keeps_the_app_running_but_a_snapshot_still_exits() {
             .or_default()
             .events
             .push(ViewportEvent::Close);
-        let mut frame = eframe::Frame::_new_kittest();
-        let mut out = ctx.run_ui(input, |ui| app.logic(ui.ctx(), &mut frame));
+        let mut out = ctx.run_ui(input, |ui| app.logic(ui.ctx()));
         out.textures_delta.clear();
         let canceled = out.viewport_output[&ViewportId::ROOT]
             .commands
@@ -2204,24 +2258,23 @@ fn core_bars_only_connect_consecutive_readings_of_the_same_cores() {
             },
         );
     };
-    let drain = |app: &mut App| app.logic(&ctx, &mut eframe::Frame::_new_kittest());
     send(&app, 0, true, &[20., 50.]);
-    drain(&mut app);
+    app.logic(&ctx);
     // A quick pause/resume adds an unmeasured baseline inside the normal gap limit.
     send(&app, 1, false, &[]);
-    drain(&mut app);
+    app.logic(&ctx);
     send(&app, 2, true, &[25., 55.]);
-    drain(&mut app);
+    app.logic(&ctx);
     assert!(app.prior_cores.is_empty());
     send(&app, 3, true, &[30., 60.]);
-    drain(&mut app);
+    app.logic(&ctx);
     assert_eq!(app.prior_cores, [25., 55.]);
     send(&app, 4, true, &[35., 65.]);
     send(&app, 5, true, &[40., 70.]);
-    drain(&mut app);
+    app.logic(&ctx);
     assert!(app.prior_cores.is_empty());
     send(&app, 6, true, &[45.]);
-    drain(&mut app);
+    app.logic(&ctx);
     assert!(app.prior_cores.is_empty());
 }
 

@@ -1,6 +1,6 @@
 //! One fixed hit target per pane. Counts, filters and grouping never move a tab.
 use super::{Pane, glyph::Glyph, style::*};
-use eframe::egui::*;
+use egui::*;
 
 pub(super) fn show(ui: &Ui, bar: Rect, active: Pane, count: &str, unit: &str) -> (Pane, f32) {
     let pal = palette(ui.ctx());

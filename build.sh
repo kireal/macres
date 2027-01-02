@@ -36,6 +36,9 @@ if (( check )); then
   xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework WebKit \
     scripts/check-viewer.m -o "$stage/check-viewer"
   "$stage/check-viewer"
+  xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework CoreGraphics \
+    -framework ImageIO -framework IOKit scripts/check-end-process.m -o "$stage/check-end-process"
+  "$stage/check-end-process"
   cargo clippy --release --locked --all-targets -- -D warnings
   cargo test --release --locked
   cargo test --release --locked -p macmon --lib

@@ -30,7 +30,7 @@ fn presets() -> &'static [serde_json::Value] {
     static PRESETS: OnceLock<[serde_json::Value; Skin::ALL.len()]> = OnceLock::new();
     PRESETS.get_or_init(|| {
         Skin::ALL.map(|skin| {
-            serde_json::from_slice(pack::preset(skin).file("theme.json").unwrap())
+            serde_json::from_slice(pack::preset_file(skin, "theme.json").unwrap())
                 .expect("validated preset")
         })
     })
@@ -69,7 +69,7 @@ fn artwork(path: &str) -> Option<&'static [u8]> {
     if matches.next().is_some() {
         return None;
     }
-    pack::preset(skin).file(name)
+    pack::preset_file(skin, name)
 }
 
 pub(super) struct Http {

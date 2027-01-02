@@ -12,11 +12,20 @@ fn main() {
     cc::Build::new()
         .file("native/mac.m")
         .file("native/updates.m")
+        .file("native/surface.m")
         .flag("-fobjc-arc")
         .compile("macres");
     cc::Build::new().file("native/docker.c").compile("docker");
     println!("cargo:rustc-link-lib=curl");
-    for fw in ["AppKit", "CoreGraphics", "IOKit", "Foundation"] {
+    for fw in [
+        "AppKit",
+        "CoreGraphics",
+        "ImageIO",
+        "IOKit",
+        "Foundation",
+        "IOSurface",
+        "QuartzCore",
+    ] {
         println!("cargo:rustc-link-lib=framework={fw}");
     }
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());

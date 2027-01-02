@@ -107,7 +107,7 @@ impl Feed {
         s.interval = interval;
         if s.allowed != allowed {
             s.allowed = allowed;
-            // Invalidate both the last response and callbacks already in Metal.
+            // Invalidate both the last response and callbacks already queued.
             self.requested.store(0, Ordering::Release);
             s.permission += 1;
             s.serial += 1;

@@ -487,7 +487,7 @@ mod tests {
     #[test]
     fn mac_names_keep_spaces_suffixes_resources_and_interval_separate() {
         use super::super::Byte;
-        let ctx = eframe::egui::Context::default();
+        let ctx = egui::Context::default();
         let mut byte = Byte::new(&ctx, true, 900);
         let mut report = Report {
             findings: vec![
@@ -530,7 +530,7 @@ mod tests {
     #[test]
     fn a_targeted_answer_keeps_the_process_instance_when_ranks_change() {
         use super::super::Byte;
-        let ctx = eframe::egui::Context::default();
+        let ctx = egui::Context::default();
         let mut byte = Byte::new(&ctx, true, 900);
         let mut report = Report::default();
         for pid in 1..=5 {
@@ -572,7 +572,7 @@ mod tests {
     #[test]
     fn a_warmup_query_finds_growth_and_cycles_only_within_that_topic() {
         use super::super::Byte;
-        let ctx = eframe::egui::Context::default();
+        let ctx = egui::Context::default();
         let mut byte = Byte::new(&ctx, true, 900);
         byte.draft = "Which apps are growing?".into();
         byte.ask();

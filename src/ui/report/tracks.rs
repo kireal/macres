@@ -182,7 +182,7 @@ impl Replay {
                 && ui.input(|i| {
                     i.events
                         .iter()
-                        .any(|e| matches!(e, eframe::egui::Event::PointerMoved(_)))
+                        .any(|e| matches!(e, egui::Event::PointerMoved(_)))
                 });
             if let Some(pos) = hit.interact_pointer_pos().or_else(|| hit.hover_pos())
                 && (hit.dragged() || hit.clicked() || (moved && plot.x_range().contains(pos.x)))

@@ -13,7 +13,7 @@ mod voice;
 use super::{format as fmt, glyph::Glyph, style::*};
 use crate::insights::{Finding, Journal, Pattern, Report, Topic};
 use crate::patterns::{Finding as ProcessFinding, Kind, Report as ProcessReport, Reports};
-use eframe::egui::*;
+use egui::*;
 use patterns::Query;
 use std::time::{Duration, Instant};
 use voice::{Ask, Speech, amount, elapsed, wh};

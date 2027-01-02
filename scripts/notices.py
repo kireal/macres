@@ -41,8 +41,8 @@ for font in sorted((root / "assets/fonts").glob("*.ttf")):
 
 lines += ["", "RUST PACKAGES", "The index includes build tools and procedural macros.",
           "Where Apache-2.0 is an alternative we use it. Text references are listed below.", ""]
-apache = next(Path(p["manifest_path"]).parent / "LICENSE.APACHE"
-              for p in packages if p["name"] == "wgpu")
+apache = next(Path(p["manifest_path"]).parent / "LICENSE-APACHE"
+              for p in packages if p["name"] == "serde")
 for p in packages:
     name, version, license_id = p["name"], p["version"], p["license"]
     if name == "macres":

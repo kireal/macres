@@ -17,6 +17,7 @@ mod reader;
 mod report;
 use preferences::{Motion, Preferences};
 mod settings;
+mod split;
 mod studio;
 mod style;
 mod swarm;
@@ -30,6 +31,7 @@ mod tests;
 mod tree;
 mod updates;
 mod web;
+mod zoom;
 
 use crate::{
     Launch,
@@ -39,7 +41,7 @@ use crate::{
     telemetry::{Monitor, Sample, Schedule},
 };
 use dashboard::{Dashboard, Instrument};
-use eframe::egui::{self, *};
+use egui::{self, *};
 use glyph::Glyph;
 use std::{
     path::PathBuf,
@@ -53,7 +55,7 @@ const WINDOWS: [u64; 6] = [30, 60, 300, 900, 1800, crate::history::MAX_SECONDS];
 const RANGE_WIDTH: f32 = WINDOWS.len() as f32 * 45.;
 
 pub fn window_icon() -> IconData {
-    eframe::icon_data::from_png_bytes(crate::APP_ICON).expect("embedded MacRes icon")
+    crate::render::icon_from_png(crate::APP_ICON).expect("embedded MacRes icon")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -106,13 +108,17 @@ pub struct App {
     updates: updates::Updates,
     control: Option<crate::control::Control>,
     confirm_clear: bool,
+    ending: Option<detail::Ending>,
     monitoring_save: preferences::MonitoringSave,
     sample: Sample,
     last_read: Option<Instant>,
     waiting_since: Option<Instant>,
     preferences: Option<Preferences>,
     sidebar: bool,
+    zoom_eighths: Option<u8>,
     tiles: tiles::Tiles,
+    list_height_delta: i16,
+    swarm_list_height_delta: i16,
     tile_editor: Option<tiles::Editor>,
     swarm_tiles: tiles::Tiles,
     swarm_editor: Option<tiles::Editor>,
@@ -281,13 +287,17 @@ impl App {
             updates: Default::default(),
             control,
             confirm_clear: false,
+            ending: None,
             monitoring_save: Default::default(),
             sample: Sample::default(),
             history: History::default(),
             last_read: None,
             waiting_since: Some(Instant::now()),
             sidebar: prefs.sidebar,
+            zoom_eighths: prefs.zoom_eighths,
             tiles: prefs.tiles,
+            list_height_delta: prefs.list_height_delta,
+            swarm_list_height_delta: prefs.swarm_list_height_delta,
             tile_editor: None,
             swarm_tiles: prefs.swarm_tiles,
             swarm_editor: None,
@@ -393,7 +403,10 @@ impl App {
         };
         let prefs = Preferences {
             sidebar: self.sidebar,
+            zoom_eighths: self.zoom_eighths,
             tiles: self.tiles,
+            list_height_delta: self.list_height_delta,
+            swarm_list_height_delta: self.swarm_list_height_delta,
             swarm_tiles: self.swarm_tiles,
             theme: self.theme.key,
             millis: self.schedule.millis,
@@ -605,6 +618,9 @@ impl App {
     }
 
     fn keyboard(&mut self, ctx: &egui::Context) {
+        if split::cancel(ctx) {
+            return;
+        }
         if Self::shortcuts_blocked(ctx) {
             return;
         }
@@ -736,7 +752,8 @@ impl App {
                 self.dialog = Some(Dialog::Process(id));
             }
         }
-        if key(Key::Escape) {
+        // Escape already stopped a drag. Leave the current filter and view alone.
+        if ctx.drag_stopped_id().is_none() && key(Key::Escape) {
             let active = match self.table.pane {
                 Pane::Swarm => self.card_tree.as_mut(),
                 Pane::Processes => self.local_tree.as_mut(),
@@ -899,14 +916,23 @@ impl App {
         })
     }
 
+    fn controls_origin(&self, r: Rect, sidebar: bool) -> f32 {
+        // Studio keeps Settings in the sidebar and the guide on the right.
+        r.right()
+            - match (sidebar, self.monitor.advising()) {
+                (true, true) => 113.,
+                (true, false) => 8.,
+                (false, _) => 51.,
+            }
+    }
+
     fn controls_left(&self, r: Rect, sidebar: bool) -> f32 {
-        let width = match (sidebar, self.monitor.advising()) {
-            (true, true) => 274.,
-            (true, false) => 169.,
-            (false, true) => 316.,
-            (false, false) => 212.,
+        let guide = if !sidebar && self.monitor.advising() {
+            104.
+        } else {
+            0.
         };
-        r.right() - width
+        self.controls_origin(r, sidebar) - 203. - guide
     }
 
     fn header(&mut self, ui: &Ui, r: Rect, restore_sidebar: bool) {
@@ -1055,11 +1081,7 @@ impl App {
         let pal = palette(ctx);
         let p = ui.painter();
         let y = r.center().y;
-        let origin = if sidebar {
-            self.controls_left(r, true) + 161.
-        } else {
-            r.right() - 51.
-        };
+        let origin = self.controls_origin(r, sidebar);
         if !sidebar
             && button(
                 ui,
@@ -1138,10 +1160,11 @@ impl App {
                 }
             }
         });
+        let sizes = self.chart_size_button(ui, speed);
         let first = if self.monitor.advising() {
-            self.guide_button(ui, sidebar, origin, speed)
+            self.guide_button(ui, sidebar, origin, sizes)
         } else {
-            speed
+            sizes
         };
         if sidebar {
             return;
@@ -1168,11 +1191,11 @@ impl App {
         }
     }
 
-    fn guide_button(&mut self, ui: &Ui, sidebar: bool, origin: f32, speed: Rect) -> Rect {
+    fn guide_button(&mut self, ui: &Ui, sidebar: bool, origin: f32, sizes: Rect) -> Rect {
         let ctx = ui.ctx();
         let pal = palette(ctx);
         let p = ui.painter();
-        let y = speed.center().y;
+        let y = sizes.center().y;
         let name = pal.guide.name();
         let width = p.layout_no_wrap(name.into(), sans(14.), pal.text).size().x;
         // Give longer names the full button instead of cutting them off
@@ -1182,7 +1205,7 @@ impl App {
             rect(origin + 2., y - 17., 95., 34.)
         } else {
             let w = if text_only { 95. } else { 84. };
-            rect(speed.left() - 8. - w, y - 17., w, 34.)
+            rect(sizes.left() - 8. - w, y - 17., w, 34.)
         };
         let talk = click(ui, guide, "toggle-byte");
         let active = self.byte_docked(ctx);
@@ -1241,7 +1264,8 @@ impl App {
         }
     }
 
-    fn footer(&mut self, ui: &Ui, r: Rect) {
+    fn footer(&mut self, ui: &Ui, r: Rect, control_scale: f32) {
+        let r = zoom::controls(ui, r, control_scale, &mut self.zoom_eighths);
         let pal = palette(ui.ctx());
         let p = ui.painter();
         let y = r.center().y;
@@ -1279,9 +1303,9 @@ impl App {
             }
             x += 102.;
         }
-        if x + 194. < r.center().x - 137. {
+        if x + 150. < r.center().x - 137. {
             vline(p, x, y - 7.0, 14.0, pal.edge);
-            let sampling = rect(x + 9.0, y - 13.0, 185.0, 26.0);
+            let sampling = rect(x + 9.0, y - 13.0, 141.0, 26.0);
             left(
                 p,
                 x + 17.0,
@@ -1460,23 +1484,26 @@ impl App {
     }
 }
 
-impl eframe::App for App {
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
-        // Pass-through snapshot windows can still receive pointer motion on
-        // macOS. Keep the desktop cursor and keyboard out of the export.
+impl App {
+    pub fn clear_color(&self) -> Color32 {
+        self.theme.base
+    }
+
+    pub fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        // Keep the desktop cursor and keyboard out of the export.
         if self.capture.is_some() {
             raw.events.retain(|e| matches!(e, Event::WindowFocused(_)));
         }
     }
 
-    fn on_exit(&mut self) {
+    pub fn on_exit(&mut self) {
         self.viewer.stop();
         self.control = None;
         self.swarm.stop();
         self.recorder.stop();
         self.save_display();
     }
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    pub fn logic(&mut self, ctx: &egui::Context) {
         // A viewer may still need readings while the desktop is covered.
         // An on-demand screenshot will draw fresh geometry if requested.
         let shown = ctx.input(|i| i.viewport().visible() != Some(false));
@@ -1584,7 +1611,7 @@ impl eframe::App for App {
         // windows may have no paint pass before the next sampling tick.
         self.mirror(ctx, true);
     }
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+    pub fn ui(&mut self, ui: &mut Ui) {
         let pal = palette(ui.ctx());
         let ctx = ui.ctx().clone();
         if self.monitor.advising() {
@@ -1598,10 +1625,11 @@ impl eframe::App for App {
         chart::marker::reset(&ctx, self.monitor.advising());
         let r = ui.max_rect();
         let zoom = ctx.zoom_factor();
-        let target = display_scale(r.size() * zoom);
+        let target = zoom::scale(r.size() * zoom, self.zoom_eighths);
         if (zoom - target).abs() > 0.02 {
             ctx.set_zoom_factor(target);
-            if r.width() < 922.0 || r.height() < 597.0 {
+            if ctx.cumulative_pass_nr() == 0 || r.width() < 922.0 || r.height() < 597.0 {
+                ctx.request_discard("Fit the dashboard before painting");
                 return;
             }
         }
@@ -1626,7 +1654,9 @@ impl eframe::App for App {
         let header_h = if compact { 60.0 } else { 80.0 };
         let margin = if compact { 10.0 } else { 15.0 };
         let gap = if compact { 9.0 } else { 12.0 };
-        let footer_h = if compact { 34.0 } else { 40.0 };
+        // Keep the zoom buttons under the pointer across repeated clicks.
+        let control_scale = zoom::scale(r.size() * zoom, None) / zoom;
+        let footer_h = (if compact { 34.0_f32 } else { 40.0 }).max(30. * control_scale);
         let show_guide = self.byte_docked(&ctx) && self.dialog != Some(Dialog::Guide);
         let sidebar = if pal.id == Skin::Studio {
             studio::sidebar_width(r.width(), margin, gap, show_guide)
@@ -1666,23 +1696,25 @@ impl eframe::App for App {
         } else {
             None
         };
-        if !self.table.expanded {
+        let (body, density, resizable) = if self.table.expanded {
+            (body, split::Density::new(body.height()), false)
+        } else {
             let top_h = (r.height() * 0.268).clamp(190.0, 322.0).round();
             let bottom_h = (r.height() * 0.173).clamp(130.0, 224.0).round();
-            let height = self.show_tiles(ui, body, top_h, bottom_h, gap);
-            body.set_top(body.top() + height + gap);
-        }
+            self.show_tiles(ui, body, top_h, bottom_h, gap)
+        };
         match self.table.pane {
             Pane::Containers => {
                 self.table.pane = self.containers.show(
                     ui,
                     body,
+                    density,
                     &mut self.table.expanded,
                     self.schedule.paused,
                     self.container_feed.loading(),
                 )
             }
-            Pane::Processes => self.processes(ui, body),
+            Pane::Processes => self.processes(ui, body, density),
             Pane::Swarm => {
                 let (color, status) = self.status(&ctx);
                 let local = (status, color);
@@ -1711,6 +1743,9 @@ impl eframe::App for App {
                 }
             }
         }
+        if resizable {
+            split::Divider::List.draw(ui, body);
+        }
         if let Some(side) = dock
             && self.draw_byte(ui, side)
         {
@@ -1724,6 +1759,7 @@ impl eframe::App for App {
                 r.width() - 2.0 * margin,
                 footer_h,
             ),
+            control_scale,
         );
         let shareable = shareable && self.can_mirror();
         self.dialogs(&ctx, now);
@@ -1762,18 +1798,6 @@ impl eframe::App for App {
             ctx.request_discard("Changed MacRes theme");
         }
     }
-    fn clear_color(&self, _: &Visuals) -> [f32; 4] {
-        self.theme.base.to_normalized_gamma_f32()
-    }
-}
-
-/// Egui already incorporates the Retina display scale. Adapt only the
-/// remaining logical workspace, including small snap layouts and 4K screens.
-fn display_scale(size: Vec2) -> f32 {
-    let fit = (size.x / 960.0).min(size.y / 630.0);
-    let large = (size.x / 1510.0).min(size.y / 930.0);
-    let target = large.max(1.0).min(fit);
-    ((target * 8.0 + 0.01).floor() / 8.0).clamp(0.625, 2.5)
 }
 
 /// Keep visual review exports free of local process and device identities.

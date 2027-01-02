@@ -2,7 +2,7 @@
 //! shadow share the panel's palette. Runs keep the geometry small.
 mod symbol;
 use super::style::{Skin, blend, palette};
-use eframe::egui::{Color32, Painter, Pos2, Rect, pos2};
+use egui::{Color32, Painter, Pos2, Rect, pos2};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Glyph {
@@ -25,6 +25,7 @@ pub enum Glyph {
     Pause,
     Play,
     Pin,
+    ChartSizes,
     Settings,
     GearDown,
     Close,
@@ -295,6 +296,17 @@ impl Glyph {
                 ".....##.....",
                 ".....ss.....",
             ],
+            Self::ChartSizes => &[
+                "############",
+                "#....#..#..#",
+                "#....#..#..#",
+                "#....#..#..#",
+                "############",
+                "#....#..#..#",
+                "#....#..#..#",
+                "#....#..#..#",
+                "############",
+            ],
             Self::Settings => &[
                 ".....##.....",
                 "..#.####.#..",
@@ -441,7 +453,7 @@ impl Glyph {
         let top = center.y - scale * rows.len() as f32 / 2.0;
         // One colored mesh per sprite. Individual pixel runs are already
         // device-aligned and need no antialiasing or rectangle tessellation.
-        let mut mesh = eframe::egui::Mesh::default();
+        let mut mesh = egui::Mesh::default();
         mesh.reserve_vertices(4 * w * 3);
         mesh.reserve_triangles(2 * w * 3);
         for (y, row) in rows.iter().enumerate() {

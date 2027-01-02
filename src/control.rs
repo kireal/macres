@@ -7,7 +7,7 @@ mod tests;
 mod theme;
 pub use cli::command;
 
-use eframe::egui::Context;
+use egui::Context;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},

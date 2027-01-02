@@ -1,4 +1,4 @@
-//! Read-only Metal mirror and interactive dashboard. The network code
+//! Read-only mirror and interactive dashboard. The network code
 //! receives no reference to the app, sampler, archive or input handling.
 mod feed;
 mod frame;
@@ -7,7 +7,7 @@ mod http;
 mod tests;
 
 use crate::ui::theme::Design;
-use eframe::egui::{self, Context};
+use egui::{self, Context};
 use std::{
     fmt::Write as _,
     io::{self, Read},

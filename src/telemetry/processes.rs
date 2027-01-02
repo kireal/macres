@@ -28,6 +28,16 @@ const _: () = assert!(size_of::<Raw>() == 72);
 unsafe extern "C" {
     fn mr_processes(buf: *mut Raw, capacity: usize) -> usize;
     fn mr_path(pid: i32, start: u64, path: *mut c_char, size: u32) -> bool;
+    fn mr_end(pid: i32, start: u64, force: bool) -> i32;
+}
+
+/// Asks the process that began at `start` to quit, or kills it with `force`.
+pub(crate) fn end_process(pid: u32, start: u64, force: bool) -> std::io::Result<()> {
+    // SAFETY: takes plain values. mr_end rejects PIDs that kill treats as groups.
+    match unsafe { mr_end(pid as i32, start, force) } {
+        0 => Ok(()),
+        code => Err(std::io::Error::from_raw_os_error(code)),
+    }
 }
 
 pub(crate) fn process_path(pid: u32, start: u64) -> Option<String> {
@@ -245,6 +255,48 @@ impl Processes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ending_a_process_checks_its_start_time_and_can_force() {
+        use std::{os::unix::process::ExitStatusExt, process::Stdio};
+        for (script, force, signal) in [
+            ("echo; exec sleep 30", false, libc::SIGTERM),
+            (
+                "trap '' TERM; echo; while :; do sleep 1; done",
+                true,
+                libc::SIGKILL,
+            ),
+        ] {
+            let mut child = Command::new("/bin/sh")
+                .args(["-c", script])
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            // the line says that the script has set its trap
+            std::io::Read::read_exact(child.stdout.as_mut().unwrap(), &mut [0]).unwrap();
+            let (rows, _) = Processes::default().sample(1);
+            let start = rows.iter().find(|p| p.pid == child.id()).unwrap().started;
+
+            for (pid, start) in [
+                (child.id(), start + 1),
+                (child.id(), 0),
+                (0, start),
+                (1, start),
+            ] {
+                let err = end_process(pid, start, true).unwrap_err();
+                assert_eq!(err.raw_os_error(), Some(libc::ESRCH));
+            }
+            assert!(child.try_wait().unwrap().is_none());
+
+            if force {
+                end_process(child.id(), start, false).unwrap();
+                std::thread::sleep(Duration::from_millis(200));
+                assert!(child.try_wait().unwrap().is_none());
+            }
+            end_process(child.id(), start, force).unwrap();
+            assert_eq!(child.wait().unwrap().signal(), Some(signal));
+        }
+    }
 
     #[test]
     #[ignore = "Spawn and follow a real local shell, Python and sleep without SSH"]

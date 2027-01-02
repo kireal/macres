@@ -1,7 +1,7 @@
 //! The board shows declarations from local agents, never inferred ownership.
 use super::{reader::Reader, style::*};
 use crate::archive::{cli::jobs, local_stamp as stamp};
-use eframe::egui::*;
+use egui::*;
 use serde_json::Value;
 use std::{fmt::Write, time::Duration};
 

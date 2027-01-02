@@ -1,7 +1,7 @@
 //! Only called from the encoder thread, never inside an egui callback.
-use eframe::egui::ColorImage;
+use egui::ColorImage;
 
-// A 6K display fits. Reject unreasonable sizes before asking Metal for pixels.
+// A 6K display fits. Reject unreasonable sizes before asking for pixels.
 pub(super) fn fits([w, h]: [usize; 2]) -> bool {
     (1..=8192).contains(&w) && (1..=8192).contains(&h) && w * h <= 24 * 1024 * 1024
 }

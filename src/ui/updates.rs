@@ -104,21 +104,30 @@ impl Updates {
         }
         let pal = palette(ui.ctx());
         let p = ui.painter();
-        let y = r.top() + 23.;
+        let y = r.top() + 32.;
         let mode = self.state & MODE;
         let ready = self.state & READY != 0;
-        left(p, r.left(), y, "Software updates", sans(15.), pal.text);
+        let action = rect(r.right() - 165., y - 15., 165., 30.);
+        let modes = rect(action.left() - 12. - 255., y - 17., 255., 34.);
+        left(p, r.left(), y - 8., "Software updates", sans(15.), pal.text);
         hline(p, r.left(), r.top() + self.height(), r.width(), pal.line);
         let hint = match mode {
             0 => "Updater not ready. If this persists, quit all copies and reopen MacRes.",
             _ if ready => "Restart now or install when the last copy of MacRes quits.",
-            1 => "Check only when you ask. Choose this if you update with Homebrew.",
-            2 => "Check GitHub daily and ask before downloading.",
-            _ => "Download and install on quit or after 30 seconds hidden with no active sessions.",
+            1 => "Check on request. Use with Homebrew.",
+            2 => "Check daily. Ask before downloading.",
+            _ => "Install on quit or when hidden and idle.",
+        };
+        let end = if mode == 0 {
+            r.right()
+        } else if ready {
+            action.left()
+        } else {
+            modes.left()
         };
         fit(
             p,
-            rect(r.left(), y + 14., r.width(), 19.),
+            rect(r.left(), y + 3., end - r.left() - 12., 18.),
             hint,
             sans(12.7),
             pal.muted,
@@ -131,7 +140,7 @@ impl Updates {
             && !ready
             && let Some(value) = detail::preference(
                 ui,
-                rect(r.right() - 447., y - 16., 270., 32.),
+                modes,
                 "Software updates",
                 [("Manual", 1), ("Notify", 2), ("Automatic", 3)],
                 mode,
@@ -148,12 +157,7 @@ impl Updates {
             } else {
                 ("Check Now…", CHECK)
             };
-            if detail::action(
-                ui,
-                rect(r.right() - 165., y - 15., 165., 30.),
-                label,
-                Glyph::App,
-            ) {
+            if detail::action(ui, action, label, Glyph::App) {
                 self.send(command);
             }
         } else {
@@ -266,6 +270,47 @@ mod tests {
                         && Rect::from_min_size(Pos2::ZERO, size).contains_rect(r)),
                 "{title}"
             );
+        }
+    }
+
+    #[test]
+    fn update_descriptions_fit_beside_the_mode_selector() {
+        for size in [vec2(740., 480.), vec2(1440., 940.)] {
+            let (ctx, mut app) = fixture();
+            app.dialog = Some(Dialog::Settings);
+            app.updates.enabled = true;
+            for design in designs() {
+                app.theme = design;
+                app.theme.install(&ctx);
+                for mode in [1, 2, AUTOMATIC] {
+                    app.updates.state = mode | CAN_CHECK;
+                    render(&ctx, &mut app, size / ctx.zoom_factor(), vec![]);
+                    let out = render(&ctx, &mut app, size / ctx.zoom_factor(), vec![]);
+                    let find = |name| labels(&out).find(|(s, _)| *s == name).unwrap().1;
+                    let title = find("Software updates");
+                    let manual = find("Manual");
+                    let hint = out
+                        .shapes
+                        .iter()
+                        .find_map(|shape| match &shape.shape {
+                            Shape::Text(t)
+                                if (t.pos.x - title.left()).abs() < 1.
+                                    && (t.pos.y - title.bottom()).abs() < 12. =>
+                            {
+                                Some(t)
+                            }
+                            _ => None,
+                        })
+                        .unwrap();
+                    assert!(!hint.galley.elided);
+                    let selector = ctx
+                        .interactive_rects_last_pass()
+                        .into_iter()
+                        .find(|r| r.contains(manual.center()) && r.width() < 100.)
+                        .unwrap();
+                    assert!(hint.pos.x + hint.galley.size().x + 12. <= selector.left());
+                }
+            }
         }
     }
 

@@ -1,7 +1,7 @@
 //! All guides share the original 160 × 56 desk coordinates.
 use super::{Duration, Persona, Report, Skin, click, hline, palette, rgb};
 use crate::ui::theme::pack::{Artwork, preset};
-use eframe::egui::*;
+use egui::*;
 
 const CREAM: u32 = 0xfff0ba;
 const GOLD: u32 = 0xffdc7f;

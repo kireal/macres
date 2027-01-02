@@ -1,11 +1,18 @@
 //! Classic player-style meters. Columns are elapsed time, newest at right.
 use super::style::{blend, field, mono, palette, rgb};
 use crate::history::{MAX_INTERVAL, Series};
-use eframe::egui::{Align2, Color32, Mesh, Painter, Pos2, Rect, emath::GuiRounding, pos2, vec2};
+use egui::{Align2, Color32, Mesh, Painter, Pos2, Rect, emath::GuiRounding, pos2, vec2};
+
+/// The width of [`digits`] with its frame and unit.
+pub(super) fn digits_width(value: &str, size: f32) -> f32 {
+    let dots = value.matches('.').count();
+    let numerals = value.len() - dots;
+    size * 0.05 * (9.5 + 7.5 * numerals as f32 + 2.75 * dots as f32)
+}
 
 /// A small seven-segment display for the three primary percentages. Snap
 /// the segments together at fractional zoom and keep the unit as real text.
-pub(super) fn digits(p: &Painter, at: Pos2, value: &str, size: f32, ink: Color32) -> f32 {
+pub(super) fn digits(p: &Painter, right: Pos2, value: &str, size: f32, ink: Color32) {
     const MASKS: [u8; 10] = [0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f];
     const SEGMENTS: [(f32, f32, f32, f32); 7] = [
         (1., 0., 4., 1.),
@@ -18,6 +25,7 @@ pub(super) fn digits(p: &Painter, at: Pos2, value: &str, size: f32, ink: Color32
     ];
     let pal = palette(p.ctx());
     let u = size * 0.05;
+    let at = pos2(right.x - digits_width(value, size), right.y);
     let mut x = at.x + u * 2.5;
     let top = at.y - 5.5 * u;
     let mut mesh = Mesh::default();
@@ -50,7 +58,6 @@ pub(super) fn digits(p: &Painter, at: Pos2, value: &str, size: f32, ink: Color32
         mono(7. * u),
         ink,
     );
-    screen.right()
 }
 
 #[derive(Clone, Copy, Default)]

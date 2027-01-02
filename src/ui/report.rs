@@ -6,7 +6,7 @@ use crate::archive::{
     cli::Profile,
     local_stamp as stamp,
 };
-use eframe::egui::*;
+use egui::*;
 use std::{sync::mpsc, time::Duration};
 
 mod tasks;

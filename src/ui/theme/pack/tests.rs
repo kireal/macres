@@ -94,7 +94,7 @@ fn contrast_warnings_include_selected_rows_and_control_backgrounds() {
 #[test]
 fn winamp_toolbar_icons_stay_legible_when_the_inset_matches_the_steel() {
     use crate::ui::{glyph::Glyph, style::button};
-    use eframe::egui::{Context, RawInput, Rect, Shape, pos2, vec2};
+    use egui::{Context, RawInput, Rect, Shape, pos2, vec2};
     let mut data = sample();
     data["base"] = json!("winamp");
     data["colors"] = json!({"inset": "#b5b8c9"});
@@ -207,6 +207,15 @@ fn reject_misspelled_fields_unsafe_art_and_mismatched_resources_before_inheritan
         )
         .is_err()
     );
+}
+
+#[test]
+fn preset_metadata_has_the_revision_of_the_decoded_pack() {
+    for skin in Skin::ALL {
+        let (meta, full) = (super::metadata(skin), &preset(skin).design);
+        assert_eq!(meta.revision, full.revision);
+        assert_eq!(meta.name, full.name);
+    }
 }
 
 #[test]

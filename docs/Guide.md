@@ -2,7 +2,7 @@
 
 ## Install
 
-MacRes runs on Apple silicon Macs with macOS 13 or later. It uses Metal to draw the dashboard. The app includes the sensor code, fonts and artwork.
+MacRes runs on Apple silicon Macs with macOS 13 or later. It draws the dashboard on the CPU, which keeps its memory use low and steady. The app includes the sensor code, fonts and artwork.
 
 1. Download the **[disk image](https://github.com/kireal/macres/releases/latest/download/MacRes-apple-silicon.dmg)**, open it and drag **MacRes** to **Applications**.
 2. Eject the disk image and open MacRes from Applications.
@@ -64,18 +64,34 @@ shasum -a 256 MacRes-apple-silicon.dmg
 
 For the portable ZIP, use `shasum -a 256 MacRes-apple-silicon.zip`. Compare the full result with the line for that file. If they differ, discard the file and check the release version. To verify everything with `shasum -a 256 -c SHA256SUMS.txt`, download all listed files into one folder, including `appcast.xml` when present.
 
+## Zoom the dashboard
+
+Use **−** at the bottom right to fit more rows in the same window. Use **+** to make text and charts larger. Click the percentage to return to automatic sizing.
+
+MacRes remembers your zoom level. If you shrink the window, MacRes limits the zoom to keep the controls visible. Enlarge the window to get your chosen zoom back.
+
 ## Arrange tiles on This Mac
+
+Drag a chart onto another chart to move it there. The other charts shift as you drag. Release to keep the new order, or press `Esc` or drop outside the charts to cancel. A click still opens details.
+
+Click the **grid button** beside the refresh rate to restore the original chart sizes. CPU and Power get more space. Your order, hidden charts and Processes divider stay in place.
+
+Move the pointer near a chart’s right edge to reveal the resize handle. Drag to resize the chart and its neighbor. Each chart stays at least 230 points wide. Click the handle and use `←` or `→` for 16-point steps. Press `Esc` to cancel a drag. Double-click the handle or press `Return` to restore that row’s S/M/L sizes.
+
+Move the pointer to the top edge of **Processes** to reveal the divider. Drag up to see more rows or down for taller graphs. MacRes leaves room for at least three process rows and keeps each graph row at least 130 points tall. Press `Esc` to cancel a drag or double-click the divider to reset it.
+
+Click the divider or press `Tab` to focus it. Use `↑` or `↓` to adjust it by one row and `Return` to reset. Press `F` to toggle the full list without changing the split. MacRes saves chart proportions and list height when you close the window or quit.
 
 Click **Layout** beside uptime, press `⌘L` or choose **View → Edit Layout**. You can also right-click a tile to resize or hide it.
 
-- **Move** a chart by dragging it. The other charts make room before you drop it. Release outside the tiles or press `Esc` during a drag to abandon that move. Use the arrow buttons to move one place at a time.
+- **Move** a chart by dragging it or use the arrow buttons to move one place at a time.
 - **Resize** with **S**, **M** or **L**, or drag the handle on the tile’s edge. When a single tile fills the row, drag its bottom handle to change its height.
-- **Hide** a tile with **×**. Click its name under **Add back** to restore its position and size.
+- **Hide** a tile with **×**. Click its name under **Add back** to restore its position and size preset. Changing a preset or rearranging charts resets custom widths only in the affected rows.
 - **Presets** offers Essentials, Compute, Transfers and Processes only. Choose **Reset** for the original six tiles.
 
 **Undo** (`⌘Z`) and **Redo** (`⇧⌘Z`) work across moves, size changes and presets. **Done** (`⌘Return`) applies the layout. **Cancel** or `Esc` discards the draft. MacRes saves the applied layout when you close the window or quit.
 
-With the keyboard, use `←` and `→` to select a tile, hold `Shift` to move it, press `+` or `−` to resize and press `Delete` to hide it. Press `A` to focus **Add back**, then `Tab` to choose a tile and `Return` to restore it.
+With the keyboard, use `←` and `→` to select a tile, hold `Shift` to move it, press `+` or `−` to resize and press `Delete` to hide it. In a custom row, `+` and `−` adjust the chart’s current width by up to 16 points. Press `A` to focus **Add back**, then `Tab` to choose a tile and `Return` to restore it.
 
 The `1`–`6` shortcuts still open CPU, GPU, Memory, Power, Network and Disk I/O in that order, even for hidden tiles. Exported snapshots use the default layout. The browser’s Explore view adapts to its screen. Mirror shows your window.
 
@@ -85,10 +101,12 @@ The `1`–`6` shortcuts still open CPU, GPU, Memory, Power, Network and Disk I/O
 
 ## Arrange tiles in Swarm
 
-Select **Swarm** at the top of the window or in the Studio sidebar. Click **Layout** beside the host count or press `⌘L`. The editor uses the [same controls as This Mac](#arrange-tiles-on-this-mac). Each dashboard keeps its own layout and unfinished edits.
+Select **Swarm** at the top of the window or in the Studio sidebar. Drag a chart onto another to reorder them. Drag a border between charts to resize the pair, or drag the top of the host list to make the graphs taller or shorter. Double-click a divider to reset it. The grid button restores equal chart sizes and keeps your order.
+
+Click **Layout** beside the host count or press `⌘L`. The editor uses the [same controls as This Mac](#arrange-tiles-on-this-mac). Each dashboard keeps its own layout and unfinished edits.
 
 - Swarm starts with four charts above the host list. To show **Processes**, choose it under **Add back** and click **Done**. To hide it again, click **×** in Layout or right-click the card and choose **Hide Processes**.
-- Drag **Processes** to the left or right edge. It spans both rows so the list, Usage and Tasks have room. Use **S**, **M** or **L** to change its width.
+- Drag the **Processes** title to switch sides. The card spans both rows. Drag its inside edge to resize it, or choose **S**, **M** or **L** in Layout.
 - Under **Presets**, choose **Reset** for the four charts, **All tiles** for the charts and Processes, or **Hosts only** for the machine list.
 
 When the card is hidden, `T` opens process trees and `G` opens Tasks in a separate panel. Closing the panel keeps the card hidden.
@@ -102,6 +120,8 @@ Choose **30s**, **1m**, **5m**, **15m**, **30m** or **1h** below the dashboard o
 When sampling pauses, the graph holds its position until a fresh reading arrives. Curves connect the measurements on either side. [Winamp Classic](Themes.md#read-winamp-classic-charts) leaves unmeasured columns dark. Hover over an interval with no data to see **No sample**. Paused time stays out of the averages.
 
 In Winamp Classic, the lit segments in each dashboard column show the time-weighted average. A bright tick marks the highest reading. Point at the tick to inspect a short burst. Detail panels keep curves when several readings overlap.
+
+The number at the top right of the CPU, GPU and Memory tiles is the latest reading. Details such as the clock and temperature sit beside the title. Small tiles leave some out. Point at the title to see them all.
 
 - **CPU** shows a strip of core meters when there’s room. Hover for the load on one core. In the detail view, hover over a core for its active clock when available. E, P and S indicate efficiency, performance and super cores. When the Mac reports temperature, the panel adds a gold graph in degrees Celsius. The two graphs share the sample column. One missed reading leaves the current temperature blank. A second hides the temperature graph.
 - **GPU** shows graphics activity, clocks and memory. GPU memory comes from the same unified RAM as app memory. The panel separates GPU device load from time spent in active frequency states.
@@ -152,6 +172,15 @@ Choose **More → Group apps** or press `G` in **Process** to group each app wit
 Use `app:Codex` to match the exact group. For names with spaces, put the app first and quote it, as in `app:"Visual Studio Code" ram>100m`. You can also search by helper name or PID in the grouped view. Resource conditions apply to the totals in the displayed row.
 
 Press `W` to cycle the estimated power column. CPU percentages use total machine capacity. On a ten-core Mac, one completely busy core accounts for 10%. GPU clients can overlap, and process percentages can differ from the device total. macOS may restrict counters for protected tasks.
+
+### End a process
+
+Click a process to open **Process Details** and choose **End process**. MacRes asks you to confirm before it does anything.
+
+- **End** asks an app to quit so it can offer to save your work. If macOS can’t send the request, MacRes shows an error and leaves the app running. Other processes receive a request to stop, which they can ignore.
+- **Force end** stops the process at once. Unsaved work is lost.
+
+MacRes uses your current permissions. If a process requires administrator approval, use Activity Monitor. To end one process in a group, press `G` to list them separately first. **End process** is available only on this Mac.
 
 ### See what uses CPU and memory
 
@@ -281,6 +310,8 @@ MacRes can follow up to 12 saved destinations over SSH. Use a machine you contro
 2. Choose **Mac or Linux** or **Windows via WSL**. Enter the same SSH destination, such as `alex@studio.local`, `studio`, an IPv4 or an IPv6 address. Use a trusted [SSH configuration](https://man.openbsd.org/ssh_config) alias for a custom port or identity. A display name makes reports easier to read.
 3. Click **Add & connect**. Approve the key request if your SSH agent asks. For a nearby machine, macOS may also ask for [local network access](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy). Check **System Settings → Privacy & Security → Local Network** if necessary.
 4. Wait for a baseline and a second measurement. Set **0.5, 1, 2 or 5 seconds** at the top of the window to change the interval for this Mac and every connected host. The top process list refreshes less often to reduce work.
+
+The host list updates together with **This Mac**. A reading that arrives between refreshes appears on the next tick. MacRes keeps the original sample times and shows connection errors immediately.
 
 | Source | What runs on the other machine |
 | --- | --- |

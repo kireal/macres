@@ -1,4 +1,4 @@
-use eframe::egui::{ColorImage, Context, TextureHandle, TextureId, TextureOptions, Vec2};
+use egui::{ColorImage, Context, TextureHandle, TextureId, TextureOptions, Vec2};
 use std::{
     io::Cursor,
     sync::{Arc, OnceLock},
@@ -146,12 +146,12 @@ impl Artwork {
     }
 
     /// Fill an opening from the center, without stretching arbitrary PNGs.
-    pub fn uv(&self, aspect: f32, pose: usize) -> eframe::egui::Rect {
+    pub fn uv(&self, aspect: f32, pose: usize) -> egui::Rect {
         let frames = self.frames as f32;
         let [w, h] = self.image.resolution();
         let relative = aspect * h as f32 / (w as f32 * frames);
-        let center = eframe::egui::pos2(0.5, ((pose % self.frames) as f32 + 0.5) / frames);
-        eframe::egui::Rect::from_center_size(
+        let center = egui::pos2(0.5, ((pose % self.frames) as f32 + 0.5) / frames);
+        egui::Rect::from_center_size(
             center,
             Vec2::new(relative.min(1.), relative.recip().min(1.) / frames),
         )

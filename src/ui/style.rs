@@ -1,5 +1,5 @@
 use super::glyph::Glyph;
-use eframe::egui::{self, *};
+use egui::{self, *};
 
 pub(super) use super::theme::{Palette, Skin, Tone, palette};
 
@@ -14,6 +14,12 @@ pub fn blend(a: Color32, b: Color32, t: f32) -> Color32 {
 fn pixel_family() -> FontFamily {
     FontFamily::Name("Jersey".into())
 }
+/// Half-point steps keep fluid layouts from filling the glyph atlas. Round
+/// down so text that was scaled to fit never outgrows its space.
+pub(super) fn font_step(size: f32) -> f32 {
+    (size * 2.).floor() / 2.
+}
+
 impl Palette {
     pub fn backdrop(&self, opacity: u8) -> Color32 {
         let opacity = if self.id.light() {
@@ -28,7 +34,7 @@ impl Palette {
     // Layout reserves fixed cells even when a meter reaches three digits.
     pub fn display(&self, size: f32) -> FontId {
         match self.id {
-            Skin::Night => FontId::new(size, pixel_family()),
+            Skin::Night => FontId::new(font_step(size), pixel_family()),
             Skin::Expanse => mono((size * 0.60).max(11.)),
             Skin::Winamp => mono((size * 0.61).max(11.)),
             Skin::MacOS | Skin::Studio => sans((size * 0.68).max(12.)),
@@ -36,10 +42,10 @@ impl Palette {
     }
 }
 pub fn mono(size: f32) -> FontId {
-    FontId::monospace(size)
+    FontId::monospace(font_step(size))
 }
 pub fn sans(size: f32) -> FontId {
-    FontId::proportional(size)
+    FontId::proportional(font_step(size))
 }
 
 pub(super) fn install_fonts(ctx: &egui::Context) {

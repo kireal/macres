@@ -6,8 +6,8 @@ pub mod gpu;
 pub mod host;
 mod io;
 mod nettop;
-mod processes;
-pub(crate) use processes::process_path;
+pub(crate) mod processes;
+pub(crate) use processes::{end_process, process_path};
 mod probe;
 use probe::Sampler;
 pub mod power;
@@ -23,7 +23,6 @@ use std::{
 };
 
 use crate::{history::History, insights::Journal, patterns};
-use eframe::egui;
 use gpu::Gpu;
 use host::HostSample;
 use power::PowerSample;
@@ -131,7 +130,7 @@ impl Inbox {
 }
 
 /// Use a sleep-inclusive timeline for charts and Byte. The UI's repaint and
-/// animation times remain on the same Instant clock as eframe.
+/// animation times remain on the same Instant clock as egui.
 #[derive(Clone, Copy)]
 pub(crate) struct Clock {
     at: Instant,
@@ -214,6 +213,29 @@ pub struct Monitor {
     worker: Option<thread::JoinHandle<()>>,
 }
 
+unsafe extern "C" {
+    fn objc_autoreleasePoolPush() -> *mut std::ffi::c_void;
+    fn objc_autoreleasePoolPop(pool: *mut std::ffi::c_void);
+}
+
+/// A Rust thread has no autorelease pool, so objects that the sensor
+/// frameworks autorelease would otherwise live as long as the thread.
+struct AutoreleasePool(*mut std::ffi::c_void);
+
+impl AutoreleasePool {
+    fn new() -> Self {
+        // SAFETY: dropped on this thread, in reverse order of creation.
+        Self(unsafe { objc_autoreleasePoolPush() })
+    }
+}
+
+impl Drop for AutoreleasePool {
+    fn drop(&mut self) {
+        // SAFETY: the token came from the matching push on this thread.
+        unsafe { objc_autoreleasePoolPop(self.0) };
+    }
+}
+
 fn next_sample(start: Instant, end: Instant, ready: bool, schedule: Schedule) -> Instant {
     let cadence = if ready { schedule.millis } else { 500 };
     (start + Duration::from_millis(cadence)).max(end + Duration::from_millis(250))
@@ -284,7 +306,9 @@ impl Monitor {
             }
             let mut ready = primed;
             if !schedule.paused {
+                let pool = AutoreleasePool::new();
                 let data = sampler.sample(schedule.gpu_sensors);
+                drop(pool);
                 let end = Clock::now();
                 // A laptop can close its lid during a collection, too.
                 let interrupted = end.interrupted_since(tick);

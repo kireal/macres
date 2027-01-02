@@ -3,7 +3,7 @@
 pub(super) mod marker;
 use super::{Motion, analyzer, format, glyph::Glyph, style::*, theme::GraphStyle};
 use crate::history::{History, MAX_INTERVAL, Metric, Series, Stats};
-use eframe::egui::{
+use egui::{
     epaint::{PathStroke, tessellator::Path},
     *,
 };
@@ -593,19 +593,28 @@ fn curve_y(curve: &[Pos2], x: f32) -> Option<f32> {
     Some(lerp(a.y..=b.y, (x - a.x) / (b.x - a.x)))
 }
 
-/// A line without axes or inspection, on a fixed scale.
-pub(super) fn sparkline(p: &Painter, area: Rect, trace: &Trace, scale: f32) {
+/// A host row keeps its CPU series until the next dashboard refresh.
+pub(super) fn cpu_sparkline(p: &Painter, area: Rect, data: Arc<Series>, tween: f32) {
+    let pal = palette(p.ctx());
+    let trace = Trace {
+        name: "CPU",
+        metric: Metric::Cpu,
+        color: pal.accent,
+        data,
+        tween,
+        scope: marker::Scope::Swarm,
+    };
     let plot = Plot {
-        bright: palette(p.ctx()).bright,
+        bright: pal.bright,
         area,
         color: trace.color,
-        scale,
-        previous_scale: scale,
+        scale: 100.,
+        previous_scale: 100.,
         ppp: p.ctx().pixels_per_point(),
         invert: false,
         style: TraceStyle::Line,
     };
-    let mesh = plot.trace_mesh(trace, 0, false).mesh;
+    let mesh = plot.trace_mesh(&trace, 0, false).mesh;
     if !mesh.vertices.is_empty() {
         p.with_clip_rect(area.intersect(p.clip_rect()))
             .add(Shape::Mesh(mesh));
@@ -905,6 +914,8 @@ pub(super) fn readout_rect(screen: Rect, plot: Rect, rows: usize) -> Rect {
     Rect::from_min_size(origin.round().max(safe.min).min(safe.max - size), size)
 }
 
+pub(super) const AXIS_HEIGHT: f32 = 20.;
+
 pub fn graph(ui: &Ui, plot: Rect, traces: &[Trace], mirrored: bool, axis: bool) {
     let pal = palette(ui.ctx());
     let Some(selected) = draw_graph(ui, plot, traces, mirrored, axis) else {
@@ -983,7 +994,7 @@ fn paint_graph(
     }
     let p = ui.painter().with_clip_rect(r);
     let region_r = if axis {
-        r.with_max_y(r.bottom() - 20.0)
+        r.with_max_y(r.bottom() - AXIS_HEIGHT)
     } else {
         r
     };
@@ -1196,7 +1207,6 @@ mod tests {
 
     #[test]
     fn chart_cache_reuses_visible_meshes_and_releases_closed_panels() {
-        use eframe::App as _;
         let (ctx, mut app) = crate::ui::tests::fixture();
         let draw = |trace: &Trace, top| {
             let mut out = ctx.run_ui(RawInput::default(), |ui| {
@@ -1254,8 +1264,7 @@ mod tests {
         assert!(last.upgrade().is_some());
         let mut raw = RawInput::default();
         raw.viewports.entry(ViewportId::ROOT).or_default().occluded = Some(true);
-        let mut frame = eframe::Frame::_new_kittest();
-        let _ = ctx.run_logic(&raw, |ctx| app.logic(ctx, &mut frame));
+        let _ = ctx.run_logic(&raw, |ctx| app.logic(ctx));
         assert!(app.swarm.mirrored);
         assert!(last.upgrade().is_none());
     }

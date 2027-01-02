@@ -1,7 +1,7 @@
 //! Animation is a display offset. A reading is never buffered for playback.
 use super::Motion;
 use crate::history::History;
-use eframe::egui::{Context, Id, Ui, cache::FramePublisher};
+use egui::{Context, Id, Ui, cache::FramePublisher};
 use std::time::{Duration, Instant};
 
 pub(super) const FRAME: Duration = Duration::from_millis(29);

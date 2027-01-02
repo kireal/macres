@@ -2,7 +2,7 @@
 //! A process is identified by PID and creation time. The worker shares one
 //! texture per full executable path, including across multiple app instances.
 
-use eframe::egui::{ColorImage, Context, TextureHandle, TextureId, TextureOptions};
+use egui::{ColorImage, Context, TextureHandle, TextureId, TextureOptions};
 use std::collections::HashMap;
 use std::ffi::CString;
 use std::hash::Hash;

@@ -2,6 +2,7 @@
 // IOAccelerator client accounting and storage filtering follow macmon (MIT).
 #import <AppKit/AppKit.h>
 #import <IOKit/IOKitLib.h>
+#import <ImageIO/ImageIO.h>
 #import <libproc.h>
 #import <mach/mach.h>
 #import <mach/mach_time.h>
@@ -20,12 +21,115 @@ bool mr_reduce_motion(void) {
     }
 }
 
+static bool draw_cgimage(CGImageRef cg, uint8_t *rgba, size_t side) {
+    if (!cg) return false;
+    CGColorSpaceRef color = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = CGBitmapContextCreate(rgba, side, side, 8, side * 4, color,
+        kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(color);
+    if (!ctx) return false;
+    CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, side, side), cg);
+    CGContextRelease(ctx);
+    // Some bundles (e.g. Books) ship transparent placeholders. Try the fallback.
+    for (size_t i = 3; i < side * side * 4; i += 4) {
+        if (rgba[i]) return true;
+    }
+    return false;
+}
+
+// Restrict direct bundle reads to local, non-TCC-protected system/app volumes
+// so we never touch remote disks or trigger Documents/Desktop/Downloads prompts.
+static bool is_safe_local_bundle(const char *path) {
+    static const char *const prefixes[] = {
+        "/Applications/",
+        "/System/Applications/",
+        "/System/Library/",
+        "/Library/",
+        "/opt/",
+    };
+    bool allowed = false;
+    for (size_t i = 0; i < sizeof(prefixes) / sizeof(prefixes[0]); i++) {
+        if (strncmp(path, prefixes[i], strlen(prefixes[i])) == 0) {
+            allowed = true;
+            break;
+        }
+    }
+    if (!allowed) return false;
+    struct statfs fs;
+    return statfs(path, &fs) == 0 && (fs.f_flags & MNT_LOCAL);
+}
+
+// Decode the smallest representation >= side straight from the bundle. It also
+// finds icons for apps that Launch Services doesn't list as running.
+static bool extract_icns(NSString *bundlePath, uint8_t *rgba, size_t side) {
+    NSString *plistPath = [bundlePath stringByAppendingPathComponent:@"Contents/Info.plist"];
+    NSDictionary *plist = [NSDictionary dictionaryWithContentsOfFile:plistPath];
+    if (![plist isKindOfClass:NSDictionary.class]) return false;
+
+    NSString *iconName = plist[@"CFBundleIconFile"];
+    if (![iconName isKindOfClass:NSString.class] || iconName.length == 0) return false;
+    if (iconName.pathExtension.length == 0) {
+        iconName = [iconName stringByAppendingPathExtension:@"icns"];
+    }
+    NSString *iconPath = [[bundlePath stringByAppendingPathComponent:@"Contents/Resources"]
+        stringByAppendingPathComponent:iconName];
+    if (![NSFileManager.defaultManager isReadableFileAtPath:iconPath]) return false;
+
+    NSURL *url = [NSURL fileURLWithPath:iconPath];
+    NSDictionary *srcOpts = @{(id)kCGImageSourceShouldCache: @NO};
+    CGImageSourceRef src = CGImageSourceCreateWithURL((__bridge CFURLRef)url, (__bridge CFDictionaryRef)srcOpts);
+    if (!src) return false;
+
+    size_t count = CGImageSourceGetCount(src);
+    if (count == 0) {
+        CFRelease(src);
+        return false;
+    }
+    size_t bestIdx = 0;
+    size_t bestGte = SIZE_MAX;
+    size_t bestLt = 0;
+    bool foundGte = false;
+    for (size_t i = 0; i < count; i++) {
+        CFDictionaryRef props = CGImageSourceCopyPropertiesAtIndex(src, i, NULL);
+        if (!props) continue;
+        NSDictionary *d = CFBridgingRelease(props);
+        size_t w = [d[(id)kCGImagePropertyPixelWidth] unsignedIntegerValue];
+        size_t h = [d[(id)kCGImagePropertyPixelHeight] unsignedIntegerValue];
+        size_t dim = w > h ? w : h;
+        if (dim >= side) {
+            if (dim < bestGte) {
+                bestGte = dim;
+                bestIdx = i;
+                foundGte = true;
+            }
+        } else if (!foundGte && dim > bestLt) {
+            bestLt = dim;
+            bestIdx = i;
+        }
+    }
+    NSDictionary *thumbOpts = @{
+        (id)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
+        (id)kCGImageSourceThumbnailMaxPixelSize: @(side),
+        (id)kCGImageSourceCreateThumbnailWithTransform: @YES,
+        (id)kCGImageSourceShouldCache: @NO,
+        (id)kCGImageSourceShouldCacheImmediately: @NO,
+    };
+    CGImageRef cg = CGImageSourceCreateThumbnailAtIndex(src, bestIdx, (__bridge CFDictionaryRef)thumbOpts);
+    CFRelease(src);
+    if (!cg) return false;
+    bool ok = draw_cgimage(cg, rgba, side);
+    CGImageRelease(cg);
+    return ok;
+}
+
 // 0 = missing, 1 = matched by bundle, 2 = matched only by PID.
 uint8_t mr_icon(const char *path, int32_t pid, uint8_t *rgba, size_t side) {
     @autoreleasepool {
         NSString *file = [NSString stringWithUTF8String:path];
         if (!file) return false;
-        // Only ask Launch Services for the icon of an already running app.
+        if (is_safe_local_bundle(path) && extract_icns(file, rgba, side)) return 1;
+        // Otherwise only ask Launch Services for the icon of a running app.
         // Don't open its bundle in a protected directory or on a remote disk.
         NSImage *image = nil;
         for (NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications) {
@@ -40,15 +144,7 @@ uint8_t mr_icon(const char *path, int32_t pid, uint8_t *rgba, size_t side) {
         if (!image) return false;
         CGRect rect = CGRectMake(0, 0, side, side);
         CGImageRef cg = [image CGImageForProposedRect:&rect context:nil hints:nil];
-        if (!cg) return false;
-        CGColorSpaceRef color = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-        CGContextRef ctx = CGBitmapContextCreate(rgba, side, side, 8, side*4, color,
-            kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
-        CGColorSpaceRelease(color);
-        if (!ctx) return false;
-        CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
-        CGContextDrawImage(ctx, CGRectMake(0, 0, side, side), cg);
-        CGContextRelease(ctx);
+        if (!draw_cgimage(cg, rgba, side)) return false;
         return bundleMatch ? 1 : 2;
     }
 }
@@ -68,6 +164,22 @@ static uint64_t started(pid_t pid) {
 
 bool mr_path(int pid, uint64_t start, char *buf, uint32_t size) {
     return start && proc_pidpath(pid, buf, size) > 0 && started(pid) == start;
+}
+
+// Validate the start time after AppKit's lookup, just before acting on the PID.
+int mr_end(int pid, uint64_t start, bool force) {
+    @autoreleasepool {
+        if (pid <= 1 || !start) return ESRCH;
+        NSRunningApplication *app = force ? nil :
+            [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+        if (started(pid) != start) return ESRCH;
+        // A failed quit request must not skip an app's chance to save documents.
+        if (app) {
+            if ([app terminate]) return 0;
+            return started(pid) == start ? EIO : ESRCH;
+        }
+        return kill(pid, force ? SIGKILL : SIGTERM) ? errno : 0;
+    }
 }
 
 typedef struct {

@@ -37,7 +37,7 @@ enum LayoutKind<'a> {
 
 use super::{App, Pane, Table, format as fmt, glyph::Glyph, style::*};
 use crate::process::tree::{Folds, Forest, Key, Order, Task, Visible};
-use eframe::egui::*;
+use egui::*;
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

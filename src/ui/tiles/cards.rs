@@ -1,7 +1,7 @@
 use super::{editor::Draft, *};
 use crate::{
     history::Metric,
-    ui::{chart, format as fmt},
+    ui::{chart, format as fmt, split},
 };
 
 /// Keep the same vertical budget as the full six-tile dashboard. Take
@@ -37,8 +37,8 @@ impl Grid {
             .area
             .with_min_y(self.area.top() + bar)
             .with_max_y(self.area.top() + self.height(tiles));
-        let first = (self.top - bar).max((r.height() - self.gap) * 0.5).round();
-        tiles.cells(r, first, self.gap)
+        let first = (self.top - bar).max((r.height() - CHART_GAP) * 0.5).round();
+        tiles.cells(r, first, CHART_GAP)
     }
 
     fn grip(&self, tiles: Tiles, i: usize, r: Rect) -> Rect {
@@ -72,7 +72,7 @@ impl Grid {
         let mut best = draft;
         let mut distance = f32::INFINITY;
         for size in Size::ALL {
-            draft.layout[index].size = size;
+            draft.layout.preset(index, size);
             let cells = self.cells(draft.layout);
             let (_, r) = cells.iter().find(|(i, _)| *i == index).unwrap();
             let d = self.grip(draft.layout, index, *r).center().distance_sq(pos);
@@ -104,9 +104,35 @@ impl Editor {
             count,
             hidden: count < self.draft.layout.len(),
         };
-        let cells = grid.cells(self.draft.layout);
+        let mut cells = grid.cells(self.draft.layout);
+        if self.width_step != 0. {
+            let step = std::mem::take(&mut self.width_step);
+            let mut next = self.draft;
+            let owner = next.layout.width_owner(next.selected);
+            if next.layout[owner].kind == Kind::Processes {
+                let delta = if owner == next.selected { step } else { -step };
+                next.layout.resize_card(area.width(), &cells, delta);
+                cells = grid.cells(next.layout);
+            } else {
+                for row in next.layout.chart_rows(&mut cells) {
+                    let Some(col) = row.iter().position(|c| c.0 == next.selected) else {
+                        continue;
+                    };
+                    // Prefer the nearest neighbor with room to give.
+                    let other = (0..row.len())
+                        .filter(|&i| i != col && (step < 0. || row[i].1.width() > MIN_CHART_WIDTH))
+                        .min_by_key(|&i| i.abs_diff(col));
+                    if let Some(i) = other {
+                        next.layout.shift(row, col, i, step, true);
+                    }
+                    break;
+                }
+            }
+            self.change(next);
+        }
         let mut view = self.draft;
         let mut dragging = None;
+        let mut active_grip = None;
         // Always hit-test the original positions, even while showing the
         // prospective result. Otherwise a wider neighbor can move the
         // destination away from the pointer on every other frame.
@@ -137,6 +163,9 @@ impl Editor {
                 )
                 .on_hover_cursor(cursor)
                 .on_hover_text("Drag to resize");
+            if split::grip_visible(&grip) {
+                active_grip = Some(kind);
+            }
             for (response, resize) in [(&drag, false), (&grip, true)] {
                 let held = response.dragged_by(PointerButton::Primary);
                 if !(held || response.drag_stopped_by(PointerButton::Primary)) {
@@ -151,7 +180,7 @@ impl Editor {
                     label = format!("Size {}", view.layout[i].size.label());
                 } else if let Some(&(to, _)) = cells
                     .iter()
-                    .find(|(_, r)| r.expand(gap * 0.5).contains(pos))
+                    .find(|(_, r)| r.expand(CHART_GAP * 0.5).contains(pos))
                 {
                     view.move_to(i, to);
                     let slot = view.layout[..view.selected]
@@ -162,6 +191,7 @@ impl Editor {
                 } else {
                     label = "Release to cancel".into();
                 }
+                view.layout.retain_widths(self.draft.layout);
                 if held {
                     ui.ctx()
                         .set_cursor_icon(if resize { cursor } else { CursorIcon::Grabbing });
@@ -181,23 +211,19 @@ impl Editor {
             let tile = view.layout[i];
             let moving = dragging == Some(tile.kind);
             tile.preview(ui, dashboard, r, view, moving);
-            let grip = grid.grip(view.layout, i, r);
-            let grip_size = if grip.width() > grip.height() {
-                vec2(32., 3.)
-            } else {
-                vec2(3., 26.)
-            };
-            let pal = palette(ui.ctx());
-            let ink = if moving || ui.rect_contains_pointer(grip) {
-                pal.accent
-            } else {
-                pal.muted
-            };
-            fill(
-                ui.painter(),
-                Rect::from_center_size(grip.center(), grip_size),
-                ink,
-            );
+            if active_grip == Some(tile.kind) {
+                let grip = grid.grip(view.layout, i, r);
+                let size = if grip.width() > grip.height() {
+                    vec2(32., 3.)
+                } else {
+                    vec2(3., 26.)
+                };
+                fill(
+                    ui.painter(),
+                    Rect::from_center_size(grip.center(), size),
+                    palette(ui.ctx()).accent,
+                );
+            }
             view.controls(ui, i, r, &mut next);
         }
         if dragging.is_none() {
@@ -211,7 +237,7 @@ impl Editor {
     }
 }
 
-fn drag_label(ui: &Ui, pos: Pos2, kind: Kind, label: &str) {
+pub(super) fn drag_label(ui: &Ui, pos: Pos2, kind: Kind, label: &str) {
     let pal = palette(ui.ctx());
     let (title, glyph, ink) = kind.style(&pal);
     let p = ui
@@ -269,8 +295,8 @@ impl Draft {
         );
         for (n, size) in Size::ALL.into_iter().enumerate() {
             let cell = rect(x + 32. + n as f32 * 27., y - 12., 26., 24.);
-            if choice(ui, cell, id, size.label(), tile.size == size) {
-                next.layout[i].size = size;
+            if choice(ui, cell, id, size.label(), self.layout.uses(i, size)) {
+                next.layout.preset(i, size);
                 next.selected = i;
             }
         }

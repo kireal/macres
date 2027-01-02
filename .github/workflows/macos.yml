@@ -159,7 +159,7 @@ jobs:
           cat > notes.md <<'NOTES'
           **Apple silicon · macOS 13 or later**
 
-          Download **MacRes-apple-silicon.dmg**, open it and drag **MacRes** to **Applications**. The portable ZIP contains the same app. MacRes uses Metal and includes its hardware sampler. No separate monitoring tools or administrator access are required to run it.
+          Download **MacRes-apple-silicon.dmg**, open it and drag **MacRes** to **Applications**. The portable ZIP contains the same app. MacRes includes its hardware sampler. No separate monitoring tools or administrator access are required to run it.
 
           **Software updates**
 

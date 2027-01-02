@@ -122,3 +122,114 @@ fn local_tree_opens_with_whole_rows_and_keeps_the_process_sort() {
         }
     }
 }
+
+#[test]
+fn percentage_tiles_keep_the_reading_right_and_the_facts_clear() {
+    let (ctx, mut app) = fixture();
+    let host = &mut app.sample.host;
+    host.cpu_name = "Apple M4".into();
+    host.topology = "6E + 4P".into();
+    app.sample.power.cpu_temp_c = Some(69.);
+    let gpu = app.sample.gpu.as_mut().unwrap();
+    gpu.name = "Apple M4 · 10 cores".into();
+    gpu.temp_c = Some(62.);
+    for design in designs() {
+        app.theme = design.clone();
+        design.install(&ctx);
+        for size in [
+            vec2(740., 480.),
+            vec2(960., 630.),
+            vec2(1040., 760.),
+            vec2(1480., 930.),
+            vec2(2200., 1100.),
+        ] {
+            // The page follows the zoom that the app picks for the window.
+            let frame = |app: &mut App| render(&ctx, app, size / ctx.zoom_factor(), vec![]);
+            for _ in 0..4 {
+                frame(&mut app);
+            }
+            let mut previous: Option<Vec<(String, f32)>> = None;
+            for (pct, mhz) in [(100., 802), (9.9, 4460)] {
+                app.sample.host.cpu_pct = pct;
+                app.sample.host.freq_mhz = mhz;
+                let gpu = app.sample.gpu.as_mut().unwrap();
+                gpu.usage_pct = Some(pct);
+                gpu.clock_mhz = Some(mhz);
+                frame(&mut app);
+                let out = frame(&mut app);
+                let labels: Vec<_> = labels(&out).collect();
+                // The Studio sidebar and process table repeat these names.
+                let named = |name: &'static str| {
+                    let same = move |s: &str| s.eq_ignore_ascii_case(name);
+                    labels.iter().filter(move |(s, _)| same(s)).map(|(_, r)| *r)
+                };
+                let (y, starts) = named("cpu")
+                    .find_map(|cpu| {
+                        let y = cpu.center().y;
+                        let beside = |name| {
+                            named(name)
+                                .find(|r| (r.center().y - y).abs() < 1. && r.left() > cpu.left())
+                        };
+                        Some((
+                            y,
+                            [cpu.left(), beside("gpu")?.left(), beside("memory")?.left()],
+                        ))
+                    })
+                    .unwrap();
+                let mut facts = vec![];
+                for (i, start) in starts.into_iter().enumerate() {
+                    let end = starts.get(i + 1).copied().unwrap_or(f32::INFINITY);
+                    let mut row: Vec<_> = labels
+                        .iter()
+                        .filter(|(_, r)| (r.center().y - y).abs() < 8.)
+                        .filter(|(_, r)| r.left() >= start && r.left() < end)
+                        .collect();
+                    row.sort_by(|a, b| a.1.left().total_cmp(&b.1.left()));
+                    let context = format!("{} {size:?} {row:?}", design.name);
+                    for pair in row.windows(2) {
+                        assert!(pair[0].1.right() <= pair[1].1.left() + 0.5, "{context}");
+                    }
+                    let last = row.last().unwrap();
+                    assert!(last.0.ends_with('%') && last.1.right() < end, "{context}");
+                    // The number grows leftward from a fixed edge.
+                    facts.push(("%".into(), last.1.right().round()));
+                    facts.extend(
+                        row.iter()
+                            .filter(|(s, _)| s.contains("°C") || s.contains("used"))
+                            .map(|(s, r)| (s.to_string(), r.left())),
+                    );
+                }
+                // Digits change every second. The details must not move with them.
+                if let Some(previous) = &previous {
+                    assert_eq!(previous, &facts, "{} {size:?}", design.name);
+                }
+                previous = Some(facts);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_percentage_tile_lists_dropped_facts_in_its_tooltip() {
+    let (ctx, mut app) = fixture();
+    ctx.global_style_mut(|s| s.interaction.tooltip_delay = 0.);
+    let size = vec2(960., 630.);
+    app.sample.host.memory.used = 16 << 30;
+    app.sample.host.memory.total = 24 << 30;
+    let out = render(&ctx, &mut app, size, vec![]);
+    let title = labels(&out)
+        .filter(|(s, _)| s.eq_ignore_ascii_case("memory"))
+        .map(|(_, r)| r)
+        .min_by(|a, b| a.top().total_cmp(&b.top()))
+        .unwrap();
+    assert!(!labels(&out).any(|(s, _)| s.contains("unified")));
+    let at = vec![Event::PointerMoved(title.center())];
+    render(&ctx, &mut app, size, at);
+    // egui waits for the pointer to come to rest.
+    let mut shown = false;
+    for _ in 0..30 {
+        let out = render(&ctx, &mut app, size, vec![]);
+        shown |= labels(&out).any(|(s, _)| s == "24.0 GiB unified   ·   16.0 GiB used");
+    }
+    assert!(shown);
+}
