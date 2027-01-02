@@ -35,7 +35,7 @@ impl Source<'_> {
         self.scroll(ctx, window, now, width)
     }
 
-    fn scroll(self, ctx: &Context, window: u64, now: Instant, width: f32) -> f32 {
+    pub fn scroll(self, ctx: &Context, window: u64, now: Instant, width: f32) -> f32 {
         let (Some(changed), Some(step)) = (self.changed, self.history.last_interval()) else {
             return 1.;
         };

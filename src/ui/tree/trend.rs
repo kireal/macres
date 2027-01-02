@@ -165,7 +165,8 @@ impl History {
             samples.push((0., latest));
         }
         let span = samples[0].0;
-        let shift = if Motion::for_frame(ui.ctx()) == Motion::Glide && samples.len() > 1 {
+        let gliding = Motion::for_frame(ui.ctx()) == Motion::Glide;
+        let shift = if gliding && samples.len() > 1 {
             self.shift(ui.ctx(), Instant::now(), 2. * span / head.width().max(1.))
         } else {
             0.
@@ -330,8 +331,9 @@ impl History {
                     age
                 }
             });
-            if cursor.is_some() {
-                vline(&p, x(at), g.top(), g.height(), pal.muted);
+            if let Some((_, _, age)) = cursor {
+                let line = if gliding { age } else { at };
+                vline(&p, x(line), g.top(), g.height(), pal.muted);
             }
             let marker = if cursor.is_some_and(|(j, _, _)| j + 1 < samples.len()) {
                 t.and_then(|s| s.values[i]).map(|v| point(at, v))
@@ -495,6 +497,13 @@ mod tests {
         assert_eq!(labels(&out).filter(|(s, _)| *s == fmt::DASH).count(), 2);
         let out = hover(930.);
         assert!(has(&out, "3.00 cores") && has(&out, "3.00 GiB"));
+
+        // The line follows the cursor, but the label stays on a measurement.
+        Motion::Glide.set_for_frame(&ctx);
+        let out = hover(75.);
+        assert!(has(&out, "14.0s ago"));
+        assert!(out.shapes.iter().any(|s| matches!(&s.shape, Shape::Rect(r)
+            if r.rect.left() == 75. && r.rect.width() == 1. && r.rect.height() > 20.)));
     }
 
     #[test]

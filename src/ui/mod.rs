@@ -1380,13 +1380,21 @@ impl App {
         if self.table.expanded || self.dialog.is_some() || motion == Motion::Off {
             return (1., 1.);
         }
-        let (tiles, source) = if self.swarm_dashboard() {
+        let combined = self.swarm_dashboard();
+        let (tiles, source) = if combined {
             (&self.swarm_tiles, self.swarm.combined_source())
         } else {
             (&self.tiles, self.local_source())
         };
         if !tiles.has_charts() {
             return (1., 1.);
+        }
+        // Combined tiles show measured numbers and have no easing meters.
+        if combined && motion == Motion::Glide {
+            return (
+                source.scroll(ctx, self.window, now, ctx.content_rect().width()),
+                1.,
+            );
         }
         source.progress(ctx, self.window, now, motion)
     }
