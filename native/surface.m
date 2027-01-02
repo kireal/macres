@@ -196,6 +196,7 @@ void mr_set_app_icon(const uint8_t *rgba, uint32_t width, uint32_t height, const
                                 hasAlpha:YES
                                 isPlanar:NO
                           colorSpaceName:NSDeviceRGBColorSpace
+                            bitmapFormat:NSBitmapFormatAlphaNonpremultiplied
                              bytesPerRow:(NSInteger)width * 4
                             bitsPerPixel:32];
             if (rep && rep.bitmapData) {

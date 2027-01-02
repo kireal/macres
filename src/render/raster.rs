@@ -37,11 +37,16 @@ pub struct Tiles {
 impl Tiles {
     /// The tiles that a buffer holding `old` must draw again.
     pub fn changed_since(&self, old: &Self) -> Damage {
-        let same_size = self.size == old.size;
+        if self.size != old.size {
+            return Damage::all(self.size);
+        }
         Damage {
             columns: self.size[0].div_ceil(TILE),
-            tiles: (self.hashes.iter().enumerate())
-                .map(|(i, hash)| !same_size || old.hashes[i] != *hash)
+            tiles: self
+                .hashes
+                .iter()
+                .zip(&old.hashes)
+                .map(|(now, before)| now != before)
                 .collect(),
         }
     }
@@ -76,6 +81,22 @@ pub struct Damage {
 }
 
 impl Damage {
+    pub fn all(size: [usize; 2]) -> Self {
+        let [columns, rows] = size.map(|n| n.div_ceil(TILE));
+        Self {
+            columns,
+            tiles: vec![true; columns * rows],
+        }
+    }
+
+    fn touches(&self, clip: ClipRect) -> bool {
+        let (mut rows, cols) = clip.tiles();
+        rows.any(|row| {
+            let offset = row * self.columns;
+            self.tiles[offset + cols.start..offset + cols.end].contains(&true)
+        })
+    }
+
     /// Visit the damaged parts of `bounds`, one run of tiles at a time.
     #[inline(always)]
     fn visit(&self, bounds: ClipRect, mut draw: impl FnMut(ClipRect)) {
@@ -174,6 +195,10 @@ impl Rasterizer {
                 .map_or(0, |t| t.revision);
             let with_texture = mix(seed, revision);
             for shape in shapes(mesh) {
+                let bounds = shape.bounds(pixels_per_point, clip);
+                if bounds.is_empty() {
+                    continue;
+                }
                 let mut hash = if shape.uses_texture(mesh.texture_id) {
                     with_texture
                 } else {
@@ -186,7 +211,7 @@ impl Rasterizer {
                     hash = mix(hash, pair(v.uv.x, v.uv.y));
                     hash = mix(hash, u32::from_le_bytes(v.color.to_array()).into());
                 }
-                let (rows, cols) = shape.bounds(pixels_per_point, clip).tiles();
+                let (rows, cols) = bounds.tiles();
                 for row in rows {
                     for col in cols.clone() {
                         let tile = &mut hashes[row * columns + col];
@@ -217,6 +242,9 @@ impl Rasterizer {
         let clear = Color32::from_rgb(clear_color.r(), clear_color.g(), clear_color.b());
         damage.visit(whole, |area| rasterize_solid_rect(fb, area, clear));
         for (mesh, clip) in meshes(primitives, pixels_per_point, size) {
+            if !damage.touches(clip) {
+                continue;
+            }
             let tex = self.textures.get(&mesh.texture_id);
             rasterize_mesh(fb, mesh, clip, pixels_per_point, tex, damage);
         }
@@ -794,7 +822,9 @@ fn rasterize_triangle(
                 return None;
             }
         }
-        let mut start = (t_lo.ceil() as i32).max(0);
+        // Division can round a pixel on the inclusive left edge just past
+        // its center. Let the edge tests below decide that first pixel.
+        let mut start = t_lo.floor() as i32;
         let mut end = (t_hi.floor() as i32 + 1).min(span_limit);
         if start >= end {
             return None;
@@ -991,6 +1021,22 @@ mod tests {
         rast.apply_textures_free(&delta);
         assert!(!rast.textures.contains_key(&id));
         delta.clear();
+    }
+
+    #[test]
+    fn fractional_left_edge_includes_the_pixel_on_it() {
+        let mut mesh = Mesh::default();
+        for pos in [pos2(0.5, 1.), pos2(10.3, 0.3), pos2(11., 1.)] {
+            mesh.colored_vertex(pos, Color32::WHITE);
+        }
+        mesh.add_triangle(0, 1, 2);
+        let tri = ClippedPrimitive {
+            clip_rect: Rect::EVERYTHING,
+            primitive: Primitive::Mesh(mesh),
+        };
+        let image = paint(&Rasterizer::default(), [11, 1], Color32::BLACK, &[tri]);
+        assert_eq!(image[(6, 0)], Color32::BLACK);
+        assert_eq!(image[(7, 0)], Color32::WHITE);
     }
 
     #[test]

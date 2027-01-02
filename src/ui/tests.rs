@@ -219,6 +219,10 @@ fn workspace_scales_for_snap_and_4k_without_double_applying_dpi() {
     ] {
         let size = vec2(w, h);
         let scale = zoom::scale(size, None);
+        let (ctx, mut app) = fixture();
+        let first = render(&ctx, &mut app, size, vec![]);
+        assert!(labels(&first).any(|(text, _)| text == "Processes"));
+        assert_eq!(ctx.zoom_factor(), scale);
         assert!(w / scale >= 950. && h / scale >= 620.);
         if w >= 3440. {
             assert!(scale >= 1.375);

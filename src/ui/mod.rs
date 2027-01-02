@@ -1625,7 +1625,8 @@ impl App {
         let target = zoom::scale(r.size() * zoom, self.zoom_eighths);
         if (zoom - target).abs() > 0.02 {
             ctx.set_zoom_factor(target);
-            if r.width() < 922.0 || r.height() < 597.0 {
+            if ctx.cumulative_pass_nr() == 0 || r.width() < 922.0 || r.height() < 597.0 {
+                ctx.request_discard("Fit the dashboard before painting");
                 return;
             }
         }

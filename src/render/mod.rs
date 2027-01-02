@@ -16,7 +16,7 @@ use std::{
 };
 use winit::{
     application::ApplicationHandler,
-    event::{DeviceEvent, DeviceId, StartCause, WindowEvent},
+    event::{StartCause, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
     platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS},
     window::{Window, WindowId},
@@ -94,7 +94,7 @@ impl Running {
             .any(ActionRequested::wants_paint)
     }
 
-    fn run_pass(&mut self, event_loop: &ActiveEventLoop, logic_only: bool) -> Option<Duration> {
+    fn run_pass(&mut self, event_loop: &ActiveEventLoop) -> Option<Duration> {
         let start = Instant::now();
         egui_winit::update_viewport_info(
             &mut self.viewport_info,
@@ -117,7 +117,7 @@ impl Running {
         self.viewport_info.events.clear();
 
         let mut next_delay = None;
-        let (platform, commands, frame) = if !logic_only && (visible || self.wants_paint()) {
+        let (platform, commands, frame) = if visible || self.wants_paint() {
             // Budget the render time inside the interval between frame starts.
             self.next_frame_at = visible.then_some(start + MIN_FRAME_INTERVAL);
             let mut out = self.egui_ctx.run_ui(input, |ui| {
@@ -145,7 +145,8 @@ impl Running {
             )
         };
 
-        if visible {
+        // Viewer control can copy its link while the window is hidden.
+        if visible || !platform.commands.is_empty() {
             self.egui_winit.handle_platform_output_with_event_loop(
                 &self.window,
                 event_loop,
@@ -197,40 +198,34 @@ impl Running {
         }
         let exporting = !screenshots.is_empty();
 
-        let clipped_primitives = self.egui_ctx.tessellate(shapes, pixels_per_point);
         self.raster.apply_textures_set(&textures_delta);
-
-        let clear = self.app.clear_color();
         let size = self.window.inner_size();
         let (width, height) = (size.width as usize, size.height as usize);
-        let raster = &self.raster;
-        let tiles = raster.tiles(
-            [width, height],
-            pixels_per_point,
-            clear,
-            &clipped_primitives,
-        );
-        // Most pointer moves change little or nothing.
-        let unchanged = self.surface.shows(&tiles) && !exporting;
-        let mut draw = |fb: &mut raster::Framebuffer<'_>, old: &raster::Tiles| {
-            let damage = tiles.changed_since(old);
-            raster.paint(fb, pixels_per_point, clear, &clipped_primitives, &damage);
-            if !screenshots.is_empty() {
-                let image = Arc::new(fb.to_color_image());
-                for callback in screenshots.drain(..) {
-                    callback.complete(Arc::clone(&image));
+        // A close during app.logic can hide a window mid-frame.
+        if (window_visible || exporting) && width > 0 && height > 0 {
+            let primitives = self.egui_ctx.tessellate(shapes, pixels_per_point);
+            let clear = self.app.clear_color();
+            let raster = &self.raster;
+            let mut draw = |fb: &mut raster::Framebuffer<'_>, damage: raster::Damage| {
+                raster.paint(fb, pixels_per_point, clear, &primitives, &damage);
+                if !screenshots.is_empty() {
+                    let image = Arc::new(fb.to_color_image());
+                    for callback in screenshots.drain(..) {
+                        callback.complete(Arc::clone(&image));
+                    }
                 }
-            }
-        };
-        if width > 0 && height > 0 && !unchanged {
-            if window_visible
+            };
+            // Offscreen exports always draw the full image and need no tile hashes.
+            let tiles = window_visible
+                .then(|| raster.tiles([width, height], pixels_per_point, clear, &primitives));
+            if let Some(tiles) = tiles
+                && (exporting || !self.surface.shows(&tiles))
                 && let Some(mut frame) = self.surface.begin_frame(size.width, size.height)
             {
-                draw(&mut frame.buffer, &frame.old);
+                draw(&mut frame.buffer, tiles.changed_since(&frame.old));
                 self.window.pre_present_notify();
                 frame.present(tiles);
             } else if exporting {
-                // Covered windows can still be exported or mirrored.
                 let mut pixels = vec![0; width * height];
                 let mut fb = raster::Framebuffer {
                     pixels: &mut pixels,
@@ -238,7 +233,7 @@ impl Running {
                     height,
                     stride: width,
                 };
-                draw(&mut fb, &raster::Tiles::default());
+                draw(&mut fb, raster::Damage::all([width, height]));
             }
         }
 
@@ -269,13 +264,13 @@ where
         });
     }
 
-    fn run_pass(&mut self, event_loop: &ActiveEventLoop, logic_only: bool) {
+    fn run_pass(&mut self, event_loop: &ActiveEventLoop) {
         let Some(running) = &mut self.running else {
             return;
         };
         self.redraw_deadline = None;
         self.surface_busy_since = None;
-        let delay = running.run_pass(event_loop, logic_only);
+        let delay = running.run_pass(event_loop);
         if running.should_close {
             self.finish_and_exit(event_loop);
         } else if let Some(delay) = delay {
@@ -311,20 +306,22 @@ where
                 return;
             }
         }
-        self.run_pass(event_loop, false);
+        self.run_pass(event_loop);
     }
 
     fn check_redraw_requests(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
         if self.redraw_deadline.is_some_and(|t| now >= t) {
-            self.run_pass(event_loop, true);
+            // AppKit can drop a redraw while covering the window. The same
+            // path handles visible frames, hidden logic and pending exports.
+            self.redraw(event_loop);
         }
         if self.next_repaint.is_some_and(|t| now >= t)
             && let Some(running) = &self.running
         {
             self.next_repaint = None;
             if running.is_hidden() {
-                self.run_pass(event_loop, false);
+                self.run_pass(event_loop);
             } else if self.redraw_deadline.is_none() {
                 // Coalesce input before waking AppKit for a drawing opportunity.
                 if let Some(when) = running.next_frame_at.filter(|t| *t > now) {
@@ -455,7 +452,7 @@ where
             next_frame_at: None,
             should_close: false,
         });
-        self.run_pass(event_loop, false);
+        self.run_pass(event_loop);
         self.check_redraw_requests(event_loop);
     }
 
@@ -483,21 +480,6 @@ where
         self.check_redraw_requests(event_loop);
     }
 
-    fn device_event(
-        &mut self,
-        event_loop: &ActiveEventLoop,
-        _device_id: DeviceId,
-        event: DeviceEvent,
-    ) {
-        if let DeviceEvent::MouseMotion { delta } = event
-            && let Some(running) = &mut self.running
-            && running.egui_winit.on_mouse_motion(delta)
-        {
-            self.schedule_repaint(Instant::now());
-        }
-        self.check_redraw_requests(event_loop);
-    }
-
     fn window_event(
         &mut self,
         event_loop: &ActiveEventLoop,
@@ -515,18 +497,20 @@ where
                 self.check_redraw_requests(event_loop);
                 return;
             }
-            WindowEvent::Occluded(occluded) => {
-                running.viewport_info.occluded = Some(*occluded);
-                if *occluded {
-                    running.surface.release();
-                } else {
-                    running.next_frame_at = None;
-                    repaint_now = true;
-                }
-            }
-            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+            WindowEvent::Occluded(_)
+            | WindowEvent::Resized(_)
+            | WindowEvent::ScaleFactorChanged { .. } => {
+                // A pending draw for the old surface may never arrive.
+                self.redraw_deadline = None;
+                self.surface_busy_since = None;
                 running.next_frame_at = None;
-                repaint_now = true;
+                if let WindowEvent::Occluded(occluded) = &event {
+                    running.viewport_info.occluded = Some(*occluded);
+                    if *occluded {
+                        running.surface.release();
+                    }
+                }
+                repaint_now = !running.is_hidden();
             }
             WindowEvent::CloseRequested => {
                 running
