@@ -45,6 +45,26 @@ fn snap(at: Pos2, ppp: f32) -> Pos2 {
     (at * ppp + Vec2::splat(0.01)).round() / ppp
 }
 
+/// Lay out the whole badge on a fixed pixel grid. Move its finished vertices
+/// together so neither the theme nor egui rounds away the glide. The plot's
+/// clip and a label clamped against its edge stay put.
+fn paint_label_at(p: &Painter, at: Pos2, glide: bool, draw: impl FnOnce(Pos2)) {
+    if !glide {
+        draw(at);
+        return;
+    }
+    let start = p.ctx().graphics_mut(|g| g.entry(p.layer_id()).next_idx());
+    draw(Pos2::ZERO);
+    p.ctx().graphics_mut(|g| {
+        let list = g.entry(p.layer_id());
+        for i in start.0..list.next_idx().0 {
+            list.mutate_shape(layers::ShapeIdx(i), |s| {
+                s.transform_after_tessellation.translation = at.to_vec2();
+            });
+        }
+    });
+}
+
 fn label_bounds(area: Rect, point: Pos2, size: Vec2, reserved: Rect, invert: bool) -> Option<Rect> {
     let safe = area.shrink(2.);
     if size.x > safe.width() || size.y > safe.height() {
@@ -87,47 +107,48 @@ pub(super) fn show(
     if !bounds.contains(point) || spike.value < plot.scale * 0.24 || bounds.height() < 22. {
         return None;
     }
-    // The curve moves by fractions of a pixel, but text and boxes land on whole
-    // ones. Place them all from one aligned anchor so they step together.
-    let point = snap(point, plot.ppp);
+    let glide = Motion::for_frame(ui.ctx()) == Motion::Glide;
+    let align = |at| if glide { at } else { snap(at, plot.ppp) };
+    let point = align(point);
     let color = trace.color;
     let font = mono(if bounds.width() < 180. { 10.5 } else { 11.5 });
     let galley = p.layout_no_wrap(format::metric(trace.metric, Some(spike.value)), font, color);
-    let label = label_bounds(
-        bounds,
-        point,
-        galley.size() + vec2(9., 4.),
-        reserved,
-        plot.invert,
-    )
-    .map(|r| Rect::from_min_size(snap(r.min, plot.ppp), r.size()));
+    let size = galley.size() + vec2(9., 4.);
+    let label = label_bounds(bounds, point, size, reserved, plot.invert)
+        .map(|r| Rect::from_min_size(align(r.min), size));
     let hot = cursor.is_some_and(|pt| {
         pt.distance_sq(point) <= 64. || label.is_some_and(|r| r.expand(2.).contains(pt))
     });
     let ink = if hot { pal.bright } else { color };
     if let Some(label) = label {
-        p.line_segment(
-            [point, label.clamp(point)],
-            Stroke::new(1., blend(pal.edge, ink, 0.85)),
-        );
-        field(
-            p,
-            label,
-            blend(pal.edge, ink, if hot { 0.90 } else { 0.48 }),
-            blend(pal.inset, color, 0.09),
-        );
-        p.galley(
-            snap(label.center() - galley.size() * 0.5, plot.ppp),
-            galley,
-            color,
-        );
+        let ends = [point, label.clamp(point)];
+        let stroke = Stroke::new(1., blend(pal.edge, ink, 0.85));
+        if glide {
+            // Unlike an axis-aligned LineSegment, a path keeps subpixel endpoints.
+            p.add(Shape::line(ends.to_vec(), stroke));
+        } else {
+            p.line_segment(ends, stroke);
+        }
+        paint_label_at(p, label.min, glide, |origin| {
+            field(
+                p,
+                Rect::from_min_size(origin, size),
+                blend(pal.edge, ink, if hot { 0.90 } else { 0.48 }),
+                blend(pal.inset, color, 0.09),
+            );
+            p.galley(snap(origin + vec2(4.5, 2.), plot.ppp), galley, color);
+        });
     }
     let box_size = if hot { 9. } else { 7. };
     let size = Vec2::splat(box_size);
-    let marker = Rect::from_min_size(snap(point - size * 0.5, plot.ppp), size);
-    fill(p, marker.expand(1.), pal.inset);
-    fill(p, marker, ink);
-    fill(p, marker.shrink(2.), pal.inset);
+    let marker = Rect::from_min_size(align(point - size * 0.5), size);
+    for (r, color) in [
+        (marker.expand(1.), pal.inset),
+        (marker, ink),
+        (marker.shrink(2.), pal.inset),
+    ] {
+        p.add(epaint::RectShape::filled(r, 0, color).with_round_to_pixels(!glide));
+    }
     if !hot {
         return None;
     }
@@ -183,66 +204,115 @@ mod tests {
         );
     }
 
+    fn scrolling_peak(ppp: f32) -> (Trace, Plot) {
+        let area = rect(10., 10., 445., 88.);
+        let points: Vec<_> = (0..=60)
+            .rev()
+            .map(|i| (i as f32, Some(if i == 20 { 90. } else { 4. })))
+            .collect();
+        let mut data = Series {
+            points,
+            seconds: 60.,
+            previous_seconds: 60.,
+            ..Default::default()
+        };
+        data.spike = Some(Spike {
+            index: 40,
+            value: 90.,
+            at: std::time::Instant::now(),
+            metric: Metric::Memory,
+            quiet: 4.,
+            interval: 1.,
+            concurrent: None,
+        });
+        let trace = Trace {
+            name: "test",
+            metric: Metric::Memory,
+            color: Color32::RED,
+            data: Arc::new(data),
+            tween: 0.,
+            scope: Scope::Local,
+        };
+        let plot = Plot {
+            bright: Color32::WHITE,
+            area,
+            scale: 100.,
+            previous_scale: 100.,
+            ppp,
+            invert: false,
+            style: TraceStyle::Area,
+            color: Color32::RED,
+        };
+        (trace, plot)
+    }
+
+    fn render(ctx: &Context, trace: &Trace, plot: Plot) -> FullOutput {
+        let mut input = RawInput::default();
+        input
+            .viewports
+            .get_mut(&ViewportId::ROOT)
+            .unwrap()
+            .native_pixels_per_point = Some(plot.ppp);
+        let mut out = ctx.run_ui(input, |ui| {
+            let p = ui.painter().with_clip_rect(plot.area);
+            show(ui, &p, plot.area, Rect::NOTHING, None, trace, plot);
+        });
+        out.textures_delta.clear();
+        out
+    }
+
     #[test]
-    fn a_scrolling_peak_moves_its_marker_and_label_together() {
+    fn glide_moves_every_vertex_of_the_peak_with_the_curve() {
+        for (skin, ppp) in [
+            (Skin::Studio, 1.),
+            (Skin::Studio, 1.76),
+            (Skin::MacOS, 2.),
+            (Skin::Night, 1.76),
+            (Skin::Winamp, 1.76),
+            (Skin::Expanse, 1.76),
+        ] {
+            let ctx = Context::default();
+            skin.install(&ctx);
+            Motion::Glide.set_for_frame(&ctx);
+            let (mut trace, plot) = scrolling_peak(ppp);
+            let mut initial: Option<Vec<Vec2>> = None;
+            for frame in 0..60 {
+                trace.tween = frame as f32 / 60.;
+                let peak = plot.position(&Timeline::new(&trace), 40, 90.);
+                let out = render(&ctx, &trace, plot);
+                // Inspect the final mesh. egui snaps text and axis-aligned lines
+                // during tessellation, after the shapes leave the painter.
+                let primitives = ctx.tessellate(out.shapes, ppp);
+                assert_eq!(primitives.len(), 1);
+                assert_eq!(primitives[0].clip_rect, plot.area);
+                let epaint::Primitive::Mesh(mesh) = &primitives[0].primitive else {
+                    panic!()
+                };
+                assert!(mesh.vertices.iter().any(|v| v.uv != epaint::WHITE_UV));
+                let offsets = initial
+                    .get_or_insert_with(|| mesh.vertices.iter().map(|v| v.pos - peak).collect());
+                assert_eq!(mesh.vertices.len(), offsets.len());
+                for (v, offset) in mesh.vertices.iter().zip(offsets.iter()) {
+                    assert!(
+                        (v.pos - peak - *offset).length() * ppp < 0.001,
+                        "{skin:?} {ppp} frame {frame}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn smooth_keeps_the_marker_and_label_aligned_to_device_pixels() {
         for ppp in [1., 1.76, 2.] {
             let ctx = Context::default();
             Skin::Studio.install(&ctx);
-            let area = rect(10., 10., 445., 88.);
-            let points: Vec<_> = (0..=60)
-                .rev()
-                .map(|i| (i as f32, Some(if i == 20 { 90. } else { 4. })))
-                .collect();
-            let mut data = Series {
-                points,
-                seconds: 60.,
-                previous_seconds: 60.,
-                ..Default::default()
-            };
-            data.spike = Some(Spike {
-                index: 40,
-                value: 90.,
-                at: std::time::Instant::now(),
-                metric: Metric::Memory,
-                quiet: 4.,
-                interval: 1.,
-                concurrent: None,
-            });
-            let mut trace = Trace {
-                name: "test",
-                metric: Metric::Memory,
-                color: Color32::RED,
-                data: Arc::new(data),
-                tween: 0.,
-                scope: Scope::Local,
-            };
-            let plot = Plot {
-                bright: Color32::WHITE,
-                area,
-                scale: 100.,
-                previous_scale: 100.,
-                ppp,
-                invert: false,
-                style: TraceStyle::Area,
-                color: Color32::RED,
-            };
+            Motion::Smooth.set_for_frame(&ctx);
+            let (mut trace, plot) = scrolling_peak(ppp);
             let mut offsets: Option<Vec<IVec>> = None;
             for frame in 0..60 {
                 trace.tween = frame as f32 / 60.;
-                let mut input = RawInput::default();
-                input
-                    .viewports
-                    .get_mut(&ViewportId::ROOT)
-                    .unwrap()
-                    .native_pixels_per_point = Some(ppp);
-                let mut out = FullOutput::default();
-                for _ in 0..2 {
-                    out = ctx.run_ui(input.clone(), |ui| {
-                        let p = ui.painter().clone();
-                        show(ui, &p, area, Rect::NOTHING, None, &trace, plot);
-                    });
-                    out.textures_delta.clear();
-                }
+                let out = render(&ctx, &trace, plot);
                 // Where egui draws each part, in whole device pixels.
                 let drawn: Vec<IVec> = out
                     .shapes
