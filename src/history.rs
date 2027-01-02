@@ -284,6 +284,16 @@ impl History {
         }
     }
 
+    /// Read the adjacent sample without building a chart for a meter.
+    pub fn previous_meter(&self, metric: Metric) -> Option<f32> {
+        self.last_interval()?;
+        self.records.iter().rev().nth(1)?.value(metric)
+    }
+
+    pub fn is_single_reading(&self) -> bool {
+        self.records.len() == 1
+    }
+
     /// Time between the last two readings, unless a gap separates them.
     pub fn last_interval(&self) -> Option<Duration> {
         let mut recent = self.records.iter().rev().map(|r| r.at);

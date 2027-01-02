@@ -394,7 +394,7 @@ In **MacRes 0.6.2** or later, press `⌘,` or `F1` and choose a portrait under *
 
 Use the interval menu in the toolbar to sample all hosts every 0.5, 1, 2 or 5 seconds. Use the pin button or press `P` to keep MacRes on top. For the keyboard reference, open **Settings → Shortcuts**.
 
-Under **Settings → Chart motion**, **Off** shows each reading immediately, **Smooth** slides briefly when a reading arrives and **Glide** scrolls continuously between readings. Glide is the default. Both animations respect Reduce Motion in macOS. Earlier **On** and **System** choices carry over as **Smooth**.
+Under **Settings → Chart motion**, choose **Off** for regular updates at the selected interval, **Smooth** for a brief slide with each reading or **Glide** for continuous scrolling. With Glide, the dashboard keeps scrolling behind an open chart. Smooth and Glide animate the bars while numbers show the latest reading immediately. Both respect Reduce Motion in macOS. Glide is the default. Earlier **On** and **System** choices carry over as **Smooth**.
 
 When **Advisor** is on, the **reactions** setting takes the guide’s name. It controls the portrait independently of the charts and follows Reduce Motion when set to **System**.
 

@@ -66,7 +66,7 @@ impl App {
         });
     }
 
-    pub(super) fn dialogs(&mut self, ctx: &egui::Context) {
+    pub(super) fn dialogs(&mut self, ctx: &egui::Context, now: Instant) {
         let pal = palette(ctx);
         let Some(dialog) = self.dialog.clone() else {
             return;
@@ -423,7 +423,7 @@ impl App {
                         (dashboard.glide, dashboard.tween) = self.local_source().progress(
                             ctx,
                             self.window,
-                            Instant::now(),
+                            now,
                             Motion::for_frame(ctx),
                         );
                         dashboard.detail(ui, content, kind);
@@ -665,10 +665,10 @@ impl App {
         let x = r.left();
         let motion = self.motion_override;
         let hint = match motion {
-            Motion::Off => "Show each reading immediately.",
+            Motion::Off => "Update once per sample without animation.",
             _ if !self.motion => "Reduce Motion is on in macOS.",
-            Motion::Smooth => "Slide briefly when a reading arrives.",
-            Motion::Glide => "Scroll continuously between readings.",
+            Motion::Smooth => "Move charts and bars briefly with each sample.",
+            Motion::Glide => "Scroll charts continuously and smooth bar changes.",
         };
         left(p, x, top + 24., "Chart motion", sans(15.), pal.text);
         left(p, x, top + 44., hint, sans(12.7), pal.muted);
@@ -1332,7 +1332,8 @@ impl Dashboard<'_> {
                 .min(count as f32 * 45.0);
             let mut hovered = None;
             scroll(ui, core_r, height, |ui, inner| {
-                hovered = core_grid(ui, inner, h, &columns, self.previous_cores, self.tween);
+                let tween = self.core_tween(ui.ctx());
+                hovered = core_grid(ui, inner, h, &columns, self.previous_cores, tween);
             });
             if let Some(i) = hovered {
                 let slot = rect(r.center().x - 110., y - 12., 220., 24.);

@@ -1,6 +1,6 @@
 use super::{
     chart::{Trace, graph, inspect_pointer},
-    format as fmt,
+    format as fmt, glide,
     glyph::Glyph,
     style::*,
 };
@@ -73,21 +73,27 @@ impl Dashboard<'_> {
         Trace::new(self.history, self.seconds, name, metric, color, self.glide)
     }
 
-    fn meter(&self, metric: Metric, value: Option<f32>) -> f32 {
-        let Some(end) = value else { return 0.0 };
-        if self.tween >= 1.0 {
-            return end;
+    // Only a visible, moving fill needs frames after the chart settles.
+    pub(super) fn core_tween(&self, ctx: &Context) -> f32 {
+        if self.tween < 1.
+            && !self.previous_cores.is_empty()
+            && self.previous_cores != self.data.host.cores
+        {
+            ctx.request_repaint_after(glide::FRAME);
         }
-        let trace = self.history.series(metric, self.seconds);
-        let previous = trace
-            .points
-            .iter()
-            .rev()
-            .nth(1)
-            .filter(|p| p.0 <= 7.5)
-            .and_then(|p| p.1)
-            .unwrap_or(end);
-        lerp(previous..=end, self.tween)
+        self.tween
+    }
+
+    fn meter(&self, ctx: &Context, metric: Metric, value: Option<f32>) -> f32 {
+        let Some(end) = value else { return 0. };
+        if self.tween < 1.
+            && let Some(start) = self.history.previous_meter(metric)
+            && start != end
+        {
+            ctx.request_repaint_after(glide::FRAME);
+            return lerp(start..=end, self.tween);
+        }
+        end
     }
 
     pub fn subtitle(&self, kind: Instrument) -> String {
@@ -386,7 +392,8 @@ impl Dashboard<'_> {
             return;
         }
         let area = r.with_min_y(y + 10.).with_max_y(r.bottom() + 3.);
-        let hovered = core_meters(ui, area, data, self.previous_cores, self.tween);
+        let tween = self.core_tween(ui.ctx());
+        let hovered = core_meters(ui, area, data, self.previous_cores, tween);
         if let Some(i) = hovered {
             left(p, r.left(), y, data.core_label(i), mono(12.), pal.bright);
             if r.width() > 402.
@@ -475,7 +482,7 @@ impl Dashboard<'_> {
         segmented(
             p,
             rect(x, r.bottom() - height, r.width(), height),
-            self.meter(Metric::Vram, used.and_then(|v| percent(v, total))),
+            self.meter(ui.ctx(), Metric::Vram, used.and_then(|v| percent(v, total))),
             pal.secondary,
             8.0,
         );
@@ -545,7 +552,7 @@ impl Dashboard<'_> {
         segmented(
             p,
             rect(x, r.bottom() - gauge_h, r.width(), gauge_h),
-            self.meter(Metric::Memory, pct),
+            self.meter(ui.ctx(), Metric::Memory, pct),
             pal.memory,
             8.0,
         );

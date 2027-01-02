@@ -1384,24 +1384,22 @@ impl App {
     }
 
     fn transition(&self, ctx: &egui::Context, now: Instant, motion: Motion) -> (f32, f32) {
-        if self.table.expanded || self.dialog.is_some() || motion == Motion::Off {
+        if self.table.expanded
+            || !matches!(
+                self.dialog,
+                None | Some(Dialog::Instrument(_) | Dialog::Mac(_))
+            )
+            || motion == Motion::Off
+        {
             return (1., 1.);
         }
-        let combined = self.swarm_dashboard();
-        let (tiles, source) = if combined {
+        let (tiles, source) = if self.swarm_dashboard() {
             (&self.swarm_tiles, self.swarm.combined_source())
         } else {
             (&self.tiles, self.local_source())
         };
         if !tiles.has_charts() {
             return (1., 1.);
-        }
-        // Combined tiles show measured numbers and have no easing meters.
-        if combined && motion == Motion::Glide {
-            return (
-                source.scroll(ctx, self.window, now, ctx.content_rect().width()),
-                1.,
-            );
         }
         source.progress(ctx, self.window, now, motion)
     }
@@ -1540,6 +1538,9 @@ impl eframe::App for App {
             return;
         }
         self.swarm.record_intervals(inbox.swarm);
+        // A batch can include a fresh baseline after a pause, or readings
+        // missed while the window was hidden. Only connect consecutive samples.
+        let consecutive = inbox.history.is_single_reading();
         self.history.append(inbox.history);
         if let Some(advice) = self.monitor.take_advice() {
             self.byte.journal.append(advice.journal, self.private);
@@ -1569,7 +1570,18 @@ impl eframe::App for App {
             if update.ready {
                 self.last_read = Some(update.at);
                 self.waiting_since = None;
-                self.prior_cores = std::mem::take(&mut self.sample.host.cores);
+                let previous = &mut self.sample.host;
+                let next = &update.data.host;
+                self.prior_cores = if consecutive
+                    && previous.cpu_valid
+                    && next.cpu_valid
+                    && previous.cores.len() == next.cores.len()
+                    && previous.core_labels == next.core_labels
+                {
+                    std::mem::take(&mut previous.cores)
+                } else {
+                    Vec::new()
+                };
             }
             self.sampled_at = update.time;
             self.sample = update.data;
@@ -1603,7 +1615,8 @@ impl eframe::App for App {
         self.menu(&ctx);
         self.keyboard(&ctx);
         let motion = self.chart_motion(&ctx);
-        (self.glide, self.transition) = self.transition(&ctx, Instant::now(), motion);
+        let now = Instant::now();
+        (self.glide, self.transition) = self.transition(&ctx, now, motion);
         // A modal sheet can show its own moving charts. Don't schedule
         // repaints for a list or task history behind it.
         let background = if self.dialog.is_none() {
@@ -1620,7 +1633,7 @@ impl eframe::App for App {
                 Some(Dialog::Report | Dialog::Agents | Dialog::Fleets | Dialog::Tree)
             )
         {
-            self.dialogs(&ctx);
+            self.dialogs(&ctx, now);
             return;
         }
         let compact = r.height() < 805.0;
@@ -1730,7 +1743,7 @@ impl eframe::App for App {
         if self.dialog.is_some() {
             motion.set_for_frame(&ctx);
         }
-        self.dialogs(&ctx);
+        self.dialogs(&ctx, now);
         if self.dialog != Some(Dialog::Report) {
             self.report.dismiss();
         }

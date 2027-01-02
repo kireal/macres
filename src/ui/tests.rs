@@ -2088,6 +2088,114 @@ fn glide_moves_charts_for_the_whole_interval_but_settles_readouts() {
 }
 
 #[test]
+fn graph_details_keep_the_visible_dashboard_moving() {
+    let (ctx, mut app) = fixture_with_still(false);
+    let now = Instant::now();
+    app.motion = true;
+    app.motion_override = Motion::Glide;
+    app.set_interval(&ctx, 5000);
+    app.last_read = Some(now);
+    for age in [10, 5, 0] {
+        app.history
+            .push(now - Duration::from_secs(age), &app.sample);
+    }
+    let check_glide = |app: &App, ms| {
+        let at = now + Duration::from_millis(ms);
+        let (position, _) = app.transition(&ctx, at, app.chart_motion(&ctx));
+        let expected = ms as f32 / 5000.;
+        assert!((position - expected).abs() < 1e-5, "{position} at {ms} ms");
+    };
+    let size = vec2(1370., 840.);
+    render(&ctx, &mut app, size, vec![]);
+    let frame = render(&ctx, &mut app, size, vec![]);
+    let (_, cpu) = labels(&frame)
+        .find(|(name, r)| *name == "CPU" && r.center().y > 80.)
+        .unwrap();
+    check_glide(&app, 1250);
+    click_at(&ctx, &mut app, size, cpu.center());
+    assert_eq!(app.dialog, Some(Dialog::Instrument(Instrument::Cpu)));
+    check_glide(&app, 1250);
+    check_glide(&app, 2500);
+    render(&ctx, &mut app, size, vec![key(Key::Escape)]);
+    assert_eq!(app.dialog, None);
+    check_glide(&app, 2500);
+    app.dialog = Some(Dialog::Mac(0));
+    check_glide(&app, 2500);
+    app.motion = false;
+    assert_eq!(app.chart_motion(&ctx), Motion::Off);
+    app.motion = true;
+    app.schedule.paused = true;
+    assert_eq!(app.chart_motion(&ctx), Motion::Off);
+}
+
+#[test]
+fn meter_fills_ease_separately_from_the_plot_and_finish_before_the_next_sample() {
+    for cadence in CADENCES {
+        let (ctx, mut app) = fixture_with_still(false);
+        let now = Instant::now();
+        app.set_interval(&ctx, cadence);
+        app.last_read = Some(now);
+        app.history
+            .push(now - Duration::from_millis(cadence), &app.sample);
+        app.history.push(now, &app.sample);
+        let progress =
+            |app: &App, ms, mode| app.transition(&ctx, now + Duration::from_millis(ms), mode);
+        assert_eq!(progress(&app, 100, Motion::Off), (1., 1.));
+        assert_eq!(progress(&app, 225, Motion::Smooth), (1., 0.5));
+        let (chart, meter) = progress(&app, 225, Motion::Glide);
+        assert!(chart > 0. && chart < 1.);
+        assert_eq!(meter, 0.5);
+        for mode in [Motion::Smooth, Motion::Glide] {
+            assert_eq!(progress(&app, 450, mode).1, 1.);
+        }
+        app.history.push(now + Duration::from_secs(60), &app.sample);
+        for mode in [Motion::Smooth, Motion::Glide] {
+            assert_eq!(progress(&app, 100, mode), (1., 1.));
+        }
+    }
+}
+
+#[test]
+fn core_bars_only_connect_consecutive_readings_of_the_same_cores() {
+    let (ctx, mut app) = fixture_with_still(false);
+    let start = Instant::now();
+    let send = |app: &App, tick, ready, cores: &[f32]| {
+        let at = start + Duration::from_millis(tick * 500u64);
+        let mut data = Sample::default();
+        data.host.cpu_valid = ready;
+        data.host.cores = cores.to_vec();
+        app.monitor.send_test_sample(
+            at,
+            crate::telemetry::Update {
+                data,
+                at,
+                time: SystemTime::now(),
+                ready,
+            },
+        );
+    };
+    let drain = |app: &mut App| app.logic(&ctx, &mut eframe::Frame::_new_kittest());
+    send(&app, 0, true, &[20., 50.]);
+    drain(&mut app);
+    // A quick pause/resume adds an unmeasured baseline inside the normal gap limit.
+    send(&app, 1, false, &[]);
+    drain(&mut app);
+    send(&app, 2, true, &[25., 55.]);
+    drain(&mut app);
+    assert!(app.prior_cores.is_empty());
+    send(&app, 3, true, &[30., 60.]);
+    drain(&mut app);
+    assert_eq!(app.prior_cores, [25., 55.]);
+    send(&app, 4, true, &[35., 65.]);
+    send(&app, 5, true, &[40., 70.]);
+    drain(&mut app);
+    assert!(app.prior_cores.is_empty());
+    send(&app, 6, true, &[45.]);
+    drain(&mut app);
+    assert!(app.prior_cores.is_empty());
+}
+
+#[test]
 fn glide_keeps_moving_when_the_refresh_interval_changes() {
     let (ctx, mut app) = fixture_with_still(false);
     let read = Instant::now();
@@ -2100,6 +2208,7 @@ fn glide_keeps_moving_when_the_refresh_interval_changes() {
             .0
     };
     assert_eq!(progress(&app, 250), 0.25);
+    app.dialog = Some(Dialog::Instrument(Instrument::Cpu));
     app.set_interval(&ctx, 5000);
     assert_eq!(progress(&app, 250), 0.25);
     // Halfway from the switch to the new deadline, half the remaining

@@ -4,8 +4,10 @@ use crate::history::History;
 use eframe::egui::{Context, Id, cache::FramePublisher};
 use std::time::{Duration, Instant};
 
-const FRAME: Duration = Duration::from_millis(29);
-const EASE: Duration = Duration::from_millis(215);
+pub(super) const FRAME: Duration = Duration::from_millis(29);
+const CHART_EASE: Duration = Duration::from_millis(215);
+// Settle before the fastest sample (500 ms). Labels always show measured values.
+const METER_EASE: Duration = Duration::from_millis(450);
 
 impl Motion {
     pub(super) fn set_for_frame(self, ctx: &Context) {
@@ -39,7 +41,7 @@ impl Source<'_> {
         self.scroll(ctx, window, now, width)
     }
 
-    pub fn scroll(self, ctx: &Context, window: u64, now: Instant, width: f32) -> f32 {
+    fn scroll(self, ctx: &Context, window: u64, now: Instant, width: f32) -> f32 {
         let (Some(changed), Some(step)) = (self.changed, self.history.last_interval()) else {
             return 1.;
         };
@@ -47,25 +49,28 @@ impl Source<'_> {
         fraction(ctx, now, changed, step, span as f32 / width.max(1.), None)
     }
 
-    /// Charts may scroll the whole interval. Readouts settle promptly.
+    /// Charts may scroll the whole interval. Bar fills settle promptly.
     pub fn progress(self, ctx: &Context, window: u64, now: Instant, mode: Motion) -> (f32, f32) {
         let Some(changed) = self.changed.filter(|_| mode != Motion::Off) else {
             return (1., 1.);
         };
-        let t = now
-            .saturating_duration_since(changed)
-            .div_duration_f32(EASE)
-            .min(1.);
-        let eased = t * t * (3. - 2. * t);
-        if t < 1. {
-            ctx.request_repaint_after(FRAME);
+        if self.history.last_interval().is_none() {
+            return (1., 1.);
         }
+        let elapsed = now.saturating_duration_since(changed);
+        let ease = |duration| {
+            let t = elapsed.div_duration_f32(duration).min(1.);
+            t * t * (3. - 2. * t)
+        };
         let chart = if mode == Motion::Glide {
             self.scroll(ctx, window, now, ctx.content_rect().width())
         } else {
-            eased
+            if elapsed < CHART_EASE {
+                ctx.request_repaint_after(FRAME);
+            }
+            ease(CHART_EASE)
         };
-        (chart, eased)
+        (chart, ease(METER_EASE))
     }
 }
 
