@@ -2069,8 +2069,6 @@ fn glide_moves_charts_for_the_whole_interval_but_settles_readouts() {
     let (middle, readout) = progress(&mut app, 500);
     assert_eq!(middle, 0.5);
     assert_eq!(readout, 1.);
-    // A late reading must not push the curve beyond its resting place.
-    assert_eq!(progress(&mut app, 1500), (1., 1.));
     app.schedule.paused = true;
     assert_eq!(progress(&mut app, 500), (1., 1.));
     app.schedule.paused = false;
@@ -2082,6 +2080,8 @@ fn glide_moves_charts_for_the_whole_interval_but_settles_readouts() {
     assert_eq!(progress(&mut app, 500), (1., 1.));
     app.table.expanded = false;
 
+    // A late reading must not push the curve beyond its resting place.
+    assert_eq!(progress(&mut app, 1500), (1., 1.));
     // There is no interval to scroll across after a gap in sampling.
     app.history.push(now + Duration::from_secs(60), &app.sample);
     assert_eq!(progress(&mut app, 500), (1., 1.));
@@ -2146,7 +2146,7 @@ fn opening_a_panel_keeps_the_visible_dashboard_moving() {
     click_label(&ctx, &mut app, size, "Freeze");
     check_frame(&mut app);
     assert!(!app.report.tasks_live());
-    assert_eq!(Motion::for_frame(&ctx), Motion::Off);
+    assert_eq!(Motion::for_frame(&ctx), Motion::Glide);
     click_label(&ctx, &mut app, size, "Resume");
     check_frame(&mut app);
     assert!(app.report.tasks_live());
@@ -2244,6 +2244,9 @@ fn glide_keeps_moving_when_the_refresh_interval_changes() {
     // Halfway from the switch to the new deadline, half the remaining
     // distance has scrolled. The old one-second deadline must not stop it.
     assert_eq!(progress(&app, 2625), 0.625);
+    // A row may have drawn after the dialog captured its frame time.
+    // Reading that earlier time must not undo the interval change.
+    assert_eq!(progress(&app, 2624), 0.625);
     assert_eq!(progress(&app, 5000), 1.);
 
     let next = read + Duration::from_secs(5);

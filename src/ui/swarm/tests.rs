@@ -1818,11 +1818,10 @@ fn every_swarm_chart_glides_in_the_list_and_the_machine_dialog() {
     app.set_interval(&ctx, interval);
     app.swarm.sync(&ctx, true, false, interval, None);
     let fill = |app: &mut App| {
-        let now = Instant::now();
+        let read = Instant::now();
         app.history = History::default();
         let peer = &mut app.swarm.peers[0];
         peer.history = History::default();
-        let read = now - Duration::from_millis(interval / 2);
         for i in (0..12).rev() {
             let at = read - Duration::from_millis(i * interval);
             app.history.push(at, &sample(reading(20. + i as f32)));
@@ -1830,11 +1829,11 @@ fn every_swarm_chart_glides_in_the_list_and_the_machine_dialog() {
         }
         peer.status = Status::Live(read, reading(20.));
         app.last_read = Some(read);
-        now
+        read + Duration::from_millis(interval / 2)
     };
     let halfway = |app: &App, ctx: &Context, now: Instant| {
         let progress = app.swarm.peers[0].source().glide(ctx, 60, now, 100.);
-        assert_eq!(progress, 0.5);
+        assert!((progress - 0.5).abs() < 1e-5);
     };
     for expanded in [false, true] {
         app.table.expanded = expanded;

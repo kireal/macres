@@ -1,7 +1,7 @@
 //! Animation is a display offset. A reading is never buffered for playback.
 use super::Motion;
 use crate::history::History;
-use eframe::egui::{Context, Id, cache::FramePublisher};
+use eframe::egui::{Context, Id, Ui, cache::FramePublisher};
 use std::time::{Duration, Instant};
 
 pub(super) const FRAME: Duration = Duration::from_millis(29);
@@ -18,6 +18,18 @@ impl Motion {
         ctx.data(|d| d.get_temp(Id::unique("chart-motion")))
             .unwrap_or(Self::Off)
     }
+}
+
+/// A snapshot holds its own charts still without pausing other panels.
+pub(super) fn with_frozen<T>(ui: &mut Ui, frozen: bool, draw: impl FnOnce(&mut Ui) -> T) -> T {
+    if !frozen {
+        return draw(ui);
+    }
+    let motion = Motion::for_frame(ui.ctx());
+    Motion::Off.set_for_frame(ui.ctx());
+    let result = draw(ui);
+    motion.set_for_frame(ui.ctx());
+    result
 }
 
 pub(super) fn set_interval(ctx: &Context, millis: u64) {
@@ -93,14 +105,13 @@ pub(super) fn fraction(
         let period = m.data.get_temp::<Duration>(Id::unique("glide-interval"));
         let end = period.map_or(start + step, |p| changed + p);
         let positions = m.caches.cache::<Positions>();
+        let (at, distance) = positions.get(&key).copied().unwrap_or((start, 0.));
+        // A dialog can reuse the frame time after a row sampled a later instant.
+        // Never rewind a shared curve or discard its progress after a speed change.
+        let now = now.max(at);
         let progress = if now >= end {
             1.
         } else {
-            let (at, distance) = positions
-                .get(&key)
-                .copied()
-                .filter(|(at, _)| *at <= now)
-                .unwrap_or((start, 0.));
             let from = (distance / step.as_secs_f32()).min(1.);
             let t = now.saturating_duration_since(at).div_duration_f32(end - at);
             from + (1. - from) * t

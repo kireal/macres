@@ -256,17 +256,8 @@ impl Panel {
         r: Rect,
         mode: LayoutKind<'_>,
     ) -> Option<(Source, Key)> {
-        use crate::ui::Motion;
-        if !self.frozen && !matches!(mode, LayoutKind::Sheet { fleet: true }) {
-            return self.draw_list(ui, r, mode);
-        }
-        // Both inline and expanded snapshots stay still. Other charts
-        // in this frame can keep moving.
-        let motion = Motion::for_frame(ui.ctx());
-        Motion::Off.set_for_frame(ui.ctx());
-        let selection = self.draw_list(ui, r, mode);
-        motion.set_for_frame(ui.ctx());
-        selection
+        let frozen = self.frozen || matches!(mode, LayoutKind::Sheet { fleet: true });
+        crate::ui::glide::with_frozen(ui, frozen, |ui| self.draw_list(ui, r, mode))
     }
 
     fn draw_list(&mut self, ui: &mut Ui, r: Rect, mode: LayoutKind<'_>) -> Option<(Source, Key)> {

@@ -1726,10 +1726,6 @@ impl eframe::App for App {
             ),
         );
         let shareable = shareable && self.can_mirror();
-        // Freeze report history without stopping the live dashboard beneath it.
-        if self.dialog == Some(Dialog::Report) && !self.report.tasks_live() {
-            Motion::Off.set_for_frame(&ctx);
-        }
         self.dialogs(&ctx, now);
         if self.dialog != Some(Dialog::Report) {
             self.report.dismiss();
