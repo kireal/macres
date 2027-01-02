@@ -329,7 +329,10 @@ impl History {
                 }
             }
             let end = path.last().copied().flatten();
-            chart::group_curve(&p, g, color, path.into_iter());
+            let hover_x = cursor
+                .filter(|_| gliding)
+                .map(|(_, _, age)| x(age).round() + 0.5);
+            let hover_y = chart::group_curve(&p, g, color, path.into_iter(), hover_x);
             let at = cursor.map_or(0., |(j, d, age)| {
                 if d <= MAX_INTERVAL / 2. {
                     samples[j].0
@@ -341,7 +344,9 @@ impl History {
                 let line = if gliding { age } else { at };
                 vline(&p, x(line), g.top(), g.height(), pal.muted);
             }
-            let marker = if cursor.is_some_and(|(j, _, _)| j + 1 < samples.len()) {
+            let marker = if let Some(x) = hover_x {
+                t.and_then(|s| s.values[i]).and(hover_y).map(|y| pos2(x, y))
+            } else if cursor.is_some_and(|(j, _, _)| j + 1 < samples.len()) {
                 t.and_then(|s| s.values[i]).map(|v| point(at, v))
             } else {
                 end.filter(|_| t.is_some())
@@ -523,12 +528,23 @@ mod tests {
         let out = hover(930.);
         assert!(has(&out, "3.00 cores") && has(&out, "3.00 GiB"));
 
-        // The line follows the cursor, but the label stays on a measurement.
+        // The line and dot follow the cursor. Labels stay on measurements.
         Motion::Glide.set_for_frame(&ctx);
         let out = hover(75.);
         assert!(has(&out, "14.0s ago"));
         assert!(out.shapes.iter().any(|s| matches!(&s.shape, Shape::Rect(r)
             if r.rect.left() == 75. && r.rect.width() == 1. && r.rect.height() > 20.)));
+        let dots = |out: &FullOutput| {
+            out.shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    Shape::Circle(c) if c.radius == 2.6 => Some(c.center.x),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(dots(&out), [75.5, 485.5]);
+        assert!(dots(&hover(260.)).is_empty());
     }
 
     #[test]

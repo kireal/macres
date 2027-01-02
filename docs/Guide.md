@@ -95,7 +95,7 @@ When the card is hidden, `T` opens process trees and `G` opens Tasks in a separa
 
 ## Read a chart
 
-Hover over a graph to see the value at the pointer. The readout stays in one place as you move. Click a panel or press a number from `1` to `6`. In the detail view, move or drag across the chart to add a sample column beside the current, minimum, average and peak readings. The time above that column tells you how far back you’re looking. Press `Esc` to return.
+Hover over a graph to see the nearest recorded reading. With Glide, the dot follows the curve up and down under the pointer. The readout stays in one place as you move. Click a panel or press a number from `1` to `6`. In the detail view, move or drag across the chart to add a sample column beside the current, minimum, average and peak readings. The time above that column tells you how far back you’re looking. Press `Esc` to return.
 
 Choose **30s**, **1m**, **5m**, **15m**, **30m** or **1h** below the dashboard or inside a panel. Until the range fills up, the footer shows how much history is available. The graph range and Byte’s lookback period are independent.
 

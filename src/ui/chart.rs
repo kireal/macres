@@ -448,15 +448,16 @@ impl Plot {
         )
     }
 
-    fn stroke(self, samples: &mut Vec<Pos2>, mesh: &mut Mesh) {
+    fn stroke(self, samples: &mut Vec<Pos2>, mesh: &mut Mesh) -> Vec<Pos2> {
         if samples.is_empty() {
-            return;
+            return Vec::new();
         }
         if samples.len() == 1 {
             mesh.add_colored_rect(
                 Rect::from_center_size(samples[0], vec2(3.0, 3.0)),
                 self.color,
             );
+            std::mem::take(samples)
         } else {
             if samples.len() > (self.area.width() * self.ppp * 2.0) as usize {
                 thin(samples, self.ppp);
@@ -499,17 +500,18 @@ impl Plot {
             let feather = 1.0 / self.ppp;
             path.stroke_open(feather, &PathStroke::new(width + 2.5, shade(23)), mesh);
             path.stroke_open(feather, &PathStroke::new(width, self.color), mesh);
+            curve
         }
     }
 
-    fn mesh(self, t: &Trace, first: usize) -> Mesh {
+    fn geometry(self, t: &Trace, first: usize) -> Geometry {
         self.trace_mesh(t, first, true)
     }
 
-    fn trace_mesh(self, t: &Trace, first: usize, join_gaps: bool) -> Mesh {
+    fn trace_mesh(self, t: &Trace, first: usize, join_gaps: bool) -> Geometry {
         let timeline = Timeline::new(t);
         if self.style == TraceStyle::Levels {
-            return analyzer::levels(
+            let mesh = analyzer::levels(
                 self.area,
                 self.ppp,
                 self.color,
@@ -517,6 +519,10 @@ impl Plot {
                 timeline.window(),
                 |i, v| self.normalized(&timeline, i, v),
             );
+            return Geometry {
+                mesh: Arc::new(mesh),
+                curve: Vec::new(),
+            };
         }
         let points = &t.data.points;
         let mut mesh = Mesh::default();
@@ -557,17 +563,34 @@ impl Plot {
                 samples.push(pos2(r.right() - 2.0, pt.y));
             }
         }
-        self.stroke(&mut samples, &mut mesh);
+        let curve = self.stroke(&mut samples, &mut mesh);
         // A missing latest reading has no right endpoint to join to.
         if points.last().is_some_and(|p| p.1.is_some())
-            && let Some(&pt) = samples.last()
+            && let Some(&pt) = curve.last()
         {
             let marker = Rect::from_center_size(pt, vec2(4.0, 4.0));
             mesh.add_colored_rect(marker, self.color);
             mesh.add_colored_rect(marker.shrink(1.0), self.bright);
         }
-        mesh
+        Geometry {
+            mesh: Arc::new(mesh),
+            curve,
+        }
     }
+}
+
+// Follow the actual polyline, including cubic smoothing and dense-graph
+// reduction. The tooltip still reports a recorded sample.
+fn curve_y(curve: &[Pos2], x: f32) -> Option<f32> {
+    let i = curve.partition_point(|p| p.x < x);
+    if i == 0 {
+        return curve.first().filter(|p| p.x - x <= 2.).map(|p| p.y);
+    }
+    let a = curve[i - 1];
+    let Some(&b) = curve.get(i) else {
+        return (x - a.x <= 2.).then_some(a.y);
+    };
+    Some(lerp(a.y..=b.y, (x - a.x) / (b.x - a.x)))
 }
 
 /// A line without axes or inspection, on a fixed scale.
@@ -582,9 +605,10 @@ pub(super) fn sparkline(p: &Painter, area: Rect, trace: &Trace, scale: f32) {
         invert: false,
         style: TraceStyle::Line,
     };
-    let mesh = plot.trace_mesh(trace, 0, false);
+    let mesh = plot.trace_mesh(trace, 0, false).mesh;
     if !mesh.vertices.is_empty() {
-        p.with_clip_rect(area.intersect(p.clip_rect())).add(mesh);
+        p.with_clip_rect(area.intersect(p.clip_rect()))
+            .add(Shape::Mesh(mesh));
     }
 }
 
@@ -595,7 +619,8 @@ pub(super) fn group_curve(
     area: Rect,
     color: Color32,
     points: impl Iterator<Item = Option<Pos2>>,
-) {
+    hover_x: Option<f32>,
+) -> Option<f32> {
     let plot = Plot {
         bright: palette(p.ctx()).bright,
         area,
@@ -608,24 +633,34 @@ pub(super) fn group_curve(
     };
     let mut mesh = Mesh::default();
     let mut path = Vec::new();
+    let mut hover_y = None;
     for point in points.chain([None]) {
         if let Some(pt) = point {
             path.push(pt);
         } else if !path.is_empty() {
-            plot.stroke(&mut path, &mut mesh);
+            let curve = plot.stroke(&mut path, &mut mesh);
+            if let Some(x) = hover_x {
+                hover_y = hover_y.or_else(|| curve_y(&curve, x));
+            }
             path.clear();
         }
     }
     if !mesh.vertices.is_empty() {
         p.add(Shape::mesh(mesh));
     }
+    hover_y
+}
+
+struct Geometry {
+    mesh: Arc<Mesh>,
+    curve: Vec<Pos2>,
 }
 
 #[derive(Clone)]
 struct Cached {
     data: Arc<Series>,
     plot: Plot,
-    geometry: Option<Arc<Mesh>>,
+    geometry: Option<Arc<Geometry>>,
 }
 
 // A detail panel has a separate scope for each host. Keep meshes only while
@@ -639,14 +674,14 @@ pub(super) fn release_meshes(ctx: &Context) {
 
 fn draw_trace(
     ui: &Ui,
-    p: &Painter,
     r: Rect,
     t: &Trace,
     top: f32,
     invert: bool,
     style: TraceStyle,
-) -> Plot {
-    let p = p.with_clip_rect(r);
+    hover_x: Option<f32>,
+) -> (Plot, Option<f32>) {
+    let p = ui.painter().with_clip_rect(r);
     let id = ui.scope_id().with(("trace", t.metric, invert, style));
     let cache = ui.memory_mut(|m| m.caches.cache::<TraceCache>().get(&id).cloned());
     let publish = |value| ui.memory_mut(|m| m.caches.cache::<TraceCache>().set(id, value));
@@ -691,11 +726,11 @@ fn draw_trace(
             plot,
             geometry: None,
         });
-        let mesh = plot.mesh(t, 0);
-        if !mesh.vertices.is_empty() {
-            p.add(mesh);
+        let geometry = plot.geometry(t, 0);
+        if !geometry.mesh.vertices.is_empty() {
+            p.add(Shape::Mesh(geometry.mesh));
         }
-        return plot;
+        return (plot, hover_x.and_then(|x| curve_y(&geometry.curve, x)));
     }
     let geometry = if let Some(c) = cache
         && Arc::ptr_eq(&c.data, &t.data)
@@ -708,28 +743,39 @@ fn draw_trace(
             tween: 1.0,
             ..t.clone()
         };
-        Arc::new(plot.mesh(&final_frame, 0))
+        Arc::new(plot.geometry(&final_frame, 0))
     };
     publish(Cached {
         data: t.data.clone(),
         plot,
         geometry: Some(geometry.clone()),
     });
-    if let Some((seam, first)) = slide {
+    let y = if let Some((seam, first)) = slide {
         let drift = (r.width() - 4.) * timeline.shift / timeline.seconds;
-        let mut prefix = (*geometry).clone();
+        let mut prefix = (*geometry.mesh).clone();
         prefix.translate(vec2(drift, 0.0));
         if !prefix.vertices.is_empty() {
             p.with_clip_rect(r.with_max_x(seam)).add(prefix);
         }
-        let tail = plot.mesh(t, first);
-        if !tail.vertices.is_empty() {
-            p.with_clip_rect(r.with_min_x(seam)).add(tail);
+        let tail = plot.geometry(t, first);
+        if !tail.mesh.vertices.is_empty() {
+            p.with_clip_rect(r.with_min_x(seam))
+                .add(Shape::Mesh(tail.mesh));
         }
-    } else if !geometry.vertices.is_empty() {
-        p.add(Shape::Mesh(geometry));
-    }
-    plot
+        hover_x.and_then(|x| {
+            if x < seam {
+                curve_y(&geometry.curve, x - drift)
+            } else {
+                curve_y(&tail.curve, x)
+            }
+        })
+    } else {
+        if !geometry.mesh.vertices.is_empty() {
+            p.add(Shape::Mesh(geometry.mesh.clone()));
+        }
+        hover_x.and_then(|x| curve_y(&geometry.curve, x))
+    };
+    (plot, y)
 }
 
 /// Split on a device pixel. Keep two guard samples and at least 4 points
@@ -1014,17 +1060,23 @@ fn paint_graph(
     } else {
         None
     };
+    let style = |i| TraceStyle::for_series(pal.graphs, mirrored, traces.len(), i);
+    let glide_x = cursor
+        .filter(|_| !style(0).columns() && Motion::for_frame(ui.ctx()) == Motion::Glide)
+        .map(|pt| pt.x.min(g.right() - 1.));
+    // vline rounds its left edge and occupies one point.
+    let dot_x = glide_x.map(|x| x.round() + 0.5);
     let mut plots = Vec::new();
     let mut peak: Option<(&Trace, Plot)> = None;
     for (i, t) in traces.iter().enumerate() {
-        let plot = draw_trace(
+        let (plot, y) = draw_trace(
             ui,
-            &p,
             region(g, mirrored, i),
             t,
             top,
             mirrored && i == 1,
-            TraceStyle::for_series(pal.graphs, mirrored, traces.len(), i),
+            style(i),
+            dot_x,
         );
         if let Some(spike) = t.data.spike
             && peak.is_none_or(|(prior, _)| spike.value > prior.stats().max)
@@ -1032,7 +1084,7 @@ fn paint_graph(
             peak = Some((t, plot));
         }
         if cursor.is_some() {
-            plots.push(plot);
+            plots.push((plot, y));
         }
     }
     if !inspect {
@@ -1081,7 +1133,7 @@ fn paint_graph(
         plots
             .iter()
             .zip(traces)
-            .filter_map(|(plot, t)| {
+            .filter_map(|((plot, _), t)| {
                 let (i, pt) = plot.hit(t, cursor)?;
                 Some((i, t.data.points[i].0, pt))
             })
@@ -1095,25 +1147,20 @@ fn paint_graph(
     if marker_hit.is_some() && marker::current(ui.ctx()).is_some() {
         return Some(selected);
     }
-    // Curves move under the pointer. Keep dots and labels on the actual
-    // measured sample, and keep level columns snapped to their grid.
-    let x = if marker_hit.is_none()
-        && !plots[0].style.columns()
-        && Motion::for_frame(ui.ctx()) == Motion::Glide
-    {
-        cursor.x
-    } else {
-        pt.x
-    };
-    vline(&p, x, g.top(), g.height(), pal.text);
-    for (plot, t) in plots.iter().zip(traces) {
+    vline(&p, glide_x.unwrap_or(pt.x), g.top(), g.height(), pal.text);
+    for ((plot, y), t) in plots.iter().zip(traces) {
         if let Some(v) = selected.value(t) {
-            // Mixed GPU charts put load at the interval midpoint and memory
-            // at the actual sample timestamp. Mark each on its own curve.
-            let pt = plot.position(&Timeline::new(t), index, v);
-            if g.contains(pt) {
-                fill(&p, rect(pt.x - 3.0, pt.y - 3.0, 7.0, 7.0), pal.inset);
-                fill(&p, rect(pt.x - 2.0, pt.y - 2.0, 5.0, 5.0), t.color);
+            let center = if let Some(x) = dot_x {
+                let Some(y) = *y else { continue };
+                pos2(x, y)
+            } else {
+                let pt = plot.position(&Timeline::new(t), index, v);
+                pt.round() + Vec2::splat(0.5)
+            };
+            if g.contains(center) {
+                let dot = Rect::from_center_size(center, Vec2::splat(5.));
+                fill(&p, dot.expand(1.), pal.inset);
+                fill(&p, dot, t.color);
             }
         }
     }
@@ -1153,14 +1200,14 @@ mod tests {
         let (ctx, mut app) = crate::ui::tests::fixture();
         let draw = |trace: &Trace, top| {
             let mut out = ctx.run_ui(RawInput::default(), |ui| {
-                let plot = draw_trace(
+                let (plot, _) = draw_trace(
                     ui,
-                    ui.painter(),
                     rect(0., 0., 300., 120.),
                     trace,
                     top,
                     false,
                     TraceStyle::Area,
+                    None,
                 );
                 assert_eq!(plot.previous_scale, 50.);
             });
@@ -1214,10 +1261,26 @@ mod tests {
     }
 
     #[test]
-    fn hover_line_stays_under_the_pointer_while_the_curve_scrolls() {
+    fn hover_follows_the_drawn_bend_and_stops_at_the_end_of_a_run() {
+        let mut curve = vec![];
+        interpolate(&[pos2(0., 0.), pos2(80., 64.)], &mut curve);
+        // With flat tangents the cubic reaches 10 at one quarter, not 16.
+        assert!((curve_y(&curve, 20.).unwrap() - 10.).abs() < 0.1);
+        assert_eq!(curve_y(&curve, 80.), Some(64.));
+        assert_eq!(curve_y(&curve, 90.), None);
+        assert_eq!(curve_y(&[], 0.), None);
+    }
+
+    #[test]
+    fn hover_line_and_dot_stay_under_the_pointer_while_the_curve_scrolls() {
         let area = rect(0., 0., 604., 80.);
-        let pointer = pos2(431.3, 40.);
-        for metric in [Metric::Memory, Metric::Cpu] {
+        // Exercise the cached curve, the join and the newly drawn tail.
+        for (metric, x) in [
+            (Metric::Memory, 431.3),
+            (Metric::Gpu, 567.3),
+            (Metric::Cpu, 584.3),
+        ] {
+            let pointer = pos2(x, 40.);
             let points = (0..=60)
                 .rev()
                 .map(|i| (i as f32, Some((i * 37 % 95) as f32)))
@@ -1225,13 +1288,16 @@ mod tests {
             let mut trace = test_trace(metric, points, 60., 60., 1.);
             let stats = &mut Arc::get_mut(&mut trace.data).unwrap().stats;
             (stats.count, stats.max) = (61, 94.);
-            let mut line = vec![];
+            let ctx = Context::default();
+            Skin::Studio.install(&ctx);
+            Motion::Glide.set_for_frame(&ctx);
+            let mut heights = vec![];
             for tween in [0., 0.2, 0.5, 0.8, 0.99] {
                 trace.tween = tween;
-                let ctx = Context::default();
-                Skin::Studio.install(&ctx);
-                Motion::Glide.set_for_frame(&ctx);
+
                 let mut label = None;
+                let mut line = vec![];
+                let mut dot = None;
                 let input = RawInput {
                     screen_rect: Some(area),
                     events: vec![Event::PointerMoved(pointer)],
@@ -1243,6 +1309,14 @@ mod tests {
                             .map(Inspection::label);
                     });
                     out.textures_delta.clear();
+                    dot = out.shapes.iter().find_map(|s| match &s.shape {
+                        Shape::Rect(r)
+                            if r.rect.size() == vec2(5., 5.) && r.fill == trace.color =>
+                        {
+                            Some(r.rect.center())
+                        }
+                        _ => None,
+                    });
                     line = out
                         .shapes
                         .iter()
@@ -1252,9 +1326,13 @@ mod tests {
                         })
                         .collect();
                 }
-                assert_eq!(line, [431.], "{metric:?} at {tween}, {label:?}");
+                assert_eq!(line, [x.round()], "{metric:?} at {tween}, {label:?}");
                 assert!(label.is_some());
+                let dot = dot.unwrap();
+                assert_eq!(dot.x, line[0] + 0.5, "{metric:?} at {tween}");
+                heights.push(dot.y);
             }
+            assert!(heights.windows(2).any(|p| p[0] != p[1]));
         }
     }
 
@@ -1300,9 +1378,8 @@ mod tests {
                     }
                     let mut plot = None;
                     let mut out = ctx.run_ui(RawInput::default(), |ui| {
-                        let p = ui.painter().clone();
                         let style = TraceStyle::Area;
-                        plot = Some(draw_trace(ui, &p, area, &trace, top, false, style));
+                        plot = Some(draw_trace(ui, area, &trace, top, false, style, None).0);
                     });
                     out.textures_delta.clear();
                     // Follow measured points by age, also from the last frame of
@@ -1488,7 +1565,7 @@ mod tests {
         for tween in [0., 0.4, 0.9, 1.] {
             t.tween = tween;
             assert!(sliding_boundary(area, &Timeline::new(&t), 1.).is_none());
-            let mesh = plot.mesh(&t, 0);
+            let mesh = plot.geometry(&t, 0).mesh;
             assert!(covers_x(&mesh, 382.));
             assert!(plot.hit(&t, pos2(382., 20.)).is_none());
         }
@@ -1521,7 +1598,7 @@ mod tests {
             10.,
             1.,
         );
-        let mesh = plot.mesh(&t, 0);
+        let mesh = plot.geometry(&t, 0).mesh;
         assert!(covers_x(&mesh, 150.));
         assert!(!covers_x(&mesh, 5.) && !covers_x(&mesh, 295.));
         assert!(mesh.vertices.iter().all(|v| v.color != pal.bright));
@@ -1625,7 +1702,7 @@ mod tests {
                 style: TraceStyle::Area,
                 color: pal.accent,
             };
-            let mesh = plot.mesh(&trace, 0);
+            let mesh = plot.geometry(&trace, 0).mesh;
             assert!(mesh.is_valid());
             for x in 2..502 {
                 assert!(
@@ -1638,7 +1715,8 @@ mod tests {
                     style: TraceStyle::Line,
                     ..plot
                 }
-                .trace_mesh(&trace, 0, false);
+                .trace_mesh(&trace, 0, false)
+                .mesh;
                 assert!(covers_x(&spark, area.right() - 2.));
                 for age in [42., 20.] {
                     assert!(!covers_x(&spark, x_pos(area, age, 50.)));
@@ -1819,7 +1897,7 @@ mod tests {
             assert_eq!(plot.hit(&trace, cursor).unwrap().0, n / 2);
             cursor.x = 77.; // center of the longer gap
             assert!(plot.hit(&trace, cursor).is_none());
-            let mesh = plot.mesh(&trace, 0);
+            let mesh = plot.geometry(&trace, 0).mesh;
             assert!(
                 mesh.vertices.len() < 128,
                 "flat spans have no interior bends"
