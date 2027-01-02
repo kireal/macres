@@ -593,19 +593,28 @@ fn curve_y(curve: &[Pos2], x: f32) -> Option<f32> {
     Some(lerp(a.y..=b.y, (x - a.x) / (b.x - a.x)))
 }
 
-/// A line without axes or inspection, on a fixed scale.
-pub(super) fn sparkline(p: &Painter, area: Rect, trace: &Trace, scale: f32) {
+/// A host row keeps its CPU series until the next dashboard refresh.
+pub(super) fn cpu_sparkline(p: &Painter, area: Rect, data: Arc<Series>, tween: f32) {
+    let pal = palette(p.ctx());
+    let trace = Trace {
+        name: "CPU",
+        metric: Metric::Cpu,
+        color: pal.accent,
+        data,
+        tween,
+        scope: marker::Scope::Swarm,
+    };
     let plot = Plot {
-        bright: palette(p.ctx()).bright,
+        bright: pal.bright,
         area,
         color: trace.color,
-        scale,
-        previous_scale: scale,
+        scale: 100.,
+        previous_scale: 100.,
         ppp: p.ctx().pixels_per_point(),
         invert: false,
         style: TraceStyle::Line,
     };
-    let mesh = plot.trace_mesh(trace, 0, false).mesh;
+    let mesh = plot.trace_mesh(&trace, 0, false).mesh;
     if !mesh.vertices.is_empty() {
         p.with_clip_rect(area.intersect(p.clip_rect()))
             .add(Shape::Mesh(mesh));

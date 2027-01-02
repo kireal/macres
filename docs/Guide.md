@@ -311,6 +311,8 @@ MacRes can follow up to 12 saved destinations over SSH. Use a machine you contro
 3. Click **Add & connect**. Approve the key request if your SSH agent asks. For a nearby machine, macOS may also ask for [local network access](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy). Check **System Settings → Privacy & Security → Local Network** if necessary.
 4. Wait for a baseline and a second measurement. Set **0.5, 1, 2 or 5 seconds** at the top of the window to change the interval for this Mac and every connected host. The top process list refreshes less often to reduce work.
 
+The host list updates together with **This Mac**. A reading that arrives between refreshes appears on the next tick. MacRes keeps the original sample times and shows connection errors immediately.
+
 | Source | What runs on the other machine |
 | --- | --- |
 | Mac or Linux · macOS | Enable [Remote Login](https://support.apple.com/guide/mac-help/allow-a-remote-computer-to-access-your-mac-mchlp1066/mac) only for the intended account. On macOS 13 or later, SSH transfers a signed sampler to a private temporary folder, checks its digest and signature, runs it as that user and removes it on normal exit. No background service is installed. |

@@ -119,6 +119,7 @@ struct Peer {
     viewer_id: u64,
     watch: Watch,
     status: Status,
+    row: Option<list::Row>,
     history: History,
     held: bool,
     stream: aggregate::Stream,
@@ -133,6 +134,7 @@ impl Peer {
             viewer_id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             watch: Watch::new(host),
             status: Status::Connecting,
+            row: None,
             history: History::default(),
             held: false,
             stream: aggregate::Stream::default(),
@@ -144,6 +146,7 @@ impl Peer {
         self.stream.clear();
         self.watch = Watch::new(self.watch.host.clone());
         self.status = Status::Connecting;
+        self.row = None;
         self.held = false;
     }
     fn activate(&mut self, stamp: Instant) {
@@ -172,6 +175,9 @@ impl Peer {
     fn record(&mut self, stamp: Instant, incoming: Status) {
         if incoming == self.status {
             return;
+        }
+        if !matches!(incoming, Status::Live(..)) {
+            self.row = None;
         }
         match incoming {
             Status::Live(_, reading) => {
@@ -304,6 +310,7 @@ pub(super) struct View {
     monitor: Monitor,
     peers: Vec<Peer>,
     local: Reading,
+    rows_at: Option<Instant>,
     chip: String,
     error: Option<&'static str>,
     form: editor::Form,
@@ -359,6 +366,7 @@ impl View {
             monitor: Monitor::default(),
             peers,
             local: Reading::default(),
+            rows_at: None,
             chip: String::new(),
             error,
             form: editor::Form::default(),
@@ -474,6 +482,7 @@ impl View {
         }
     }
     pub fn record_local(&mut self, host: &HostSample, ready: bool) {
+        self.rows_at = None;
         self.local = Reading::from(host);
         self.board.record(host, ready);
         if !ready {
@@ -509,6 +518,7 @@ impl View {
             self.board = overview::Board::default();
             for peer in &mut self.peers {
                 peer.history = History::default();
+                peer.row = None;
                 peer.stream.clear();
                 if !matches!(peer.status, Status::Trouble(_, None)) {
                     peer.watch = Watch::new(peer.watch.host.clone());
@@ -578,9 +588,23 @@ impl View {
             self.monitor.wake();
         }
         if active && !self.peers.is_empty() {
+            let now = Instant::now();
+            // A local sample releases every pending row together. Keep remote
+            // monitoring usable if the local sampler stops delivering samples.
+            let refresh = self
+                .rows_at
+                .is_none_or(|at| now.duration_since(at) >= period + Duration::from_millis(250));
+            if refresh {
+                self.rows_at = Some(now);
+            }
             for peer in &mut self.peers {
                 if !peer.held && peer.receive() {
                     self.container_detail.disconnected(&peer.watch.host);
+                }
+                if repaint {
+                    peer.refresh_row(now, refresh);
+                } else {
+                    peer.row = None;
                 }
             }
             if repaint {

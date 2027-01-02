@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::Motion;
 use std::cmp::Ordering;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -84,15 +85,72 @@ fn layout(area: Rect) -> [Rect; 6] {
     })
 }
 
-fn cpu_plot(p: &Painter, r: Rect, source: glide::Source<'_>) {
-    let pal = palette(p.ctx());
-    if r.width() < 18. {
-        return;
+// Keep the displayed counters and the same cached minute of CPU history
+// together. The sampler, aggregate, host detail and freshness stay live.
+pub(super) struct Row {
+    sampled: Option<Instant>,
+    data: Reading,
+    cpu: std::sync::Arc<crate::history::Series>,
+    motion: Option<(Instant, Duration)>,
+}
+
+impl Row {
+    fn new(data: Reading, source: glide::Source<'_>, changed: Option<Instant>) -> Self {
+        Self {
+            sampled: source.changed,
+            data,
+            cpu: source.history.series(Metric::Cpu, 60),
+            motion: changed.zip(source.history.last_interval()),
+        }
     }
-    hline(p, r.left(), r.bottom() - 1., r.width(), pal.line);
-    let glide = source.glide(p.ctx(), 60, Instant::now(), r.width());
-    let trace = chart::Trace::new(source.history, 60, "CPU", Metric::Cpu, pal.accent, glide);
-    chart::sparkline(p, r, &trace, 100.);
+
+    fn cpu_plot(&self, p: &Painter, r: Rect) {
+        if r.width() < 18. {
+            return;
+        }
+        hline(
+            p,
+            r.left(),
+            r.bottom() - 1.,
+            r.width(),
+            palette(p.ctx()).line,
+        );
+        let glide = match self.motion {
+            Some((start, step)) if Motion::for_frame(p.ctx()) == Motion::Glide => glide::fraction(
+                p.ctx(),
+                Instant::now(),
+                start,
+                step,
+                self.cpu.seconds / r.width(),
+                None,
+            ),
+            _ => 1.,
+        };
+        chart::cpu_sparkline(p, r, self.cpu.clone(), glide);
+    }
+}
+
+impl Peer {
+    pub(super) fn refresh_row(&mut self, now: Instant, refresh: bool) {
+        let Some(data) = self.data(now, false) else {
+            self.row = None;
+            return;
+        };
+        let source = self.source();
+        if self
+            .row
+            .as_ref()
+            .is_some_and(|row| !refresh || row.sampled == source.changed)
+        {
+            return;
+        }
+        self.row = Some(Row::new(data, source, Some(now)));
+    }
+
+    fn row_data(&self, now: Instant, paused: bool) -> Option<Reading> {
+        self.data(now, paused)
+            .map(|latest| self.row.as_ref().map_or(latest, |row| row.data))
+    }
 }
 
 fn io_pair(p: &Painter, cell: Rect, values: Option<[u64; 2]>, network: bool) {
@@ -123,7 +181,8 @@ fn io_pair(p: &Painter, cell: Rect, values: Option<[u64; 2]>, network: bool) {
     }
 }
 
-fn counters(p: &Painter, cells: &[Rect; 6], data: Reading, source: glide::Source<'_>) {
+fn counters(p: &Painter, cells: &[Rect; 6], row: &Row) {
+    let data = row.data;
     let pal = palette(p.ctx());
     let y = cells[1].center().y;
     let cpu = cells[1];
@@ -143,7 +202,7 @@ fn counters(p: &Painter, cells: &[Rect; 6], data: Reading, source: glide::Source
         },
     );
     if data.cpu.is_some() {
-        cpu_plot(p, rect(plot, y - 15., cpu.right() - plot - 7., 30.), source);
+        row.cpu_plot(p, rect(plot, y - 15., cpu.right() - plot - 7., 30.));
     }
     let ram = cells[2];
     if let Some([used, total]) = data.memory {
@@ -205,7 +264,7 @@ impl View {
         let descending = self.descending;
         let paused = self.paused;
         let now = Instant::now();
-        let value = |peer: &Peer| peer.data(now, paused).and_then(|r| col.value(r));
+        let value = |peer: &Peer| peer.row_data(now, paused).and_then(|r| col.value(r));
         self.order[1..].sort_by(|&a, &b| {
             let (a, b) = (&peers[a - 1], &peers[b - 1]);
             let names = || {
@@ -481,7 +540,14 @@ impl View {
         let mut retry = false;
         if let Some(peer) = peer {
             if let Some(data) = peer.data(now, self.paused) {
-                counters(p, &cells, data, peer.source());
+                let fallback;
+                let row = if let Some(row) = &peer.row {
+                    row
+                } else {
+                    fallback = Row::new(data, peer.source(), None);
+                    &fallback
+                };
+                counters(p, &cells, row);
             } else {
                 let info = Rect::from_min_max(cells[1].min, cells[5].left_bottom());
                 fit(
@@ -543,7 +609,7 @@ impl View {
             }
         } else {
             let data = self.local_data(local.0).unwrap_or_default();
-            counters(p, &cells, data, source);
+            counters(p, &cells, &Row::new(data, source, source.changed));
             if response
                 .on_hover_text("Local readings. Click to compare all four graphs.")
                 .clicked()

@@ -280,8 +280,7 @@ impl Watch {
     }
     pub fn configure(&self, millis: u64, repaint: bool, inspect: bool) -> bool {
         let mut inbox = self.inbox();
-        // This Mac drains buffered readings on its own cadence. Only a
-        // visible Swarm needs a new frame for each remote update.
+        // Hidden dashboards drain their buffered readings on normal wakes.
         inbox.repaint = repaint;
         let previous = inbox.query;
         inbox.query.period = Duration::from_millis(millis.clamp(500, 5000));
@@ -343,9 +342,15 @@ impl Watch {
         {
             inbox.tree = Some(data);
         }
-        let changed = inbox.push(history_time(), status) && inbox.repaint;
+        // Ordinary counters ride the local sample tick. Wake immediately
+        // for state changes, recovery after a stall and open detail views.
+        let routine = inbox.query.detail.is_none()
+            && inbox.query.tree.is_none()
+            && matches!((inbox.latest, status), (Status::Live(prev, _), Status::Live(at, _))
+                if at.duration_since(prev) < aggregate::freshness(inbox.query.period));
+        let repaint = inbox.push(history_time(), status) && inbox.repaint && !routine;
         drop(inbox);
-        if changed {
+        if repaint {
             ctx.request_repaint();
         }
     }
@@ -676,6 +681,9 @@ mod rankings {
         assert_eq!(count.load(Ordering::Relaxed), 0);
         assert_eq!(watch.take().len(), 12);
         watch.configure(500, true, false);
+        watch.publish(Status::Live(Instant::now(), Reading::default()), &ctx);
+        assert_eq!(count.load(Ordering::Relaxed), 0);
+        assert_eq!(watch.take().len(), 1);
         watch.publish(Status::Measuring, &ctx);
         assert!(count.load(Ordering::Relaxed) > 0);
     }
