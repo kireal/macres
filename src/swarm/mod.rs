@@ -214,6 +214,14 @@ pub enum Status {
     Trouble(Failure, Option<Instant>),
 }
 
+impl Status {
+    // Recovery is a state change even if no UI frame saw the timeout.
+    pub(crate) fn continues(&self, previous: &Self, limit: Duration) -> bool {
+        matches!((previous, self), (Self::Live(prev, _), Self::Live(at, _))
+            if at.duration_since(*prev) < limit)
+    }
+}
+
 /// One origin for the Swarm worker and all its UI events. Like the local
 /// history, the timestamp includes sleep even when Instant stops advancing.
 pub(crate) fn history_time() -> Instant {
@@ -346,8 +354,7 @@ impl Watch {
         // for state changes, recovery after a stall and open detail views.
         let routine = inbox.query.detail.is_none()
             && inbox.query.tree.is_none()
-            && matches!((inbox.latest, status), (Status::Live(prev, _), Status::Live(at, _))
-                if at.duration_since(prev) < aggregate::freshness(inbox.query.period));
+            && status.continues(&inbox.latest, aggregate::freshness(inbox.query.period));
         let repaint = inbox.push(history_time(), status) && inbox.repaint && !routine;
         drop(inbox);
         if repaint {

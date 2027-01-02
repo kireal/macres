@@ -144,7 +144,13 @@ impl Peer {
         {
             return;
         }
-        self.row = Some(Row::new(data, source, Some(now)));
+        // Reopening the list must not replay an already visible sample.
+        let start = if self.row.is_some() {
+            Some(now)
+        } else {
+            source.changed
+        };
+        self.row = Some(Row::new(data, source, start));
     }
 
     fn row_data(&self, now: Instant, paused: bool) -> Option<Reading> {
@@ -544,7 +550,8 @@ impl View {
                 let row = if let Some(row) = &peer.row {
                     row
                 } else {
-                    fallback = Row::new(data, peer.source(), None);
+                    let source = peer.source();
+                    fallback = Row::new(data, source, source.changed.filter(|_| !self.paused));
                     &fallback
                 };
                 counters(p, &cells, row);
@@ -748,5 +755,31 @@ impl View {
                 }
             });
         action
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reshowing_a_row_keeps_the_original_glide_start_and_stalls_recover_immediately() {
+        let mut peer = Peer::new(Host::new("test", "").unwrap());
+        let now = Instant::now();
+        let old = now - STALE;
+        let live = |at| Status::Live(at, Reading::default());
+        peer.record(
+            old - Duration::from_secs(5),
+            live(old - Duration::from_secs(5)),
+        );
+        peer.record(old, live(old));
+        // The dashboard was covered until just before the stale limit.
+        peer.refresh_row(now - Duration::from_millis(10), false);
+        let row = peer.row.as_ref().unwrap();
+        assert_eq!(row.motion.unwrap().0, old);
+        // Recovery can beat the periodic repaint that would clear a stale row.
+        peer.record(now, live(now));
+        peer.refresh_row(now, false);
+        assert_eq!(peer.row.as_ref().unwrap().sampled, Some(now));
     }
 }

@@ -176,7 +176,7 @@ impl Peer {
         if incoming == self.status {
             return;
         }
-        if !matches!(incoming, Status::Live(..)) {
+        if !incoming.continues(&self.status, self.stale_after) {
             self.row = None;
         }
         match incoming {
