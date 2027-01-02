@@ -127,14 +127,18 @@ impl Updates {
         if mode == 0 {
             return;
         }
-        if self.state & BUSY == 0 && !ready {
-            for (i, label) in ["Manual", "Notify", "Automatic"].into_iter().enumerate() {
-                let item = rect(r.right() - 447. + i as f32 * 92., y - 15., 90., 30.);
-                let value = i as u8 + 1;
-                if choice(ui, item, "updates", label, mode == value) && mode != value {
-                    self.send(value);
-                }
-            }
+        if self.state & BUSY == 0
+            && !ready
+            && let Some(value) = detail::preference(
+                ui,
+                rect(r.right() - 447., y - 16., 270., 32.),
+                "Software updates",
+                [("Manual", 1), ("Notify", 2), ("Automatic", 3)],
+                mode,
+            )
+            && value != mode
+        {
+            self.send(value);
         }
         if ready || self.state & CAN_CHECK != 0 {
             let (label, command) = if ready {
@@ -234,35 +238,32 @@ mod tests {
     }
 
     #[test]
-    fn smallest_settings_window_scrolls_to_the_update_controls() {
-        let (ctx, mut app) = fixture();
-        let size = vec2(740., 480.);
+    fn smallest_settings_window_shows_all_controls_without_scrolling() {
+        let (ctx, mut app) = advisor_fixture();
+        let window = vec2(740., 480.);
         app.dialog = Some(Dialog::Settings);
         app.updates.enabled = true;
         app.updates.state = AUTOMATIC | CAN_CHECK;
-        render(&ctx, &mut app, size, vec![]);
-        let pointer = Event::PointerMoved(pos2(370., 265.));
-        render(&ctx, &mut app, size, vec![pointer.clone()]);
-        let scroll = Event::MouseWheel {
-            unit: MouseWheelUnit::Point,
-            delta: vec2(0., -50.),
-            phase: TouchPhase::Move,
-            source: MouseWheelSource::Trackpad,
-            modifiers: Modifiers::NONE,
-        };
-        for _ in 0..18 {
-            render(&ctx, &mut app, size, vec![pointer.clone(), scroll.clone()]);
+        for _ in 0..3 {
+            render(&ctx, &mut app, window / ctx.zoom_factor(), vec![]);
         }
+        let size = window / ctx.zoom_factor();
         let out = render(&ctx, &mut app, size, vec![]);
         for title in [
+            "Shortcuts",
+            "Chart motion",
+            "Advisor",
             "Software updates",
             "Manual",
             "Notify",
             "Automatic",
             "Check Now…",
+            "Licenses",
         ] {
             assert!(
-                labels(&out).any(|(s, r)| s == title && r.top() > 80. && r.bottom() < size.y - 30.),
+                labels(&out)
+                    .any(|(s, r)| s == title
+                        && Rect::from_min_size(Pos2::ZERO, size).contains_rect(r)),
                 "{title}"
             );
         }

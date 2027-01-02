@@ -257,10 +257,18 @@ fn settings_repaints_the_open_guide_and_the_agent_board_uses_its_texture() {
         let reactions = format!("{} reactions", skin.guide().name());
         assert!(labels(&frame).any(|(s, _)| s == reactions));
         let shortcut = format!("Show or hide {}", skin.guide().name());
-        assert!(labels(&frame).any(|(s, _)| s == shortcut));
+        click_label(&ctx, &mut app, size, "Shortcuts");
+        assert_eq!(app.dialog, Some(Dialog::Shortcuts));
+        render(&ctx, &mut app, size, vec![]);
+        let shortcuts = render(&ctx, &mut app, size, vec![]);
+        assert!(labels(&shortcuts).any(|(s, _)| s == shortcut));
+        render(&ctx, &mut app, size, vec![key(Key::Escape)]);
+        assert_eq!(app.dialog, Some(Dialog::Settings));
     }
 
+    render(&ctx, &mut app, size, vec![]);
     render(&ctx, &mut app, size, vec![key(Key::Escape)]);
+    assert!(app.dialog.is_none());
     click_label(&ctx, &mut app, size, "Swarm");
     let frame = render(&ctx, &mut app, size, vec![]);
     let pos = labels(&frame)
@@ -495,6 +503,7 @@ fn studio_settings_routes_keep_the_active_guide() {
             },
         ),
         ("Viewer", Dialog::Viewer),
+        ("Shortcuts", Dialog::Shortcuts),
         ("Licenses", Dialog::Licenses),
         ("Swarm", Dialog::Swarm),
     ] {
@@ -604,11 +613,13 @@ fn studio_guide_settings_and_layout_remain_reachable_as_the_sidebar_collapses() 
         assert!(ctx.content_rect().contains_rect(settings.rect));
         click_at(&ctx, &mut app, size, settings.rect.center());
         assert_eq!(app.dialog, Some(Dialog::Settings), "{window:?}");
-        for (action, finish) in [("Edit Layout", "Cancel"), ("Layout", "Done")] {
-            click_label(&ctx, &mut app, size, action);
+        render(&ctx, &mut app, size, vec![key(Key::Escape)]);
+        assert!(app.dialog.is_none());
+        for finish in ["Cancel", "Done"] {
+            click_label(&ctx, &mut app, size, "Layout");
             assert!(
                 app.tile_editor.is_some() && app.dialog.is_none(),
-                "{action} at {window:?}"
+                "Layout at {window:?}"
             );
             click_label(&ctx, &mut app, size, finish);
             assert!(app.tile_editor.is_none(), "{finish} at {window:?}");

@@ -1,11 +1,13 @@
 //! Animation is a display offset. A reading is never buffered for playback.
 use super::Motion;
 use crate::history::History;
-use eframe::egui::{Context, Id, cache::FramePublisher};
+use eframe::egui::{Context, Id, Ui, cache::FramePublisher};
 use std::time::{Duration, Instant};
 
-const FRAME: Duration = Duration::from_millis(29);
-const EASE: Duration = Duration::from_millis(215);
+pub(super) const FRAME: Duration = Duration::from_millis(29);
+const CHART_EASE: Duration = Duration::from_millis(215);
+// Settle before the fastest sample (500 ms). Labels always show measured values.
+const METER_EASE: Duration = Duration::from_millis(450);
 
 impl Motion {
     pub(super) fn set_for_frame(self, ctx: &Context) {
@@ -16,6 +18,18 @@ impl Motion {
         ctx.data(|d| d.get_temp(Id::unique("chart-motion")))
             .unwrap_or(Self::Off)
     }
+}
+
+/// A snapshot holds its own charts still without pausing other panels.
+pub(super) fn with_frozen<T>(ui: &mut Ui, frozen: bool, draw: impl FnOnce(&mut Ui) -> T) -> T {
+    if !frozen {
+        return draw(ui);
+    }
+    let motion = Motion::for_frame(ui.ctx());
+    Motion::Off.set_for_frame(ui.ctx());
+    let result = draw(ui);
+    motion.set_for_frame(ui.ctx());
+    result
 }
 
 pub(super) fn set_interval(ctx: &Context, millis: u64) {
@@ -39,7 +53,7 @@ impl Source<'_> {
         self.scroll(ctx, window, now, width)
     }
 
-    pub fn scroll(self, ctx: &Context, window: u64, now: Instant, width: f32) -> f32 {
+    fn scroll(self, ctx: &Context, window: u64, now: Instant, width: f32) -> f32 {
         let (Some(changed), Some(step)) = (self.changed, self.history.last_interval()) else {
             return 1.;
         };
@@ -47,25 +61,28 @@ impl Source<'_> {
         fraction(ctx, now, changed, step, span as f32 / width.max(1.), None)
     }
 
-    /// Charts may scroll the whole interval. Readouts settle promptly.
+    /// Charts may scroll the whole interval. Bar fills settle promptly.
     pub fn progress(self, ctx: &Context, window: u64, now: Instant, mode: Motion) -> (f32, f32) {
         let Some(changed) = self.changed.filter(|_| mode != Motion::Off) else {
             return (1., 1.);
         };
-        let t = now
-            .saturating_duration_since(changed)
-            .div_duration_f32(EASE)
-            .min(1.);
-        let eased = t * t * (3. - 2. * t);
-        if t < 1. {
-            ctx.request_repaint_after(FRAME);
+        if self.history.last_interval().is_none() {
+            return (1., 1.);
         }
+        let elapsed = now.saturating_duration_since(changed);
+        let ease = |duration| {
+            let t = elapsed.div_duration_f32(duration).min(1.);
+            t * t * (3. - 2. * t)
+        };
         let chart = if mode == Motion::Glide {
             self.scroll(ctx, window, now, ctx.content_rect().width())
         } else {
-            eased
+            if elapsed < CHART_EASE {
+                ctx.request_repaint_after(FRAME);
+            }
+            ease(CHART_EASE)
         };
-        (chart, eased)
+        (chart, ease(METER_EASE))
     }
 }
 
@@ -88,14 +105,13 @@ pub(super) fn fraction(
         let period = m.data.get_temp::<Duration>(Id::unique("glide-interval"));
         let end = period.map_or(start + step, |p| changed + p);
         let positions = m.caches.cache::<Positions>();
+        let (at, distance) = positions.get(&key).copied().unwrap_or((start, 0.));
+        // A dialog can reuse the frame time after a row sampled a later instant.
+        // Never rewind a shared curve or discard its progress after a speed change.
+        let now = now.max(at);
         let progress = if now >= end {
             1.
         } else {
-            let (at, distance) = positions
-                .get(&key)
-                .copied()
-                .filter(|(at, _)| *at <= now)
-                .unwrap_or((start, 0.));
             let from = (distance / step.as_secs_f32()).min(1.);
             let t = now.saturating_duration_since(at).div_duration_f32(end - at);
             from + (1. - from) * t

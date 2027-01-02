@@ -66,7 +66,7 @@ For the portable ZIP, use `shasum -a 256 MacRes-apple-silicon.zip`. Compare the 
 
 ## Arrange tiles on This Mac
 
-Click **Layout** beside uptime, press `⌘L` or choose **View → Edit Layout**. You can also open the editor in Settings or right-click a tile to start with a size change or hide that tile.
+Click **Layout** beside uptime, press `⌘L` or choose **View → Edit Layout**. You can also right-click a tile to resize or hide it.
 
 - **Move** a chart by dragging it. The other charts make room before you drop it. Release outside the tiles or press `Esc` during a drag to abandon that move. Use the arrow buttons to move one place at a time.
 - **Resize** with **S**, **M** or **L**, or drag the handle on the tile’s edge. When a single tile fills the row, drag its bottom handle to change its height.
@@ -95,9 +95,9 @@ When the card is hidden, `T` opens process trees and `G` opens Tasks in a separa
 
 ## Read a chart
 
-Hover over a graph to see the value at the pointer. The readout stays in one place as you move. Click a panel or press a number from `1` to `6`. In the detail view, move or drag across the chart to add a sample column beside the current, minimum, average and peak readings. The time above that column tells you how far back you’re looking. Press `Esc` to return.
+Hover over a graph to see the nearest recorded reading. With Glide, the dot follows the curve up and down under the pointer. The readout stays in one place as you move. Click a panel or press a number from `1` to `6`. In the detail view, move or drag across the chart to add a sample column beside the current, minimum, average and peak readings. The time above that column tells you how far back you’re looking. Press `Esc` to return.
 
-Choose **30s**, **1m**, **5m**, **15m**, **30m** or **1h** below the dashboard, inside a panel or in Settings. Until the range fills up, the footer shows how much history is available. The graph range and Byte’s lookback period are independent.
+Choose **30s**, **1m**, **5m**, **15m**, **30m** or **1h** below the dashboard or inside a panel. Until the range fills up, the footer shows how much history is available. The graph range and Byte’s lookback period are independent.
 
 When sampling pauses, the graph holds its position until a fresh reading arrives. Curves connect the measurements on either side. [Winamp Classic](Themes.md#read-winamp-classic-charts) leaves unmeasured columns dark. Hover over an interval with no data to see **No sample**. Paused time stays out of the averages.
 
@@ -117,7 +117,7 @@ In Winamp Classic, the lit segments in each dashboard column show the time-weigh
 
 *The GPU example shows simulated device use and memory allocation.*
 
-If temperatures or watts are missing, open **Settings** and check **Apple silicon sensors**. Some Mac and macOS combinations expose fewer sensors. A dash means a reading is unavailable, and zero means the counter reported no activity at the displayed precision. The [measurement notes](Measurements.md) explain how MacRes chooses a meter and what it can still display with sensors disabled.
+MacRes reads available Apple silicon sensors automatically. Some Mac and macOS combinations expose fewer sensors. A dash means a reading is unavailable, and zero means the counter reported no activity at the displayed precision. The [measurement notes](Measurements.md) explain how MacRes chooses a meter and what it can display when sensors are unavailable.
 
 Click a chart and choose **Top processes** to close it and rank this Mac’s processes by that resource. Disk uses reads or writes, whichever is higher at that moment.
 
@@ -392,7 +392,9 @@ Byte checks about every ten seconds. Some findings can appear after 15–30 seco
 
 In **MacRes 0.6.2** or later, press `⌘,` or `F1` and choose a portrait under **Theme** to change the dashboard and its companion. macOS is the default. You can [compare all five designs](Themes.md), [create your own pack](Themes.md#extend-the-collection) or [use the local theme skill](Themes.md#install-the-local-theme-skill). When local packs are available, choose **Local** above the portraits. Select a theme again to reload edits. Switching themes preserves your tile layout, graph range, filter, pause state and conversation.
 
-Choose a sample interval of 0.5, 1, 2 or 5 seconds for all hosts. In **Settings → Smooth updates**, **Glide** scrolls charts between readings and is the default for new profiles. **On** uses a short slide and less CPU. **System** uses the short slide when macOS allows motion. Both **Glide** and **System** respect Reduce Motion. **Off** shows each new reading immediately.
+Use the interval menu in the toolbar to sample all hosts every 0.5, 1, 2 or 5 seconds. Use the pin button or press `P` to keep MacRes on top. For the keyboard reference, open **Settings → Shortcuts**.
+
+Under **Settings → Chart motion**, choose **Off** for regular updates at the selected interval, **Smooth** for a brief slide with each reading or **Glide** for continuous scrolling. With Glide, the dashboard keeps scrolling behind open panels, even when a report is frozen. Smooth and Glide animate the bars while numbers show the latest reading immediately. Both respect Reduce Motion in macOS. Glide is the default. Earlier **On** and **System** choices carry over as **Smooth**.
 
 When **Advisor** is on, the **reactions** setting takes the guide’s name. It controls the portrait independently of the charts and follows Reduce Motion when set to **System**.
 

@@ -43,7 +43,11 @@ fn input(ui: &mut Ui, area: Rect, id: Id, value: &mut String, hint: &str, focus:
         TextEdit::singleline(value)
             .id(id)
             .hint_text(RichText::new(hint).color(pal.dim))
-            .font(sans(14.))
+            .font(if id == address_id() {
+                mono(13.)
+            } else {
+                sans(14.)
+            })
             .text_color(pal.bright)
             .desired_width(content.width())
             .frame(Frame::NONE)

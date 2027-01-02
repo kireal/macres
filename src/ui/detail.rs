@@ -51,6 +51,11 @@ fn licenses(ui: &mut Ui, r: Rect) {
 }
 
 impl App {
+    fn settings_height(&self) -> f32 {
+        let reactions = if self.monitor.advising() { 44. } else { 0. };
+        appearance::PICKER_HEIGHT + 2. * 64. + reactions + self.updates.height() + 48.
+    }
+
     pub(super) fn open_history(&mut self) {
         self.confirm_clear = false;
         self.recorder.dismiss_clear_status();
@@ -61,7 +66,7 @@ impl App {
         });
     }
 
-    pub(super) fn dialogs(&mut self, ctx: &egui::Context) {
+    pub(super) fn dialogs(&mut self, ctx: &egui::Context, now: Instant) {
         let pal = palette(ctx);
         let Some(dialog) = self.dialog.clone() else {
             return;
@@ -90,11 +95,7 @@ impl App {
                 (vec2(876.0, 646.0).min(dims), name, g, c)
             }
             Dialog::Settings => (
-                vec2(
-                    742.0,
-                    629. + appearance::PICKER_HEIGHT + self.updates.height(),
-                )
-                .min(dims),
+                vec2(742., self.settings_height() + 83.).min(dims),
                 if pal.id.light() {
                     "Settings"
                 } else {
@@ -165,6 +166,12 @@ impl App {
                 Glyph::Network,
                 pal.network,
             ),
+            Dialog::Shortcuts => (
+                vec2(648., 333.).min(dims),
+                "Keyboard shortcuts",
+                Glyph::List,
+                pal.accent,
+            ),
             Dialog::Licenses => (
                 vec2(830., 620.).min(dims),
                 "LICENSES",
@@ -219,6 +226,7 @@ impl App {
                 hline(&p, inner.left(), r.top() + 56.0, inner.width(), pal.edge);
                 match &dialog {
                     Dialog::Guide => unreachable!(),
+                    Dialog::Shortcuts => self.shortcuts(ui, content),
                     Dialog::Licenses => {
                         if action(
                             ui,
@@ -312,40 +320,23 @@ impl App {
                     Dialog::Recording { .. } => self.recording(ui, content),
                     Dialog::Viewer => self.viewer.settings(ui, content),
                     Dialog::Settings => {
+                        left(
+                            &p,
+                            title.right() + 12.,
+                            y + 1.,
+                            concat!("v", env!("CARGO_PKG_VERSION")),
+                            mono(12.5),
+                            pal.muted,
+                        );
                         if action(
                             ui,
-                            rect(title.right() + 18., y - 14., 104., 29.),
-                            "Swarm",
-                            Glyph::Swarm,
-                        ) {
-                            self.swarm.edit(None);
-                            self.dialog = Some(Dialog::Swarm);
-                        }
-                        if action(
-                            ui,
-                            rect(title.right() + 130., y - 14., 106., 29.),
-                            "History",
-                            Glyph::Time,
-                        ) {
-                            self.open_history();
-                        }
-                        if action(
-                            ui,
-                            rect(title.right() + 244., y - 14., 105., 29.),
-                            "Viewer",
-                            Glyph::Network,
-                        ) {
-                            self.dialog = Some(Dialog::Viewer);
-                        }
-                        if action(
-                            ui,
-                            rect(title.right() + 357., y - 14., 112., 29.),
-                            "Licenses",
+                            rect(inner.right() - 172., y - 14., 128., 29.),
+                            "Shortcuts",
                             Glyph::List,
                         ) {
-                            self.dialog = Some(Dialog::Licenses);
+                            self.dialog = Some(Dialog::Shortcuts);
                         }
-                        let height = 543. + appearance::PICKER_HEIGHT + self.updates.height();
+                        let height = self.settings_height();
                         if content.height() < height {
                             scroll(ui, content, height, |ui, r| self.settings(ui, r));
                         } else {
@@ -432,7 +423,7 @@ impl App {
                         (dashboard.glide, dashboard.tween) = self.local_source().progress(
                             ctx,
                             self.window,
-                            Instant::now(),
+                            now,
                             Motion::for_frame(ctx),
                         );
                         dashboard.detail(ui, content, kind);
@@ -442,7 +433,8 @@ impl App {
         if modal.should_close() {
             self.dialog = matches!(
                 dialog,
-                Dialog::Licenses
+                Dialog::Shortcuts
+                    | Dialog::Licenses
                     | Dialog::Recording {
                         from_settings: true
                     }
@@ -668,212 +660,127 @@ impl App {
                 })
                 .err();
         }
-        let r = r.with_min_y(top);
         let pal = palette(ui.ctx());
+        let p = ui.painter();
         let x = r.left();
-        let painter = ui.painter().clone();
-        let p = &painter;
-        let y = r.top() + 70.0;
-        let row = |name: &str, line: f32| {
-            left(p, x, line, name, sans(15.0), pal.text);
+        let motion = self.motion_override;
+        let hint = match motion {
+            Motion::Off => "Update once per sample without animation.",
+            _ if !self.motion => "Reduce Motion is on in macOS.",
+            Motion::Smooth => "Move charts and bars briefly with each sample.",
+            Motion::Glide => "Scroll charts continuously and smooth bar changes.",
         };
-        row(
-            if self.swarm_dashboard() {
-                "Swarm dashboard"
-            } else {
-                "This Mac dashboard"
-            },
-            y - 42.,
-        );
-        right(p, r.right() - 156., y - 42., "Cmd L", mono(12.5), pal.muted);
-        if action(
+        left(p, x, top + 24., "Chart motion", sans(15.), pal.text);
+        left(p, x, top + 44., hint, sans(12.7), pal.muted);
+        let selector = |y| rect(r.right() - 255., y - 17., 255., 34.);
+        if let Some(value) = preference(
             ui,
-            rect(r.right() - 143., y - 57., 143., 30.),
-            "Edit Layout",
-            Glyph::Edit,
+            selector(top + 32.),
+            "Chart motion",
+            Motion::ALL.map(|m| (m.label(), m)),
+            motion,
         ) {
-            self.edit_layout();
-            self.dialog = None;
+            self.motion_override = value;
+            self.motion = value.enabled();
         }
-        row("Refresh all hosts", y);
-        row("History window", y + 45.0);
-        for (i, ms) in CADENCES.into_iter().enumerate() {
-            let item = rect(r.right() - 288.0 + i as f32 * 73.0, y - 15.0, 68.0, 30.0);
-            if choice(
-                ui,
-                item,
-                "interval",
-                &fmt::refresh(ms),
-                self.schedule.millis == ms,
-            ) {
-                self.set_interval(ui.ctx(), ms);
-            }
-        }
-        self.history_picker(ui, rect(r.right() - 288., y + 30., 291., 30.), "view-span");
-        hline(p, x, y + 71.0, r.width(), pal.line);
-        let split = r.center().x;
-        vline(p, split, y + 80., 39., pal.line);
-        if toggle(
-            ui,
-            r.with_max_x(split - 17.),
-            y + 99.0,
-            "Always on top",
-            "Keep the monitor above other windows.",
-            self.topmost,
-        ) {
-            self.pin(ui.ctx());
-        }
-        let guide = pal.guide.name();
+        hline(p, x, top + 64., r.width(), pal.line);
+
         let advising = self.monitor.advising();
         if toggle(
             ui,
-            r.with_min_x(split + 17.),
-            y + 99.,
+            r,
+            top + 96.,
             "Advisor",
             if advising {
-                "Off clears advice and app patterns."
+                "Turning this off clears advice and app patterns."
             } else {
-                "Local advice and app patterns."
+                "Get local tips about app activity and resource use."
             },
             advising,
         ) {
             self.set_advisor(ui.ctx(), !advising);
             self.save_display();
         }
-        if toggle(
-            ui,
-            r,
-            y + 158.0,
-            "Apple silicon sensors",
-            "Use macmon for CPU and GPU clocks, power, temperatures and fan speeds.",
-            self.schedule.gpu_sensors,
-        ) {
-            self.schedule.gpu_sensors = !self.schedule.gpu_sensors;
-            self.monitor.change(self.schedule);
-        }
-        let line = y + 207.;
-        row("Smooth updates", line);
-        for (i, value) in Motion::ALL.into_iter().enumerate() {
-            let item = rect(r.right() - 288. + i as f32 * 73., line - 15., 68., 30.);
-            if choice(
+        let mut bottom = top + 128.;
+        if advising {
+            let title = format!("{} reactions", pal.guide.name());
+            let y = bottom + 15.;
+            left(p, x, y, &title, sans(15.), pal.text);
+            if let Some(value) = preference(
                 ui,
-                item,
-                "Smooth updates",
-                value.label(),
-                self.motion_override == value,
+                selector(y),
+                &title,
+                [("System", None), ("On", Some(true)), ("Off", Some(false))],
+                self.reactions_override,
             ) {
-                self.motion_override = value;
-                self.motion = value.enabled();
+                self.reactions_override = value;
+                self.byte_reactions = value.unwrap_or_else(preferences::system_motion);
             }
+            bottom += 44.;
         }
-        if self.monitor.advising() {
-            let reactions = format!("{guide} reactions");
-            let line = y + 247.;
-            row(&reactions, line);
-            for (i, (label, value)) in [("System", None), ("On", Some(true)), ("Off", Some(false))]
-                .into_iter()
-                .enumerate()
-            {
-                let item = rect(r.right() - 215. + i as f32 * 73., line - 15., 68., 30.);
-                if choice(
-                    ui,
-                    item,
-                    &reactions,
-                    label,
-                    self.reactions_override == value,
-                ) {
-                    self.reactions_override = value;
-                    self.byte_reactions = value.unwrap_or_else(super::preferences::system_motion);
-                }
-            }
-        } else {
-            row("Advisor reactions", y + 247.);
-            right(
-                p,
-                r.right(),
-                y + 247.,
-                "Enable Advisor to use reactions",
-                sans(13.),
-                pal.muted,
-            );
-        }
-        left(
-            p,
-            x,
-            y + 275.,
-            "Glide scrolls between readings. Glide and System respect Reduce Motion in macOS.",
-            sans(12.7),
-            pal.muted,
-        );
-        hline(p, x, y + 292., r.width(), pal.line);
-        let y = y + 94.;
-        let connected = self.sample.power.sensors;
-        let status = if connected {
-            "macmon  •  Metal"
-        } else if self.schedule.gpu_sensors {
-            "System counters  •  Metal"
-        } else {
-            "Counters only  •  Metal"
+        hline(p, x, bottom, r.width(), pal.line);
+        self.updates.settings(ui, r.with_min_y(bottom));
+        let y = bottom + self.updates.height() + 16.;
+        let pitch = (r.width() + 10.) / 4.;
+        let link = |i: usize, name, icon| {
+            let item = rect(x + i as f32 * pitch, y, pitch - 10., 32.);
+            let clicked = action(ui, item, name, icon);
+            Glyph::ArrowRight.paint(p, pos2(item.right() - 17., item.center().y), 12., pal.muted);
+            clicked
         };
-        left(p, x, y + 218.0, "Monitoring", sans(15.0), pal.bright);
-        right(
-            p,
-            r.right(),
-            y + 218.0,
-            status,
-            mono(13.0),
-            if connected { pal.accent } else { pal.muted },
-        );
-        hline(p, x, y + 240., r.width(), pal.line);
-        self.updates.settings(ui, r.with_min_y(y + 240.));
-        let y = y + self.updates.height();
-        left(
-            p,
-            x,
-            y + 262.,
-            if pal.id.light() {
-                "Shortcuts"
-            } else {
-                "SHORTCUTS"
-            },
-            pal.display(21.),
-            pal.bright,
-        );
-        right(
-            p,
-            r.right(),
-            y + 262.,
-            format!("MacRes   v{}", env!("CARGO_PKG_VERSION")),
-            mono(12.5),
-            pal.muted,
-        );
-        let shortcut = format!("Show or hide {guide}");
-        for (i, (key, action)) in [
+        if link(0, "Swarm", Glyph::Swarm) {
+            self.swarm.edit(None);
+            self.dialog = Some(Dialog::Swarm);
+        }
+        if link(1, "History", Glyph::Time) {
+            self.open_history();
+        }
+        if link(2, "Viewer", Glyph::Network) {
+            self.dialog = Some(Dialog::Viewer);
+        }
+        if link(3, "Licenses", Glyph::List) {
+            self.dialog = Some(Dialog::Licenses);
+        }
+    }
+
+    fn shortcuts(&self, ui: &Ui, r: Rect) {
+        let pal = palette(ui.ctx());
+        let p = ui.painter();
+        let guide = format!("Show or hide {}", pal.guide.name());
+        for (i, (key, label)) in [
             ("Space", "Pause or resume"),
-            ("1–6", "Open a panel"),
-            if self.monitor.advising() {
-                ("B", shortcut.as_str())
-            } else {
-                ("Cmd L", "Edit layout")
-            },
             ("Cmd F", "Filter list"),
+            ("1–6", "Open a panel"),
+            ("Enter", "Show details"),
+            ("Cmd L", "Edit layout"),
             ("G", "Group by app"),
-            ("F", "Full list"),
-            ("S / R", "Sort / reverse"),
-            ("C / M", "Containers / Swarm"),
-            ("Enter", "Details"),
             ("P", "Always on top"),
-            ("Ctrl Cmd F", "Full screen"),
+            ("S / R", "Sort or reverse"),
+            ("F", "Full list"),
             ("W", "Power column"),
+            ("Ctrl Cmd F", "Full screen"),
+            ("T", "Process tree"),
+            ("C / M", "Containers / Swarm"),
+            if self.monitor.advising() {
+                ("B", guide.as_str())
+            } else {
+                ("F1", "Settings")
+            },
         ]
         .into_iter()
         .enumerate()
         {
-            let x = x + (i % 3) as f32 * (r.width() / 3.0);
-            let y = y + 287.0 + (i / 3) as f32 * 26.0;
-            left(p, x, y, key, mono(12.0), pal.accent);
-            let indent = if key.len() > 8 { 82.0 } else { 57.0 };
-            left(p, x + indent, y, action, sans(12.8), pal.text);
+            let x = r.left() + (i % 2) as f32 * (r.width() * 0.5 + 8.);
+            let y = r.top() + 21. + (i / 2) as f32 * 35.;
+            left(p, x, y, key, mono(12.5), pal.accent);
+            fit(
+                p,
+                rect(x + 92., y - 10., r.width() * 0.5 - 100., 20.),
+                label,
+                sans(14.),
+                pal.text,
+                false,
+            );
         }
     }
 
@@ -1143,6 +1050,47 @@ pub(super) fn action(ui: &Ui, r: Rect, name: &str, glyph: Glyph) -> bool {
     response.clicked()
 }
 
+pub(super) fn preference<T: Copy + Eq>(
+    ui: &Ui,
+    r: Rect,
+    name: &str,
+    options: [(&str, T); 3],
+    current: T,
+) -> Option<T> {
+    let pal = palette(ui.ctx());
+    let p = ui.painter();
+    field(p, r, pal.edge, pal.inset);
+    let pitch = (r.width() - 6.) / 3.;
+    let mut picked = None;
+    for (i, (label, value)) in options.into_iter().enumerate() {
+        let cell = rect(
+            r.left() + 3. + i as f32 * pitch,
+            r.top() + 3.,
+            pitch,
+            r.height() - 6.,
+        );
+        let response = click(ui, cell, (name, label));
+        let selected = value == current;
+        response.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, selected, label));
+        let hot = response.hovered() || response.has_focus();
+        if selected || hot {
+            field(p, cell, if hot { pal.accent } else { pal.edge }, pal.panel);
+        }
+        center(
+            p,
+            cell.center().x,
+            cell.center().y,
+            label,
+            sans(13.5),
+            if selected { pal.accent } else { pal.text },
+        );
+        if response.clicked() {
+            picked = Some(value);
+        }
+    }
+    picked
+}
+
 fn toggle(ui: &Ui, r: Rect, y: f32, name: &str, hint: &str, on: bool) -> bool {
     let pal = palette(ui.ctx());
     let response = click(ui, rect(r.left(), y - 23.0, r.width(), 51.0), name);
@@ -1384,7 +1332,8 @@ impl Dashboard<'_> {
                 .min(count as f32 * 45.0);
             let mut hovered = None;
             scroll(ui, core_r, height, |ui, inner| {
-                hovered = core_grid(ui, inner, h, &columns, self.previous_cores, self.tween);
+                let tween = self.core_tween(ui.ctx());
+                hovered = core_grid(ui, inner, h, &columns, self.previous_cores, tween);
             });
             if let Some(i) = hovered {
                 let slot = rect(r.center().x - 110., y - 12., 220., 24.);
@@ -1399,7 +1348,7 @@ impl Dashboard<'_> {
                     slot.left() + 9.,
                     y,
                     h.core_label(i),
-                    sans(13.),
+                    mono(12.),
                     pal.bright,
                 );
                 right(p, slot.left() + 140., y, clock, mono(12.), pal.text);
@@ -1462,9 +1411,10 @@ impl Dashboard<'_> {
                 "System power includes the components above. CPU and GPU are shown separately."
             }
             Rail::Components => "CPU + GPU excludes memory, the display and other components.",
-            _ => {
-                "Available readings depend on the chip and macOS version. Check Apple silicon sensors in Settings."
+            Rail::Unavailable if !power.sensors => {
+                "Using system counters. Apple silicon sensor readings are unavailable."
             }
+            _ => "Available readings depend on the chip and macOS version.",
         };
         fit(
             ui.painter(),
@@ -1618,7 +1568,7 @@ impl Dashboard<'_> {
                         p,
                         rect(x, y + 7.0, device_width, 22.0),
                         &n.name,
-                        sans(14.0),
+                        mono(13.),
                         pal.bright,
                         false,
                     );

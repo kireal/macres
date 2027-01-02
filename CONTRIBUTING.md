@@ -4,7 +4,7 @@ Bug reports, Mac compatibility notes and pull requests are welcome.
 
 ## Report a problem
 
-Open an [issue](https://github.com/kireal/macres/issues) with your chip, macOS and MacRes versions, what you did, what you expected and what you saw. For a missing reading, include the panel, sample interval, meter label and whether Apple silicon sensors were enabled. For a layout problem, include the window size and display scaling.
+Open an [issue](https://github.com/kireal/macres/issues) with your chip, macOS and MacRes versions, what you did, what you expected and what you saw. For a missing reading, include the panel, sample interval, meter label and whether you used `--counters-only`. For a layout problem, include the window size and display scaling.
 
 Review screenshots before posting. The [private snapshot option](docs/Guide.md#launch-options) replaces process names, PIDs and selected device labels. Hardware details, capacities, uptime and activity may remain visible.
 

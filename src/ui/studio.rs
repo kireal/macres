@@ -105,7 +105,7 @@ impl Sidebar<'_> {
             if let Some(key) = number
                 && r.width() >= 136.
             {
-                right(p, r.right() - 11., mid.y, key, sans(12.), self.pal.dim);
+                right(p, r.right() - 11., mid.y, key, mono(12.), self.pal.dim);
             }
         }
         resp.on_hover_text(hint).clicked()

@@ -273,14 +273,17 @@ impl View {
             self.show_all |= self.reveal && footer.is_some() && i >= TOP;
             let (job, cost) = scope.job(i);
             let key = host.map_or(job.id, |i| job.id.with(&data.hosts[i].id));
-            list = data.history.show(
-                ui,
-                list,
-                key,
-                &format!("{}  ·  {}", job.agent, job.name),
-                cost,
-                data.partial_for(job, host),
-            );
+            // On Resume this frame still draws the snapshot we just released.
+            list = crate::ui::glide::with_frozen(ui, frozen || self.frozen.is_some(), |ui| {
+                data.history.show(
+                    ui,
+                    list,
+                    key,
+                    &format!("{}  ·  {}", job.agent, job.name),
+                    cost,
+                    data.partial_for(job, host),
+                )
+            });
         } else {
             self.open = None;
         }
@@ -613,9 +616,9 @@ impl View {
                             format!("{commands} commands  ·  {location}")
                         };
                     }
-                    for (cell, title, subtitle, tint) in [
-                        (name, &job.name, &location, pal.bright),
-                        (cells[1], &job.agent, &job.session, pal.secondary),
+                    for (cell, title, subtitle, tint, font) in [
+                        (name, &job.name, &location, pal.bright, sans(11.5)),
+                        (cells[1], &job.agent, &job.session, pal.secondary, mono(11.)),
                     ] {
                         let dy = if subtitle.is_empty() { 0. } else { -8. };
                         fit(
@@ -630,7 +633,7 @@ impl View {
                             p,
                             cell.translate(vec2(0., 10.)),
                             subtitle,
-                            sans(11.5),
+                            font,
                             pal.muted,
                             false,
                         );
@@ -711,6 +714,47 @@ mod tests {
         assert!(!remote.text().contains("This Mac") && !remote.text().contains("overhead"));
         let absent = Scope::new(&data, Some(2), true);
         assert!(absent.text().contains("No reading") && !absent.text().contains("0.00 cores"));
+    }
+
+    #[test]
+    fn a_frozen_task_curve_stays_still_in_a_gliding_frame() {
+        use crate::ui::{Motion, tests::fixture_with_still};
+        let (ctx, mut app) = fixture_with_still(false);
+        app.set_interval(&ctx, 5000);
+        let mut data = brief::fixture();
+        let key = data.jobs[0].id;
+        let now = std::time::Instant::now();
+        for (age, job) in [(10, 0), (5, 1), (0, 0)] {
+            data.history.record_at(now - Duration::from_secs(age), |f| {
+                f.add(key, data.jobs[job].total, false);
+            });
+        }
+        let data = Arc::new(data);
+        let endpoints = |motion: Motion, frozen: bool| {
+            let mut view = View {
+                open: Some(key),
+                frozen: frozen.then(|| data.clone()),
+                ..Default::default()
+            };
+            motion.set_for_frame(&ctx);
+            let mut output = ctx.run_ui(RawInput::default(), |ui| {
+                view.show(ui, rect(20., 70., 1100., 640.), 40., None, data.clone());
+            });
+            output.textures_delta.clear();
+            assert_eq!(Motion::for_frame(&ctx), motion);
+            output
+                .shapes
+                .into_iter()
+                .filter_map(|s| match s.shape {
+                    Shape::Circle(dot) if dot.radius == 2.6 => Some(dot.center),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let still = endpoints(Motion::Off, false);
+        assert_eq!(still.len(), 2);
+        assert_eq!(endpoints(Motion::Glide, true), still);
+        assert_ne!(endpoints(Motion::Glide, false), still);
     }
 
     #[test]

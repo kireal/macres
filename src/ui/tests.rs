@@ -520,7 +520,7 @@ fn container_shortcuts_are_scoped_and_leave_process_state_intact() {
 }
 
 #[test]
-fn all_instrument_headers_settings_and_footer_accept_half_hour_and_hour_clicks() {
+fn instrument_headers_and_footer_accept_half_hour_and_hour_clicks() {
     let (ctx, mut app) = fixture();
     app.byte.panel_open = false;
     let size = vec2(1180., 766.);
@@ -530,7 +530,7 @@ fn all_instrument_headers_settings_and_footer_accept_half_hour_and_hour_clicks()
     for dialog in Instrument::ALL
         .into_iter()
         .map(|k| Some(Dialog::Instrument(k)))
-        .chain([Some(Dialog::Settings), None])
+        .chain([None])
     {
         app.dialog = dialog.clone();
         let _ = render(&ctx, &mut app, size, vec![]);
@@ -764,6 +764,7 @@ fn check_geometry(theme: Skin) {
             None,
             Some(Dialog::Settings),
             Some(Dialog::Guide),
+            Some(Dialog::Shortcuts),
             Some(Dialog::Licenses),
             Some(Dialog::Recording {
                 from_settings: false,
@@ -849,7 +850,7 @@ fn measure_dashboard_frames() {
             (3600, true),
         ] {
             app.window = seconds;
-            app.motion_override = if animate { Motion::On } else { Motion::Off };
+            app.motion_override = if animate { Motion::Smooth } else { Motion::Off };
             app.motion = animate;
             let mut time = vec![];
             let mut shape_count = 0;
@@ -976,8 +977,8 @@ fn measure_live_monitor() {
     // Run the same sensors and 29 ms paint schedule without a native
     // window, Metal context, vsync or presentation.
     for (motion, duration, warm_up) in [
-        (Motion::On, 4, true),
-        (Motion::On, 20, false),
+        (Motion::Smooth, 4, true),
+        (Motion::Smooth, 20, false),
         (Motion::Glide, 20, false),
         (Motion::Off, 20, false),
     ] {
@@ -2058,7 +2059,7 @@ fn glide_moves_charts_for_the_whole_interval_but_settles_readouts() {
         )
     };
     app.motion = true;
-    app.motion_override = Motion::On;
+    app.motion_override = Motion::Smooth;
     assert_eq!(progress(&mut app, 500), (1., 1.));
 
     app.motion_override = Motion::Glide;
@@ -2068,22 +2069,160 @@ fn glide_moves_charts_for_the_whole_interval_but_settles_readouts() {
     let (middle, readout) = progress(&mut app, 500);
     assert_eq!(middle, 0.5);
     assert_eq!(readout, 1.);
-    // A late reading must not push the curve beyond its resting place.
-    assert_eq!(progress(&mut app, 1500), (1., 1.));
     app.schedule.paused = true;
     assert_eq!(progress(&mut app, 500), (1., 1.));
     app.schedule.paused = false;
 
     app.dialog = Some(Dialog::Settings);
-    assert_eq!(progress(&mut app, 500), (1., 1.));
+    assert_eq!(progress(&mut app, 500), (0.5, 1.));
     app.dialog = None;
     app.table.expanded = true;
     assert_eq!(progress(&mut app, 500), (1., 1.));
     app.table.expanded = false;
 
+    // A late reading must not push the curve beyond its resting place.
+    assert_eq!(progress(&mut app, 1500), (1., 1.));
     // There is no interval to scroll across after a gap in sampling.
     app.history.push(now + Duration::from_secs(60), &app.sample);
     assert_eq!(progress(&mut app, 500), (1., 1.));
+}
+
+#[test]
+fn opening_a_panel_keeps_the_visible_dashboard_moving() {
+    let (ctx, mut app) = fixture_with_still(false);
+    let now = Instant::now();
+    app.motion = true;
+    app.motion_override = Motion::Glide;
+    app.set_interval(&ctx, 5000);
+    app.last_read = Some(now);
+    for age in [10, 5, 0] {
+        app.history
+            .push(now - Duration::from_secs(age), &app.sample);
+    }
+    let check_glide = |app: &App, ms| {
+        let at = app.last_read.unwrap() + Duration::from_millis(ms);
+        let (position, _) = app.transition(&ctx, at, app.chart_motion(&ctx));
+        let expected = ms as f32 / 5000.;
+        assert!(
+            (position - expected).abs() < 1e-5,
+            "{:?}: {position} at {ms} ms",
+            app.dialog
+        );
+    };
+    let size = vec2(1370., 840.);
+    render(&ctx, &mut app, size, vec![]);
+    let frame = render(&ctx, &mut app, size, vec![]);
+    let (_, cpu) = labels(&frame)
+        .find(|(name, r)| *name == "CPU" && r.center().y > 80.)
+        .unwrap();
+    check_glide(&app, 1250);
+    click_at(&ctx, &mut app, size, cpu.center());
+    assert_eq!(app.dialog, Some(Dialog::Instrument(Instrument::Cpu)));
+    check_glide(&app, 1250);
+    check_glide(&app, 2500);
+    render(&ctx, &mut app, size, vec![key(Key::Escape)]);
+    assert_eq!(app.dialog, None);
+    check_glide(&app, 2500);
+
+    let check_frame = |app: &mut App| {
+        app.last_read = Some(Instant::now());
+        render(&ctx, app, size, vec![]);
+        assert!(app.glide < 1.);
+        check_glide(app, 2500);
+    };
+    click_label(&ctx, &mut app, size, "Worker-0.exe");
+    assert_eq!(app.dialog, Some(Dialog::Process(Identity::Process(100, 0))));
+    check_frame(&mut app);
+    for dialog in [Dialog::Mac(0), Dialog::Settings, Dialog::Tree] {
+        app.dialog = Some(dialog);
+        check_glide(&app, 2500);
+    }
+
+    app.dialog = Some(Dialog::Report);
+    check_glide(&app, 2500);
+    // Freezing a task snapshot stops only the foreground charts.
+    app.private = true;
+    app.report.open_tasks();
+    click_label(&ctx, &mut app, size, "Freeze");
+    check_frame(&mut app);
+    assert!(!app.report.tasks_live());
+    assert_eq!(Motion::for_frame(&ctx), Motion::Glide);
+    click_label(&ctx, &mut app, size, "Resume");
+    check_frame(&mut app);
+    assert!(app.report.tasks_live());
+    assert_eq!(Motion::for_frame(&ctx), Motion::Glide);
+    app.motion = false;
+    assert_eq!(app.chart_motion(&ctx), Motion::Off);
+    app.motion = true;
+    app.schedule.paused = true;
+    assert_eq!(app.chart_motion(&ctx), Motion::Off);
+}
+
+#[test]
+fn meter_fills_ease_separately_from_the_plot_and_finish_before_the_next_sample() {
+    for cadence in CADENCES {
+        let (ctx, mut app) = fixture_with_still(false);
+        let now = Instant::now();
+        app.set_interval(&ctx, cadence);
+        app.last_read = Some(now);
+        app.history
+            .push(now - Duration::from_millis(cadence), &app.sample);
+        app.history.push(now, &app.sample);
+        let progress =
+            |app: &App, ms, mode| app.transition(&ctx, now + Duration::from_millis(ms), mode);
+        assert_eq!(progress(&app, 100, Motion::Off), (1., 1.));
+        assert_eq!(progress(&app, 225, Motion::Smooth), (1., 0.5));
+        let (chart, meter) = progress(&app, 225, Motion::Glide);
+        assert!(chart > 0. && chart < 1.);
+        assert_eq!(meter, 0.5);
+        for mode in [Motion::Smooth, Motion::Glide] {
+            assert_eq!(progress(&app, 450, mode).1, 1.);
+        }
+        app.history.push(now + Duration::from_secs(60), &app.sample);
+        for mode in [Motion::Smooth, Motion::Glide] {
+            assert_eq!(progress(&app, 100, mode), (1., 1.));
+        }
+    }
+}
+
+#[test]
+fn core_bars_only_connect_consecutive_readings_of_the_same_cores() {
+    let (ctx, mut app) = fixture_with_still(false);
+    let start = Instant::now();
+    let send = |app: &App, tick, ready, cores: &[f32]| {
+        let at = start + Duration::from_millis(tick * 500u64);
+        let mut data = Sample::default();
+        data.host.cpu_valid = ready;
+        data.host.cores = cores.to_vec();
+        app.monitor.send_test_sample(
+            at,
+            crate::telemetry::Update {
+                data,
+                at,
+                time: SystemTime::now(),
+                ready,
+            },
+        );
+    };
+    let drain = |app: &mut App| app.logic(&ctx, &mut eframe::Frame::_new_kittest());
+    send(&app, 0, true, &[20., 50.]);
+    drain(&mut app);
+    // A quick pause/resume adds an unmeasured baseline inside the normal gap limit.
+    send(&app, 1, false, &[]);
+    drain(&mut app);
+    send(&app, 2, true, &[25., 55.]);
+    drain(&mut app);
+    assert!(app.prior_cores.is_empty());
+    send(&app, 3, true, &[30., 60.]);
+    drain(&mut app);
+    assert_eq!(app.prior_cores, [25., 55.]);
+    send(&app, 4, true, &[35., 65.]);
+    send(&app, 5, true, &[40., 70.]);
+    drain(&mut app);
+    assert!(app.prior_cores.is_empty());
+    send(&app, 6, true, &[45.]);
+    drain(&mut app);
+    assert!(app.prior_cores.is_empty());
 }
 
 #[test]
@@ -2099,11 +2238,15 @@ fn glide_keeps_moving_when_the_refresh_interval_changes() {
             .0
     };
     assert_eq!(progress(&app, 250), 0.25);
+    app.dialog = Some(Dialog::Instrument(Instrument::Cpu));
     app.set_interval(&ctx, 5000);
     assert_eq!(progress(&app, 250), 0.25);
     // Halfway from the switch to the new deadline, half the remaining
     // distance has scrolled. The old one-second deadline must not stop it.
     assert_eq!(progress(&app, 2625), 0.625);
+    // A row may have drawn after the dialog captured its frame time.
+    // Reading that earlier time must not undo the interval change.
+    assert_eq!(progress(&app, 2624), 0.625);
     assert_eq!(progress(&app, 5000), 1.);
 
     let next = read + Duration::from_secs(5);
@@ -2122,8 +2265,24 @@ fn settings_offer_glide_without_changing_guide_reactions() {
     let reactions = app.reactions_override;
     assert_eq!(app.motion_override, Motion::Glide);
     app.dialog = Some(Dialog::Settings);
+    render(&ctx, &mut app, size, vec![]);
+    let out = render(&ctx, &mut app, size, vec![]);
+    assert!(!labels(&out).any(|(s, _)| matches!(
+        s,
+        "Refresh all hosts"
+            | "History window"
+            | "Edit Layout"
+            | "Always on top"
+            | "Apple silicon sensors"
+            | "System"
+            | "On"
+    ) || s.ends_with(" reactions")));
     click_label(&ctx, &mut app, size, "Off");
     assert_eq!(app.motion_override, Motion::Off);
+    assert!(!app.motion);
+    click_label(&ctx, &mut app, size, "Smooth");
+    assert_eq!(app.motion_override, Motion::Smooth);
+    assert_eq!(app.motion, preferences::system_motion());
     click_label(&ctx, &mut app, size, "Glide");
     assert_eq!(app.motion_override, Motion::Glide);
     assert_eq!(app.motion, preferences::system_motion());
