@@ -2087,6 +2087,35 @@ fn glide_moves_charts_for_the_whole_interval_but_settles_readouts() {
 }
 
 #[test]
+fn glide_keeps_moving_when_the_refresh_interval_changes() {
+    let (ctx, mut app) = fixture_with_still(false);
+    let read = Instant::now();
+    for at in [read - Duration::from_secs(1), read] {
+        app.history.push(at, &app.sample);
+    }
+    app.last_read = Some(read);
+    let progress = |app: &App, ms| {
+        app.transition(&ctx, read + Duration::from_millis(ms), Motion::Glide)
+            .0
+    };
+    assert_eq!(progress(&app, 250), 0.25);
+    app.set_interval(&ctx, 5000);
+    assert_eq!(progress(&app, 250), 0.25);
+    // Halfway from the switch to the new deadline, half the remaining
+    // distance has scrolled. The old one-second deadline must not stop it.
+    assert_eq!(progress(&app, 2625), 0.625);
+    assert_eq!(progress(&app, 5000), 1.);
+
+    let next = read + Duration::from_secs(5);
+    app.history.push(next, &app.sample);
+    app.last_read = Some(next);
+    assert_eq!(progress(&app, 5250), 0.05);
+    app.set_interval(&ctx, 500);
+    assert_eq!(progress(&app, 5250), 0.05);
+    assert_eq!(progress(&app, 5500), 1.);
+}
+
+#[test]
 fn settings_offer_glide_without_changing_guide_reactions() {
     let (ctx, mut app) = fixture_with_still(false);
     let size = vec2(1370., 840.);

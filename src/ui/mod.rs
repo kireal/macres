@@ -206,6 +206,7 @@ impl App {
             millis: prefs.millis,
             gpu_sensors: prefs.sensors && !options.counters_only,
         };
+        glide::set_interval(ctx, schedule.millis);
         if prefs.topmost {
             ctx.send_viewport_cmd(ViewportCommand::WindowLevel(WindowLevel::AlwaysOnTop));
         }
@@ -413,6 +414,13 @@ impl App {
         }
         self.preferences = Some(prefs);
         true
+    }
+    fn set_interval(&mut self, ctx: &egui::Context, millis: u64) {
+        if self.schedule.millis != millis {
+            self.schedule.millis = millis;
+            self.monitor.change(self.schedule);
+            glide::set_interval(ctx, millis);
+        }
     }
     fn toggle_pause(&mut self) {
         self.schedule.paused = !self.schedule.paused;
@@ -1125,8 +1133,7 @@ impl App {
                     &format::refresh(ms),
                     ms == self.schedule.millis,
                 ) {
-                    self.schedule.millis = ms;
-                    self.monitor.change(self.schedule);
+                    self.set_interval(ui.ctx(), ms);
                     ui.close();
                 }
             }

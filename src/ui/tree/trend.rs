@@ -106,8 +106,14 @@ impl History {
         }
         // A 500 ms poll may replace the same one-second bucket.
         // Keep its original start or the curve would scroll backwards.
-        let elapsed = now.saturating_duration_since(frame.start);
-        let progress = glide::fraction(ctx, elapsed, step, seconds_per_point);
+        let progress = glide::fraction(
+            ctx,
+            now,
+            frame.at,
+            step,
+            seconds_per_point,
+            Some(frame.start),
+        );
         step.as_secs_f32() * (1. - progress)
     }
 
@@ -450,6 +456,25 @@ mod tests {
         h.record_at(at(1500), |_| {});
         let after = 1.5 - h.shift(&ctx, at(1500), 1.5);
         assert!((0.0..=0.011).contains(&(after - before)));
+    }
+
+    #[test]
+    fn task_glide_retimes_the_visible_bucket() {
+        let ctx = Context::default();
+        let mut h = History::default();
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        for ms in [0, 500, 1000, 1500] {
+            h.record_at(at(ms), |_| {});
+        }
+        glide::set_interval(&ctx, 500);
+        let before = h.shift(&ctx, at(1750), 1.);
+        glide::set_interval(&ctx, 5000);
+        let changed = h.shift(&ctx, at(1750), 1.);
+        let mid = h.shift(&ctx, at(4000), 1.);
+        assert_eq!(before, changed);
+        assert!(mid > 0. && mid < changed);
+        assert_eq!(h.shift(&ctx, at(6500), 1.), 0.);
     }
 
     #[test]

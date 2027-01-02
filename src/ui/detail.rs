@@ -706,8 +706,7 @@ impl App {
                 &fmt::refresh(ms),
                 self.schedule.millis == ms,
             ) {
-                self.schedule.millis = ms;
-                self.monitor.change(self.schedule);
+                self.set_interval(ui.ctx(), ms);
             }
         }
         self.history_picker(ui, rect(r.right() - 288., y + 30., 291., 30.), "view-span");

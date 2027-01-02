@@ -135,10 +135,7 @@ impl App {
         if let Some(v) = request.view {
             self.set_dashboard(v == View::Swarm);
         }
-        if next.interval_ms != current.interval_ms {
-            self.schedule.millis = next.interval_ms;
-            self.monitor.change(self.schedule);
-        }
+        self.set_interval(ctx, next.interval_ms);
         if next.recording != current.recording {
             self.recorder.set(next.recording);
             self.confirm_clear = false;
